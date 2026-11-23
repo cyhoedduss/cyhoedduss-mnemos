@@ -35,3 +35,21 @@ Catat perubahan dan hasil pengujian tanpa merekam API key atau rahasia. Status k
 - Akses memori mengikuti izin minimum.
 - Pengguna dapat melihat, mengubah, dan menghapus memori.
 - Penggunaan memori harus diuji terhadap kebocoran data dan prompt injection.
+
+## Credential Vault Security Requirements
+
+- API credentials must be stored separately from ordinary application configuration.
+- Credentials must never be stored in plaintext on disk.
+- The credential vault must use authenticated encryption.
+- Encryption keys must be derived from a user-supplied passphrase using a password-based key derivation function.
+- The vault must reject invalid passphrases, malformed data, duplicate JSON keys, and unsupported vault versions.
+- Credential files and lock files must use restrictive permissions (0600).
+- The dedicated vault directory must use restrictive permissions (0700).
+- Vault writes must use temporary files and atomic replacement.
+- Vault operations must use an exclusive process-level file lock.
+- Lock-file opening must reject symbolic links.
+- Credential updates must not silently overwrite changes made by another cooperating process.
+- Credential errors and security logs must never expose plaintext credentials or passphrases.
+- The application must not claim that a vault operation succeeded when storage durability is uncertain.
+- Credential values returned to application components must only be used when required for provider authentication.
+- Credential storage must remain separate from HISTORY, Persona, and Smart Memory.

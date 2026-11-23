@@ -28,3 +28,7 @@ class ConfigError(CyhoeddussError):
 
 class LoggingError(CyhoeddussError):
     """Secure logging failure."""
+
+
+class CredentialError(CyhoeddussError):
+    """Credential vault security, authentication, or storage failure."""

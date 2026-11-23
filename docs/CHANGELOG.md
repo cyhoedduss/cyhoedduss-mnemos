@@ -24,3 +24,20 @@
 - Menetapkan Smart Memory sebagai target Phase 0-8 dan v1.0.
 - Memisahkan Memory Manager dari History Manager.
 - Memastikan pengguna mengendalikan data memorinya.
+
+## 2026-11-23 — Credential Vault Security Implementation
+
+- Added a dedicated Credential Vault separate from application configuration.
+- Added authenticated encryption using Fernet.
+- Added Scrypt-based passphrase key derivation.
+- Added validation for vault data, provider identifiers, and credential sizes.
+- Added restrictive vault and lock-file permissions.
+- Added atomic vault replacement and filesystem synchronization.
+- Added exclusive process-level locking to protect concurrent operations.
+- Added protection against symbolic-link lock files.
+- Added handling for uncertain storage commits.
+- Added Credential Vault security and concurrency tests.
+- Added tests for lock acquisition and release failure handling.
+- Added validation tests for passphrase encoding and plaintext size limits.
+- Verification: 104 tests passed; Python compilation and git diff checks passed.
+- Credential Vault implementation checks completed; broader Phase 3 security audit remains in progress.
