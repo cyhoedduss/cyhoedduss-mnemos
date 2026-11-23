@@ -51,3 +51,20 @@
 - Added request revalidation in CoreEngine before provider routing.
 - Added dedicated request validation tests, including validation-before-routing coverage.
 - Verification: 129 tests passed; Python compilation and git diff checks passed.
+
+## 2026-11-24 — Configuration & Logging Security Audit
+
+- Hardened configuration directory traversal using directory file descriptors and no-follow path opening.
+- Added configuration file type, hard-link, permission, and size checks.
+- Added strict JSON parsing, duplicate-key rejection, and configuration value validation.
+- Added secure temporary-file creation, atomic replacement, and filesystem synchronization.
+- Hardened audit directory and log-file access against symbolic links and hard links.
+- Added validation of log rotation entries before permission changes and renames.
+- Added best-effort restoration of original file permissions if rotation hardening fails midway.
+- Added process-level locking for coordinated audit writes and rotation.
+- Hardened forked-process lock reopening so a failed reopen cannot leave a stale inherited file descriptor.
+- Added tests for configuration and logging security boundaries, failure handling, fork-lock recovery, and concurrent logging.
+- Preserved before-and-after source snapshots and SHA-256 checksums in the audit archive.
+- Verification: 164 tests passed; Python compilation and git diff checks passed.
+- Limitations: advisory locks coordinate cooperating processes only; log rotation is not transactionally atomic against filesystem failures.
+- Configuration and logging security audit implementation checks completed; broader Phase 3 security work remains in progress.

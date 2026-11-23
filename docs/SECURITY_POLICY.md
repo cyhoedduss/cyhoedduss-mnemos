@@ -69,3 +69,35 @@ Catat perubahan dan hasil pengujian tanpa merekam API key atau rahasia. Status k
 - Provider adapters must retain their own defensive validation.
 - Validation errors must not expose credentials, passphrases, or other secrets.
 - Provider-specific request and context limits must be handled separately during provider integration.
+
+## Configuration Security Requirements
+
+- Application configuration must remain separate from provider credentials.
+- Configuration files must be stored only in approved application directories.
+- Directory traversal must reject symbolic-link components.
+- Configuration files must be regular files with a single hard link.
+- Configuration files must use restrictive permissions (0600).
+- Configuration loading must enforce a maximum file size.
+- JSON parsing must reject duplicate keys and non-standard constants.
+- Configuration values must be validated against an explicit allowlist and expected types.
+- Configuration writes must use exclusive temporary-file creation and atomic replacement.
+- Temporary configuration files must use restrictive permissions.
+- Configuration file data and its containing directory must be synchronized where supported.
+- In-memory settings must remain consistent with the committed file state when directory synchronization fails.
+- Configuration errors must not expose credentials or other secrets.
+
+## Audit Logging Security Requirements
+
+- Audit events must use an explicit allowlist.
+- Event fields must be type-checked and constrained to expected formats.
+- Audit records must not contain API credentials, passphrases, prompts, or arbitrary message content.
+- Audit directories must be restricted to approved locations and protected against symbolic-link traversal.
+- Audit files and lock files must be regular files with a single hard link.
+- Audit files and lock files must use restrictive permissions (0600).
+- Audit logging must use process-level file locking when writing and rotating logs.
+- Rotation entries must be validated before they are modified or renamed.
+- If permission hardening fails midway, restoration of previously changed permissions is attempted on a best-effort basis; restoration itself may also fail.
+- Log size and backup count must be bounded.
+- Logging failures must be surfaced rather than silently reported as successful audit writes.
+- File locking is advisory and coordinates only cooperating processes; it does not protect against a malicious process running under the same user identity.
+- Multi-file log rotation is not transactionally atomic; filesystem errors during rotation may leave backup files partially moved.

@@ -1,0 +1,257 @@
+import json
+import os
+import stat
+import tempfile
+from pathlib import Path
+
+from ..errors import ConfigError
+
+
+DEFAULTS = {
+    "default_provider": None,
+    "default_model": None,
+    "request_timeout": 30,
+    "smart_memory_enabled": False,
+    "log_level": "INFO",
+}
+
+ALLOWED_KEYS = set(DEFAULTS)
+ALLOWED_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR"}
+MAX_CONFIG_SIZE = 256 * 1024
+
+
+def _reject_duplicate_keys(pairs):
+    result = {}
+
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate configuration key.")
+        result[key] = value
+
+    return result
+
+
+def _reject_json_constant(value):
+    raise ValueError("Invalid JSON numeric constant.")
+
+
+def _validate_config_directory(directory):
+    directory = Path(directory).absolute()
+    current = Path(directory.anchor)
+    metadata = None
+
+    for component in directory.parts[1:]:
+        current = current / component
+
+        try:
+            metadata = current.lstat()
+        except FileNotFoundError:
+            return
+
+        if stat.S_ISLNK(metadata.st_mode):
+            raise ConfigError("Configuration path must not contain symlinks.")
+
+        if not stat.S_ISDIR(metadata.st_mode):
+            raise ConfigError("Configuration path must be a real directory.")
+
+    if metadata is not None and stat.S_IMODE(metadata.st_mode) & 0o022:
+        raise ConfigError("Configuration directory permissions are too broad.")
+
+
+class ConfigManager:
+    """Validated JSON configuration with secure atomic file replacement."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else (
+            Path.home() / ".config" / "cyhoedduss" / "config.json"
+        )
+        self._settings = DEFAULTS.copy()
+
+    def _validate(self, settings):
+        if not isinstance(settings, dict):
+            raise ConfigError("Configuration must be a JSON object.")
+
+        if any(not isinstance(key, str) for key in settings):
+            raise ConfigError("Invalid configuration key.")
+
+        unknown = set(settings) - ALLOWED_KEYS
+        if unknown:
+            raise ConfigError("Unknown configuration setting.")
+
+        result = DEFAULTS.copy()
+        result.update(settings)
+
+        for key in ("default_provider", "default_model"):
+            value = result[key]
+
+            if value is not None:
+                if not isinstance(value, str) or not value.strip():
+                    raise ConfigError(f"Invalid {key}.")
+
+                value = value.strip()
+
+                if len(value) > 120 or "\x00" in value:
+                    raise ConfigError(f"Invalid {key}.")
+
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError:
+                    raise ConfigError(f"Invalid {key}.") from None
+
+                result[key] = value
+
+        timeout = result["request_timeout"]
+
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not 1 <= timeout <= 180
+        ):
+            raise ConfigError("Request timeout must be between 1 and 180.")
+
+        if type(result["smart_memory_enabled"]) is not bool:
+            raise ConfigError("Invalid Smart Memory setting.")
+
+        if (
+            not isinstance(result["log_level"], str)
+            or result["log_level"] not in ALLOWED_LOG_LEVELS
+        ):
+            raise ConfigError("Invalid log level.")
+
+        return result
+
+    def load(self):
+        try:
+            _validate_config_directory(self.path.parent)
+        except OSError:
+            raise ConfigError("Unable to access configuration directory.") from None
+
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+
+        try:
+            fd = os.open(self.path, flags)
+        except FileNotFoundError:
+            self._settings = DEFAULTS.copy()
+            return self.get_all()
+        except OSError:
+            raise ConfigError("Unable to read configuration file.") from None
+
+        try:
+            with os.fdopen(fd, "r", encoding="utf-8") as source:
+                metadata = os.fstat(source.fileno())
+
+                if not stat.S_ISREG(metadata.st_mode):
+                    raise ConfigError("Configuration must be a regular file.")
+
+                if stat.S_IMODE(metadata.st_mode) & 0o077:
+                    raise ConfigError(
+                        "Configuration file permissions are too broad."
+                    )
+
+                if metadata.st_size > MAX_CONFIG_SIZE:
+                    raise ConfigError("Configuration file is too large.")
+
+                content = source.read(MAX_CONFIG_SIZE + 1)
+
+                if len(content.encode("utf-8")) > MAX_CONFIG_SIZE:
+                    raise ConfigError("Configuration file is too large.")
+
+            data = json.loads(
+                content,
+                object_pairs_hook=_reject_duplicate_keys,
+                parse_constant=_reject_json_constant,
+            )
+            candidate = self._validate(data)
+
+        except ConfigError:
+            raise
+        except (OSError, ValueError, UnicodeError):
+            raise ConfigError(
+                "Unable to read configuration file."
+            ) from None
+
+        self._settings = candidate
+        return self.get_all()
+
+    def get(self, key):
+        if not isinstance(key, str) or key not in ALLOWED_KEYS:
+            raise ConfigError("Unknown configuration setting.")
+
+        return self._settings[key]
+
+    def get_all(self):
+        return self._settings.copy()
+
+    def update(self, **changes):
+        candidate = self._validate({
+            **self._settings,
+            **changes,
+        })
+
+        try:
+            self._save(candidate)
+        except ConfigError:
+            # A replacement may have succeeded before directory fsync failed.
+            # Reload only when a configuration file is present.
+            if self.path.exists():
+                try:
+                    self.load()
+                except ConfigError:
+                    pass
+            raise
+
+        self._settings = candidate
+
+        return self.get_all()
+
+    def _save(self, settings):
+        temporary_path = None
+
+        try:
+            self.path.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+                mode=0o700,
+            )
+            _validate_config_directory(self.path.parent)
+
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.path.parent,
+                prefix=".config-",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary:
+                temporary_path = Path(temporary.name)
+
+                os.fchmod(temporary.fileno(), 0o600)
+
+                json.dump(settings, temporary, indent=2)
+                temporary.write("\n")
+                temporary.flush()
+                os.fsync(temporary.fileno())
+
+            os.replace(temporary_path, self.path)
+            temporary_path = None
+
+            directory_flags = os.O_RDONLY
+            directory_flags |= getattr(os, "O_DIRECTORY", 0)
+            directory_flags |= getattr(os, "O_CLOEXEC", 0)
+
+            directory_fd = os.open(self.path.parent, directory_flags)
+
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+
+        except OSError:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+            raise ConfigError("Unable to save configuration.") from None
