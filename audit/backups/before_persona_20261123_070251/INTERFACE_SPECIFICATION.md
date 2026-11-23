@@ -1,0 +1,17 @@
+# Interface Specification — NEXUS
+
+## Identitas
+- Header: CYHOEDDUSS NEXUS
+- Subtitle: Intelligent & Secure AI Provider Gateway
+- Prompt: NEXUS >
+- Petunjuk: Gunakan /help untuk perintah operasional.
+- Mint Green: #70DDB5
+- Cyan: #55C7E8
+
+## Tampilan
+CLI native Termux menggunakan stdin/stdout, bukan GUI atau TUI layar penuh.
+Divider adaptif maksimal 64 karakter.
+Lebar terminal minimum target: 24 kolom.
+
+## Ketentuan
+Pertahankan referensi visual pengguna. Status koneksi dan keamanan harus berasal dari pemeriksaan aktual. Input percakapan hanya dikirim setelah provider dipilih dengan jelas. Tidak ada perintah Smart Memory.
