@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import ClassVar
 from uuid import uuid4
 
 from .errors import ValidationError
@@ -15,6 +16,14 @@ def utc_now() -> datetime:
 
 @dataclass(frozen=True)
 class ProviderRequest:
+    MAX_MESSAGE_LENGTH: ClassVar[int] = 32_000
+    MAX_MODEL_LENGTH: ClassVar[int] = 128
+    MAX_SYSTEM_INSTRUCTION_LENGTH: ClassVar[int] = 16_000
+    MAX_CONVERSATION_ID_LENGTH: ClassVar[int] = 128
+    MAX_MEMORY_ITEMS: ClassVar[int] = 100
+    MAX_MEMORY_ITEM_LENGTH: ClassVar[int] = 2_000
+    MAX_MEMORY_TOTAL_LENGTH: ClassVar[int] = 100_000
+
     message: str
     model: str
     conversation_id: str | None = None
@@ -22,10 +31,74 @@ class ProviderRequest:
     memory_context: tuple[str, ...] = ()
 
     def __post_init__(self):
-        if not self.message.strip():
-            raise ValidationError("Message cannot be empty.")
-        if not self.model.strip():
-            raise ValidationError("Model cannot be empty.")
+        self.validate()
+
+    @staticmethod
+    def _validate_text(value, field_name, max_length, allow_empty=False):
+        if not isinstance(value, str):
+            raise ValidationError(f"{field_name} must be text.")
+
+        if not allow_empty and not value.strip():
+            raise ValidationError(f"{field_name} cannot be empty.")
+
+        if len(value) > max_length:
+            raise ValidationError(f"{field_name} exceeds allowed limits.")
+
+        if "\x00" in value:
+            raise ValidationError(f"{field_name} contains invalid characters.")
+
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValidationError(
+                f"{field_name} contains invalid text encoding."
+            ) from None
+
+    def validate(self):
+        self._validate_text(
+            self.message,
+            "Message",
+            self.MAX_MESSAGE_LENGTH,
+        )
+        self._validate_text(
+            self.model,
+            "Model",
+            self.MAX_MODEL_LENGTH,
+        )
+
+        if self.conversation_id is not None:
+            self._validate_text(
+                self.conversation_id,
+                "Conversation ID",
+                self.MAX_CONVERSATION_ID_LENGTH,
+            )
+
+        if self.system_instruction is not None:
+            self._validate_text(
+                self.system_instruction,
+                "System instruction",
+                self.MAX_SYSTEM_INSTRUCTION_LENGTH,
+                allow_empty=True,
+            )
+
+        if not isinstance(self.memory_context, tuple):
+            raise ValidationError("Memory context must be a tuple.")
+
+        if len(self.memory_context) > self.MAX_MEMORY_ITEMS:
+            raise ValidationError("Too many memory context items.")
+
+        total_length = 0
+
+        for item in self.memory_context:
+            self._validate_text(
+                item,
+                "Memory context item",
+                self.MAX_MEMORY_ITEM_LENGTH,
+            )
+            total_length += len(item)
+
+        if total_length > self.MAX_MEMORY_TOTAL_LENGTH:
+            raise ValidationError("Memory context exceeds allowed limits.")
 
 
 @dataclass(frozen=True)

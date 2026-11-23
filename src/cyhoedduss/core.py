@@ -66,6 +66,8 @@ class CoreEngine:
         if not isinstance(request, ProviderRequest):
             raise ValidationError("Invalid provider request.")
 
+        request.validate()
+
         resolved_id, adapter = self.provider_router.resolve(provider_id)
 
         active_persona = self.persona_manager.active()

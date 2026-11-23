@@ -39,5 +39,15 @@
 - Added Credential Vault security and concurrency tests.
 - Added tests for lock acquisition and release failure handling.
 - Added validation tests for passphrase encoding and plaintext size limits.
-- Verification: 104 tests passed; Python compilation and git diff checks passed.
+- Verification: 105 tests passed; Python compilation and git diff checks passed.
 - Credential Vault implementation checks completed; broader Phase 3 security audit remains in progress.
+
+## 2026-11-23 — Request Validation
+
+- Added centralized ProviderRequest validation.
+- Added application-level limits for message, model, system instruction, and conversation ID fields.
+- Added memory context type, item-count, per-item, and aggregate length validation.
+- Added rejection of null characters and invalid UTF-8 text.
+- Added request revalidation in CoreEngine before provider routing.
+- Added dedicated request validation tests, including validation-before-routing coverage.
+- Verification: 129 tests passed; Python compilation and git diff checks passed.

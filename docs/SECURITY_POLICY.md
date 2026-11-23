@@ -53,3 +53,19 @@ Catat perubahan dan hasil pengujian tanpa merekam API key atau rahasia. Status k
 - The application must not claim that a vault operation succeeded when storage durability is uncertain.
 - Credential values returned to application components must only be used when required for provider authentication.
 - Credential storage must remain separate from HISTORY, Persona, and Smart Memory.
+
+## Request Validation Security
+
+- All provider requests must be validated before provider routing or network activity.
+- Request fields must use the expected data types.
+- Message content must not be empty or contain null characters.
+- Model identifiers must not be empty or contain null characters.
+- Optional conversation IDs and system instructions must be validated when provided.
+- Text fields must reject invalid UTF-8 encodings.
+- Request fields must enforce application-level length limits.
+- Memory context must be a tuple containing only valid text items.
+- Memory context must enforce item-count, per-item, and aggregate length limits.
+- CoreEngine must revalidate requests before resolving a provider.
+- Provider adapters must retain their own defensive validation.
+- Validation errors must not expose credentials, passphrases, or other secrets.
+- Provider-specific request and context limits must be handled separately during provider integration.
