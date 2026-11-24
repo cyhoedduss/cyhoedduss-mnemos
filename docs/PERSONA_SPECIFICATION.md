@@ -44,3 +44,15 @@ pengujian terpenuhi.
 ### 9. Batasan
 Smart Memory dan Persona berbasis memori otomatis tidak
 termasuk dalam spesifikasi ini.
+
+
+### 10. Persetujuan Per Provider
+
+- Persona tidak dikirim ke provider secara otomatis.
+- Pengguna harus memberikan izin Persona secara eksplisit untuk setiap provider.
+- Izin Persona terpisah dari izin Smart Memory.
+- Provider baru tidak memperoleh izin secara otomatis.
+- Pencabutan izin berlaku pada request berikutnya.
+- Izin dihapus ketika provider di-unregister.
+- Tanpa izin, request tetap dapat dikirim tanpa instruksi Persona aktif.
+- Izin saat ini hanya berlaku selama proses aplikasi berjalan dan kembali nonaktif setelah restart.

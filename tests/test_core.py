@@ -68,6 +68,7 @@ def test_persona_integration():
             return ProviderResponse("inspect", request.model, "OK")
 
     engine.register_provider(InspectProvider())
+    engine.permission_manager.set_permission("inspect", "persona", True)
     asyncio.run(engine.send("inspect", request))
 
     assert "Be precise." in captured["instruction"]
@@ -183,3 +184,83 @@ def test_core_without_default_provider_rejects_default_send():
         asyncio.run(
             engine.send_default(ProviderRequest("Hello", "model"))
         )
+
+
+def test_persona_is_not_sent_without_provider_permission():
+    engine = CoreEngine()
+    captured = {}
+
+    persona = engine.persona_manager.create(
+        Persona(name="Private", instructions="Private instruction.")
+    )
+    engine.persona_manager.select(persona.id)
+
+    class InspectProvider:
+        provider_id = "inspect"
+
+        async def send(self, request):
+            captured["instruction"] = request.system_instruction
+            return ProviderResponse("inspect", request.model, "OK")
+
+    engine.register_provider(InspectProvider())
+    asyncio.run(engine.send("inspect", ProviderRequest("Hello", "model")))
+
+    assert captured["instruction"] is None or "Private instruction." not in captured["instruction"]
+
+
+def test_memory_requires_global_and_provider_permission():
+    engine = CoreEngine()
+    engine.memory_manager.add(MemoryItem("Private Python context"))
+    engine.memory_manager.set_enabled(True)
+    captured = {}
+
+    class InspectProvider:
+        provider_id = "inspect"
+
+        async def send(self, request):
+            captured["memory_context"] = request.memory_context
+            return ProviderResponse("inspect", request.model, "OK")
+
+    engine.register_provider(InspectProvider())
+
+    asyncio.run(engine.send("inspect", ProviderRequest("Python", "model")))
+    assert captured["memory_context"] == ()
+
+    engine.permission_manager.set_permission("inspect", "memory", True)
+    asyncio.run(engine.send("inspect", ProviderRequest("Python", "model")))
+    assert captured["memory_context"] == ("Private Python context",)
+
+
+def test_unregister_provider_removes_provider_permissions():
+    engine = CoreEngine()
+    engine.register_provider(FakeProvider())
+    engine.permission_manager.set_permission("test", "persona", True)
+    engine.permission_manager.set_permission("test", "memory", True)
+
+    engine.unregister_provider("test")
+
+    assert engine.permission_manager.is_allowed("test", "persona") is False
+    assert engine.permission_manager.is_allowed("test", "memory") is False
+
+
+def test_request_memory_context_cannot_bypass_provider_permission():
+    engine = CoreEngine()
+    captured = {}
+
+    class InspectProvider:
+        provider_id = "inspect"
+
+        async def send(self, request):
+            captured["memory_context"] = request.memory_context
+            return ProviderResponse("inspect", request.model, "OK")
+
+    engine.register_provider(InspectProvider())
+
+    request = ProviderRequest(
+        "Hello",
+        "model",
+        memory_context=("Injected private context",),
+    )
+    asyncio.run(engine.send("inspect", request))
+
+    assert captured["memory_context"] == ()

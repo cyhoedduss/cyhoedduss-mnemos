@@ -68,3 +68,14 @@
 - Verification: 164 tests passed; Python compilation and git diff checks passed.
 - Limitations: advisory locks coordinate cooperating processes only; log rotation is not transactionally atomic against filesystem failures.
 - Configuration and logging security audit implementation checks completed; broader Phase 3 security work remains in progress.
+
+## 2026-11-24 — Provider Context Permission Foundation
+
+- Added a centralized ProviderPermissionManager for Persona and Smart Memory.
+- Added independent per-provider permissions with default-deny behavior.
+- Integrated permission checks into CoreEngine before provider request dispatch.
+- Restricted Smart Memory context to requests with both global enablement and provider-specific consent.
+- Ensured provider unregistration clears associated permissions.
+- Added tests for permission validation, isolation, revocation, Persona gating, Memory gating, and unregister cleanup.
+- Permissions are currently process-local and reset to default-deny after application restart; secure persistence remains future work.
+- Verification: 183 tests passed; Python compilation and git diff checks passed.

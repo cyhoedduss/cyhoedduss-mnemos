@@ -78,3 +78,23 @@ def test_unregister_missing_provider(registry):
 def test_registry_starts_empty(registry):
     assert registry.list_all() == []
     assert len(registry) == 0
+
+
+def test_mutated_provider_identity_is_rejected(registry):
+    provider = FakeProvider("provider-a")
+    registry.register(provider)
+
+    provider.provider_id = "provider-b"
+
+    with pytest.raises(ProviderError, match="identity"):
+        registry.get("provider-a")
+
+
+def test_invalid_mutated_provider_identity_is_rejected(registry):
+    provider = FakeProvider("provider-a")
+    registry.register(provider)
+
+    provider.provider_id = None
+
+    with pytest.raises(ProviderError, match="identity"):
+        registry.get("provider-a")

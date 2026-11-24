@@ -37,3 +37,14 @@ Kesetaraan hasil tidak boleh diasumsikan.
 Setiap provider harus diuji terkait format pesan, batas konteks,
 dan mekanisme penyampaian instruksi. Konteks memori hanya dikirim
 sesuai kemampuan provider dan izin pengguna.
+
+
+## Provider Context Permissions
+
+Provider integration must respect the centralized CoreEngine permission gate:
+- Persona and Smart Memory permissions are independent and provider-specific.
+- New providers receive no permissions by default.
+- Provider capability does not imply user consent.
+- Revoked permissions must not affect already completed requests but must apply to subsequent requests.
+- Unregistering a provider removes its stored permissions.
+- The current permission manager is process-local; all permissions reset to default-deny after application restart.

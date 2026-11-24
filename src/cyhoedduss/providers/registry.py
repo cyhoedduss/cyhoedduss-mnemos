@@ -12,6 +12,7 @@ class ProviderRegistry:
 
     def __init__(self):
         self._providers = {}
+        self._identities = {}
 
     @staticmethod
     def _normalize_id(provider_id):
@@ -37,22 +38,40 @@ class ProviderRegistry:
             raise ProviderError("Provider is already registered.")
 
         self._providers[provider_id] = adapter
+        self._identities[provider_id] = provider_id
         return adapter
 
     def get(self, provider_id):
         provider_id = self._normalize_id(provider_id)
 
         try:
-            return self._providers[provider_id]
+            adapter = self._providers[provider_id]
         except KeyError:
             raise ProviderNotFoundError(
                 "Requested provider is not registered."
             ) from None
 
+        try:
+            actual_id = self._normalize_id(
+                getattr(adapter, "provider_id", None)
+            )
+        except ValidationError:
+            raise ProviderError(
+                "Registered provider identity has changed."
+            ) from None
+
+        if actual_id != self._identities[provider_id]:
+            raise ProviderError(
+                "Registered provider identity has changed."
+            )
+
+        return adapter
+
     def unregister(self, provider_id):
         provider_id = self._normalize_id(provider_id)
         adapter = self.get(provider_id)
         del self._providers[provider_id]
+        del self._identities[provider_id]
         return adapter
 
     def list_all(self):

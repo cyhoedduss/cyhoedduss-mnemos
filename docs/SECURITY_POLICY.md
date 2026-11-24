@@ -101,3 +101,16 @@ Catat perubahan dan hasil pengujian tanpa merekam API key atau rahasia. Status k
 - Logging failures must be surfaced rather than silently reported as successful audit writes.
 - File locking is advisory and coordinates only cooperating processes; it does not protect against a malicious process running under the same user identity.
 - Multi-file log rotation is not transactionally atomic; filesystem errors during rotation may leave backup files partially moved.
+
+
+## Provider Context Permissions
+
+- Persona dan Smart Memory memerlukan persetujuan terpisah untuk setiap provider.
+- Semua izin menggunakan prinsip default-deny, termasuk untuk provider baru.
+- CoreEngine wajib memeriksa izin sebelum memasukkan Persona atau Smart Memory ke request provider.
+- Smart Memory hanya boleh dikirim jika fitur global aktif dan izin provider terkait aktif.
+- Konteks Smart Memory yang diberikan melalui request tidak boleh melewati pemeriksaan izin.
+- Pencabutan izin berlaku untuk request berikutnya.
+- Seluruh izin provider dihapus ketika provider berhasil di-unregister.
+- Kegagalan atau ketiadaan izin tidak boleh menghalangi pengiriman request biasa.
+- Implementasi izin saat ini bersifat in-memory; restart aplikasi mengembalikan seluruh izin ke default-deny. Persistensi izin memerlukan implementasi penyimpanan aman tersendiri.

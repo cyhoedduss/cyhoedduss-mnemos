@@ -7,6 +7,7 @@ from .errors import (
 from .memory.manager import MemoryManager
 from .models import ProviderRequest, ProviderResponse
 from .persona.manager import PersonaManager
+from .providers.permissions import ProviderPermissionManager
 from .providers.registry import ProviderRegistry
 from .providers.router import ProviderRouter
 
@@ -20,10 +21,14 @@ class CoreEngine:
         memory_manager=None,
         provider_registry=None,
         provider_router=None,
+        permission_manager=None,
     ):
         self.persona_manager = persona_manager or PersonaManager()
         self.memory_manager = memory_manager or MemoryManager()
         self.provider_registry = provider_registry or ProviderRegistry()
+        self.permission_manager = (
+            permission_manager or ProviderPermissionManager()
+        )
 
         self.provider_router = provider_router or ProviderRouter(
             self.provider_registry
@@ -39,6 +44,7 @@ class CoreEngine:
 
     def unregister_provider(self, provider_id: str) -> None:
         self.provider_registry.unregister(provider_id)
+        self.permission_manager.remove_provider(provider_id)
 
         if self.provider_router.default_provider == provider_id.strip().lower():
             self.provider_router.clear_default()
@@ -73,7 +79,10 @@ class CoreEngine:
         active_persona = self.persona_manager.active()
         system_instruction = request.system_instruction
 
-        if active_persona:
+        if (
+            active_persona
+            and self.permission_manager.is_allowed(resolved_id, "persona")
+        ):
             persona_instruction = (
                 "User-selected Persona instructions:\n"
                 + active_persona.instructions
@@ -86,7 +95,10 @@ class CoreEngine:
             )
 
         memory_context = ()
-        if self.memory_manager.enabled:
+        if (
+            self.memory_manager.enabled
+            and self.permission_manager.is_allowed(resolved_id, "memory")
+        ):
             memory_context = tuple(
                 item.content
                 for item in self.memory_manager.retrieve(request.message)
