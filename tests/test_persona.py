@@ -43,3 +43,38 @@ def test_persona_not_found():
 
     with pytest.raises(PersonaError):
         manager.get("missing")
+
+
+def test_persona_manager_uses_defensive_copies():
+    manager = PersonaManager()
+    original = Persona(name="Researcher", instructions="Be accurate.")
+
+    created = manager.create(original)
+    original.instructions = "Changed on input object"
+    created.name = "Changed on returned object"
+
+    stored = manager.get(created.id)
+    assert stored.name == "Researcher"
+    assert stored.instructions == "Be accurate."
+
+    stored.instructions = "Changed on get result"
+    listed = manager.list_all()
+    listed[0].instructions = "Changed on list result"
+
+    manager.select(created.id)
+    active = manager.active()
+    active.instructions = "Changed on active result"
+
+    assert manager.get(created.id).instructions == "Be accurate."
+
+
+def test_persona_update_changes_internal_object_and_returns_copy():
+    manager = PersonaManager()
+    persona = manager.create(
+        Persona(name="Researcher", instructions="Be accurate.")
+    )
+
+    updated = manager.update(persona.id, instructions="Be precise.")
+    updated.instructions = "Changed externally"
+
+    assert manager.get(persona.id).instructions == "Be precise."

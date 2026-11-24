@@ -1,28 +1,32 @@
+from copy import deepcopy
+
 from ..errors import PersonaError
 from ..models import Persona, utc_now
 
 
 class PersonaManager:
-    """In-memory Persona manager."""
+    """In-memory Persona manager with defensive copies."""
 
     def __init__(self):
         self._personas: dict[str, Persona] = {}
         self._active_id: str | None = None
 
     def create(self, persona: Persona) -> Persona:
+        if not isinstance(persona, Persona):
+            raise PersonaError("Invalid Persona object.")
         if persona.id in self._personas:
             raise PersonaError("Persona ID already exists.")
-        self._personas[persona.id] = persona
-        return persona
+        self._personas[persona.id] = deepcopy(persona)
+        return deepcopy(self._personas[persona.id])
 
     def get(self, persona_id: str) -> Persona:
         try:
-            return self._personas[persona_id]
+            return deepcopy(self._personas[persona_id])
         except KeyError:
             raise PersonaError("Persona not found.") from None
 
     def list_all(self) -> list[Persona]:
-        return list(self._personas.values())
+        return deepcopy(list(self._personas.values()))
 
     def update(
         self,
@@ -32,7 +36,10 @@ class PersonaManager:
         instructions: str | None = None,
         description: str | None = None,
     ) -> Persona:
-        persona = self.get(persona_id)
+        try:
+            persona = self._personas[persona_id]
+        except KeyError:
+            raise PersonaError("Persona not found.") from None
 
         new_name = persona.name if name is None else name.strip()
         new_instructions = (
@@ -54,7 +61,7 @@ class PersonaManager:
         persona.instructions = new_instructions
         persona.description = new_description
         persona.updated_at = utc_now()
-        return persona
+        return deepcopy(persona)
 
     def select(self, persona_id: str) -> Persona:
         persona = self.get(persona_id)
