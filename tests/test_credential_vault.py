@@ -229,20 +229,20 @@ def test_failed_replace_preserves_existing_vault(
     vault = CredentialVault(path, PASSPHRASE)
     vault.set("example", "original-fake-key")
 
-    original_replace = vault_module.os.replace
+    original_rename = vault_module.os.rename
 
-    def failing_replace(source, destination):
+    def failing_rename(source, destination, **kwargs):
         raise OSError("Simulated replacement failure")
 
     monkeypatch.setattr(
-        vault_module.os, "replace", failing_replace
+        vault_module.os, "rename", failing_rename
     )
 
     with pytest.raises(CredentialError):
         vault.set("example", "replacement-fake-key")
 
     monkeypatch.setattr(
-        vault_module.os, "replace", original_replace
+        vault_module.os, "rename", original_rename
     )
 
     reopened = CredentialVault(path, PASSPHRASE)
@@ -257,11 +257,11 @@ def test_failed_replace_cleans_temporary_file(
     path = tmp_path / "vault.json"
     vault = CredentialVault(path, PASSPHRASE)
 
-    def failing_replace(source, destination):
+    def failing_rename(source, destination, **kwargs):
         raise OSError("Simulated replacement failure")
 
     monkeypatch.setattr(
-        vault_module.os, "replace", failing_replace
+        vault_module.os, "rename", failing_rename
     )
 
     with pytest.raises(CredentialError):
@@ -512,3 +512,64 @@ def test_multiprocess_writes_preserve_all_credentials(tmp_path):
             if process.is_alive():
                 process.terminate()
                 process.join()
+
+
+def test_hardlinked_vault_file_is_rejected(tmp_path):
+    if not hasattr(os, "link"):
+        pytest.skip("Hard links are unavailable on this platform.")
+    path = tmp_path / "vault.json"
+    alias = tmp_path / "vault-alias.json"
+    CredentialVault(path, PASSPHRASE)
+    os.link(path, alias)
+
+    with pytest.raises(CredentialError):
+        CredentialVault(path, PASSPHRASE)
+
+
+def test_hardlinked_vault_lock_is_rejected(tmp_path):
+    if not hasattr(os, "link"):
+        pytest.skip("Hard links are unavailable on this platform.")
+    path = tmp_path / "vault.json"
+    CredentialVault(path, PASSPHRASE)
+
+    lock_path = path.with_name(path.name + ".lock")
+    alias = tmp_path / "lock-alias"
+    os.link(lock_path, alias)
+
+    with pytest.raises(CredentialError):
+        CredentialVault(path, PASSPHRASE)
+
+
+def test_symlinked_vault_parent_directory_is_rejected(tmp_path):
+    real_directory = tmp_path / "real-vault-directory"
+    linked_directory = tmp_path / "linked-vault-directory"
+    real_directory.mkdir()
+    linked_directory.symlink_to(
+        real_directory,
+        target_is_directory=True,
+    )
+
+    with pytest.raises(CredentialError):
+        CredentialVault(
+            linked_directory / "vault.json",
+            PASSPHRASE,
+        )
+
+
+def test_vault_temporary_file_is_removed_after_failed_write(
+    tmp_path, monkeypatch
+):
+    import cyhoedduss.credential_vault as vault_module
+
+    path = tmp_path / "vault.json"
+    vault = CredentialVault(path, PASSPHRASE)
+
+    def failing_rename(source, destination, **kwargs):
+        raise OSError("Simulated rename failure")
+
+    monkeypatch.setattr(vault_module.os, "rename", failing_rename)
+
+    with pytest.raises(CredentialError):
+        vault.set("example", "fake-key")
+
+    assert list(tmp_path.glob(".vault-*.tmp")) == []

@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import tempfile
@@ -13,6 +14,98 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from .errors import CredentialError
+
+
+def _open_vault_directory(directory, create=False):
+    """Open a private vault directory without following symlinks."""
+    target = Path(os.path.abspath(directory))
+    anchors = {
+        Path(os.path.abspath(Path.home())),
+        Path(os.path.abspath(tempfile.gettempdir())),
+    }
+
+    matches = []
+    for anchor in anchors:
+        try:
+            relative = target.relative_to(anchor)
+        except ValueError:
+            continue
+        matches.append((len(anchor.parts), anchor, relative))
+
+    if not matches:
+        raise OSError("Vault directory is outside approved storage roots.")
+
+    _, anchor, relative = max(matches, key=lambda item: item[0])
+
+    required = ("O_DIRECTORY", "O_NOFOLLOW")
+    if any(not hasattr(os, name) for name in required):
+        raise OSError("Secure directory opening is unavailable.")
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    directory_fd = os.open(anchor, flags)
+
+    try:
+        anchor_info = os.fstat(directory_fd)
+        if not stat.S_ISDIR(anchor_info.st_mode):
+            raise OSError("Vault anchor must be a directory.")
+
+        if not relative.parts:
+            if anchor_info.st_uid != os.geteuid():
+                raise OSError("Vault directory has an unexpected owner.")
+            if stat.S_IMODE(anchor_info.st_mode) & 0o077:
+                raise OSError("Vault anchor is not private.")
+            result = directory_fd
+            directory_fd = -1
+            return result
+
+        for index, component in enumerate(relative.parts):
+            if component in ("", ".", ".."):
+                raise OSError("Invalid vault directory component.")
+
+            try:
+                next_fd = os.open(
+                    component,
+                    flags,
+                    dir_fd=directory_fd,
+                )
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(component, 0o700, dir_fd=directory_fd)
+                except FileExistsError:
+                    pass
+                next_fd = os.open(
+                    component,
+                    flags,
+                    dir_fd=directory_fd,
+                )
+
+            info = os.fstat(next_fd)
+            if not stat.S_ISDIR(info.st_mode):
+                os.close(next_fd)
+                raise OSError("Vault path component is not a directory.")
+
+            is_final = index == len(relative.parts) - 1
+            if is_final:
+                if info.st_uid != os.geteuid():
+                    os.close(next_fd)
+                    raise OSError("Vault directory has an unexpected owner.")
+                os.fchmod(next_fd, 0o700)
+            elif stat.S_IMODE(info.st_mode) & 0o022:
+                os.close(next_fd)
+                raise OSError("Vault parent directory permissions are too broad.")
+
+            os.close(directory_fd)
+            directory_fd = next_fd
+
+        result = directory_fd
+        directory_fd = -1
+        return result
+    finally:
+        if directory_fd >= 0:
+            os.close(directory_fd)
 
 
 class CredentialVault:
@@ -27,7 +120,7 @@ class CredentialVault:
     MAX_PASSPHRASE_SIZE = 1024
 
     def __init__(self, path, passphrase):
-        self.path = Path(path)
+        self.path = Path(os.path.abspath(path))
         self.lock_path = self.path.with_name(
             self.path.name + ".lock"
         )
@@ -45,56 +138,69 @@ class CredentialVault:
             raise CredentialError("Invalid passphrase.") from None
 
         try:
-            self.path.parent.mkdir(
-                parents=True, exist_ok=True, mode=0o700
-            )
-            os.chmod(self.path.parent, 0o700)
+            with self._locked() as directory_fd:
+                try:
+                    os.stat(
+                        self.path.name,
+                        dir_fd=directory_fd,
+                        follow_symlinks=False,
+                    )
+                except FileNotFoundError:
+                    self._salt = os.urandom(self.SALT_SIZE)
+                    self._fernet = self._derive_fernet(
+                        self._passphrase, self._salt
+                    )
+                    self._credentials = {}
+                    self._save(self._credentials, directory_fd)
+                else:
+                    self._load(self._passphrase, directory_fd)
+        except CredentialError:
+            raise
         except OSError:
             raise CredentialError(
                 "Unable to secure vault directory."
             ) from None
 
-        with self._locked():
-            if self.path.is_symlink():
-                raise CredentialError(
-                    "Vault path must not be a symbolic link."
-                )
-
-            if self.path.exists():
-                self._load(self._passphrase)
-            else:
-                self._salt = os.urandom(self.SALT_SIZE)
-                self._fernet = self._derive_fernet(
-                    self._passphrase, self._salt
-                )
-                self._credentials = {}
-                self._save(self._credentials)
-
     @contextmanager
     def _locked(self):
-        """Acquire an exclusive process-level vault lock."""
+        """Acquire an exclusive process-level lock relative to a safe directory."""
+        directory_fd = None
         descriptor = None
         locked = False
 
         try:
             try:
-                nofollow = getattr(os, "O_NOFOLLOW", None)
-                if nofollow is None:
+                directory_fd = _open_vault_directory(
+                    self.path.parent,
+                    create=True,
+                )
+
+                if not hasattr(os, "O_NOFOLLOW"):
                     raise CredentialError(
                         "Secure lock-file opening is unavailable."
                     )
 
-                flags = os.O_CREAT | os.O_RDWR | nofollow
-
+                flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+                flags |= getattr(os, "O_CLOEXEC", 0)
                 descriptor = os.open(
-                    self.lock_path, flags, 0o600
+                    self.lock_path.name,
+                    flags,
+                    0o600,
+                    dir_fd=directory_fd,
                 )
 
                 info = os.fstat(descriptor)
-
                 if not stat.S_ISREG(info.st_mode):
                     raise CredentialError(
                         "Vault lock must be a regular file."
+                    )
+                if info.st_uid != os.geteuid():
+                    raise CredentialError(
+                        "Vault lock has an unexpected owner."
+                    )
+                if info.st_nlink != 1:
+                    raise CredentialError(
+                        "Vault lock must not have hard links."
                     )
 
                 os.fchmod(descriptor, 0o600)
@@ -108,18 +214,16 @@ class CredentialVault:
                     "Unable to acquire vault lock."
                 ) from None
 
-            yield
+            yield directory_fd
 
         finally:
-            if descriptor is not None:
-                active_error = sys.exc_info()[0] is not None
-                cleanup_error = False
+            active_error = sys.exc_info()[0] is not None
+            cleanup_error = False
 
+            if descriptor is not None:
                 try:
                     if locked:
-                        fcntl.flock(
-                            descriptor, fcntl.LOCK_UN
-                        )
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
                 except OSError:
                     cleanup_error = True
                 finally:
@@ -128,10 +232,16 @@ class CredentialVault:
                     except OSError:
                         cleanup_error = True
 
-                if cleanup_error and not active_error:
-                    raise CredentialError(
-                        "Unable to release vault lock."
-                    ) from None
+            if directory_fd is not None:
+                try:
+                    os.close(directory_fd)
+                except OSError:
+                    cleanup_error = True
+
+            if cleanup_error and not active_error:
+                raise CredentialError(
+                    "Unable to release vault lock."
+                ) from None
 
     @staticmethod
     def _derive_fernet(passphrase, salt):
@@ -175,19 +285,33 @@ class CredentialVault:
 
         return provider_id
 
-    def _load(self, passphrase):
+    def _load(self, passphrase, directory_fd):
         descriptor = None
 
         try:
-            flags = os.O_RDONLY
-            flags |= getattr(os, "O_NOFOLLOW", 0)
+            if not hasattr(os, "O_NOFOLLOW"):
+                raise CredentialError("Secure vault opening is unavailable.")
+            flags = os.O_RDONLY | os.O_NOFOLLOW
+            flags |= getattr(os, "O_CLOEXEC", 0)
 
-            descriptor = os.open(self.path, flags)
+            descriptor = os.open(
+                self.path.name, flags, dir_fd=directory_fd
+            )
             file_info = os.fstat(descriptor)
 
             if not stat.S_ISREG(file_info.st_mode):
                 raise CredentialError(
                     "Vault path must be a regular file."
+                )
+
+            if file_info.st_uid != os.geteuid():
+                raise CredentialError(
+                    "Vault file has an unexpected owner."
+                )
+
+            if file_info.st_nlink != 1:
+                raise CredentialError(
+                    "Vault file must not have hard links."
                 )
 
             if file_info.st_size > self.MAX_FILE_SIZE:
@@ -302,8 +426,9 @@ class CredentialVault:
                             "Unable to close credential vault."
                         ) from None
 
-    def _save(self, credentials):
-        temporary_path = None
+    def _save(self, credentials, directory_fd):
+        temporary_name = None
+        descriptor = None
 
         try:
             plaintext = json.dumps(
@@ -326,33 +451,48 @@ class CredentialVault:
                 "salt": self._salt.hex(),
                 "ciphertext": ciphertext,
             }
+            content = (
+                json.dumps(envelope, separators=(",", ":")) + "\n"
+            ).encode("utf-8")
 
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                prefix=".vault-",
-                suffix=".tmp",
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            flags |= os.O_NOFOLLOW
+            flags |= getattr(os, "O_CLOEXEC", 0)
+
+            for _ in range(10):
+                candidate = f".vault-{secrets.token_hex(12)}.tmp"
+                try:
+                    descriptor = os.open(
+                        candidate,
+                        flags,
+                        0o600,
+                        dir_fd=directory_fd,
+                    )
+                    temporary_name = candidate
+                    break
+                except FileExistsError:
+                    continue
+            else:
+                raise OSError("Unable to allocate a unique vault temporary file.")
+
+            temporary = os.fdopen(descriptor, "wb")
+            descriptor = None
+
+            with temporary:
                 os.fchmod(temporary.fileno(), 0o600)
-                json.dump(envelope, temporary)
-                temporary.write("\n")
+                temporary.write(content)
                 temporary.flush()
                 os.fsync(temporary.fileno())
 
-            os.replace(temporary_path, self.path)
-            temporary_path = None
-
-            directory_fd = os.open(
-                self.path.parent,
-                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+            # POSIX rename within one directory atomically replaces the target.
+            os.rename(
+                temporary_name,
+                self.path.name,
+                src_dir_fd=directory_fd,
+                dst_dir_fd=directory_fd,
             )
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+            temporary_name = None
+            os.fsync(directory_fd)
 
         except CredentialError:
             raise
@@ -362,9 +502,15 @@ class CredentialVault:
                 "The update may have been committed; reopen the vault."
             ) from None
         finally:
-            if temporary_path is not None:
+            if descriptor is not None:
                 try:
-                    temporary_path.unlink(missing_ok=True)
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+            if temporary_name is not None:
+                try:
+                    os.unlink(temporary_name, dir_fd=directory_fd)
                 except OSError:
                     pass
 
@@ -379,8 +525,8 @@ class CredentialVault:
         ):
             raise CredentialError("Invalid credential value.")
 
-        with self._locked():
-            self._load(self._passphrase)
+        with self._locked() as directory_fd:
+            self._load(self._passphrase, directory_fd)
 
             if (
                 provider not in self._credentials
@@ -393,7 +539,7 @@ class CredentialVault:
             updated = self._credentials.copy()
             updated[provider] = credential
 
-            self._save(updated)
+            self._save(updated, directory_fd)
             self._credentials = updated
 
         return provider
@@ -401,15 +547,15 @@ class CredentialVault:
     def get(self, provider_id):
         provider = self._normalize_provider(provider_id)
 
-        with self._locked():
-            self._load(self._passphrase)
+        with self._locked() as directory_fd:
+            self._load(self._passphrase, directory_fd)
             return self._credentials.get(provider)
 
     def delete(self, provider_id):
         provider = self._normalize_provider(provider_id)
 
-        with self._locked():
-            self._load(self._passphrase)
+        with self._locked() as directory_fd:
+            self._load(self._passphrase, directory_fd)
 
             if provider not in self._credentials:
                 return False
@@ -417,12 +563,12 @@ class CredentialVault:
             updated = self._credentials.copy()
             del updated[provider]
 
-            self._save(updated)
+            self._save(updated, directory_fd)
             self._credentials = updated
 
         return True
 
     def list_providers(self):
-        with self._locked():
-            self._load(self._passphrase)
+        with self._locked() as directory_fd:
+            self._load(self._passphrase, directory_fd)
             return sorted(self._credentials)
