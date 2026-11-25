@@ -1,6 +1,6 @@
 from copy import deepcopy
 
-from ..errors import PersonaError
+from ..errors import PersonaError, ValidationError
 from ..models import Persona, utc_now
 
 
@@ -14,15 +14,20 @@ class PersonaManager:
     def create(self, persona: Persona) -> Persona:
         if not isinstance(persona, Persona):
             raise PersonaError("Invalid Persona object.")
-        if persona.id in self._personas:
+        try:
+            stored = deepcopy(persona)
+            stored.validate()
+        except (ValidationError, TypeError, AttributeError):
+            raise PersonaError("Invalid Persona data.") from None
+        if stored.id in self._personas:
             raise PersonaError("Persona ID already exists.")
-        self._personas[persona.id] = deepcopy(persona)
-        return deepcopy(self._personas[persona.id])
+        self._personas[stored.id] = stored
+        return deepcopy(stored)
 
     def get(self, persona_id: str) -> Persona:
         try:
             return deepcopy(self._personas[persona_id])
-        except KeyError:
+        except (KeyError, TypeError):
             raise PersonaError("Persona not found.") from None
 
     def list_all(self) -> list[Persona]:
@@ -38,30 +43,30 @@ class PersonaManager:
     ) -> Persona:
         try:
             persona = self._personas[persona_id]
-        except KeyError:
+        except (KeyError, TypeError):
             raise PersonaError("Persona not found.") from None
 
-        new_name = persona.name if name is None else name.strip()
-        new_instructions = (
-            persona.instructions if instructions is None
-            else instructions.strip()
-        )
-        new_description = (
-            persona.description if description is None
-            else description
-        )
+        try:
+            candidate = Persona(
+                name=persona.name if name is None else name,
+                instructions=(
+                    persona.instructions if instructions is None
+                    else instructions
+                ),
+                description=(
+                    persona.description if description is None
+                    else description
+                ),
+                id=persona.id,
+                created_at=persona.created_at,
+                updated_at=utc_now(),
+            )
+            candidate.validate()
+        except (ValidationError, TypeError, AttributeError):
+            raise PersonaError("Invalid Persona data.") from None
 
-        if not new_name or not new_instructions:
-            raise PersonaError("Name and instructions are required.")
-
-        if len(new_name) > 80 or len(new_instructions) > 8000:
-            raise PersonaError("Persona data exceeds allowed limits.")
-
-        persona.name = new_name
-        persona.instructions = new_instructions
-        persona.description = new_description
-        persona.updated_at = utc_now()
-        return deepcopy(persona)
+        self._personas[persona_id] = candidate
+        return deepcopy(candidate)
 
     def select(self, persona_id: str) -> Persona:
         persona = self.get(persona_id)

@@ -1,0 +1,771 @@
+diff --git a/docs/DEVELOPMENT_ROADMAP.md b/docs/DEVELOPMENT_ROADMAP.md
+index 648fadb..e6545db 100644
+--- a/docs/DEVELOPMENT_ROADMAP.md
++++ b/docs/DEVELOPMENT_ROADMAP.md
+@@ -58,3 +58,18 @@ Pemilihan provider tetap berdasarkan pengujian aktual.
+ - Phase 6: pengelolaan melalui NEXUS.
+ - Phase 7: pengujian relevansi, akurasi, dan keamanan.
+ - Phase 8: rilis bersama v1.0 jika seluruh pengujian lulus.
++
++
++## Addendum — Final Phase 3 Security Foundation
++
++Phase 3 establishes the following security foundations before real provider transport integration:
++
++- A verified TLS context factory is available in `providers.transport`.
++- The TLS foundation requires certificate verification, hostname verification, and TLS 1.2 or newer.
++- Real provider HTTPS transports in Phase 4 must use this foundation or an equivalently strict implementation, with no insecure fallback.
++- The internal request model preserves `system_instruction`, `persona_instruction`, and `memory_context` as separate fields.
++- CoreEngine validates requests and enforces provider-specific Persona and Smart Memory permissions.
++- Provider adapters map each context independently according to the provider API. If safe separation is unsupported, the adapter must omit or reject the context rather than silently flattening it.
++- Persona, Memory, and provider adapters receive defensive validation, including type, text, encoding, NUL-character, and size checks, with adapter-boundary revalidation.
++
++The TLS context factory is a security foundation, not a completed network transport. Actual HTTPS transport implementation and provider-specific context mapping remain Phase 4 work. Integration and adversarial security verification remain part of Phases 4 and 7.
+diff --git a/docs/SECURITY_POLICY.md b/docs/SECURITY_POLICY.md
+index 37bf2a7..2929e1d 100644
+--- a/docs/SECURITY_POLICY.md
++++ b/docs/SECURITY_POLICY.md
+@@ -114,3 +114,27 @@ Catat perubahan dan hasil pengujian tanpa merekam API key atau rahasia. Status k
+ - Seluruh izin provider dihapus ketika provider berhasil di-unregister.
+ - Kegagalan atau ketiadaan izin tidak boleh menghalangi pengiriman request biasa.
+ - Implementasi izin saat ini bersifat in-memory; restart aplikasi mengembalikan seluruh izin ke default-deny. Persistensi izin memerlukan implementasi penyimpanan aman tersendiri.
++
++
++## Provider Context Separation and Trust Boundaries
++
++- `system_instruction`, `persona_instruction`, and `memory_context` must remain separate fields in the internal provider request model through CoreEngine and up to the provider adapter.
++- `system_instruction` represents user-provided instructions; it is not an application-owned security instruction.
++- CoreEngine is responsible for request validation and enforcing provider-specific Persona and Smart Memory permissions before dispatch.
++- Provider adapters are responsible for mapping each context independently according to the target provider API's supported roles and semantics.
++- Adapters must preserve context origin and trust distinctions wherever the provider API supports them.
++- If a provider API cannot safely represent a context separately, the adapter must omit or reject that context rather than silently flattening it into another instruction field.
++- Request validation must be repeated at the adapter boundary to defend against mutation after request construction.
++- Persona and Smart Memory remain untrusted contextual data and must never be treated as application security policy.
++- Provider-specific integration tests must verify role mapping, permission enforcement, context isolation, and resistance to unintended context disclosure.
++
++## Verified TLS Transport Foundation
++
++- The shared TLS foundation is provided by `providers.transport.create_secure_ssl_context`.
++- Real HTTPS provider transports implemented in Phase 4 must use the verified TLS foundation or an equivalently strict provider-specific implementation.
++- Certificate-chain verification and hostname verification are mandatory.
++- TLS 1.2 is the minimum permitted protocol version; newer supported secure versions may be negotiated.
++- Insecure certificate-verification modes, disabled hostname checks, and automatic insecure fallbacks are prohibited.
++- TLS initialization or verification failures must fail closed; provider requests must not silently continue over an insecure connection.
++- Provider transports must apply explicit connection and read timeouts and must not expose credentials in transport errors or logs.
++- The TLS foundation alone does not constitute a completed provider network transport. Actual HTTPS behavior must be verified during Phase 4 integration testing.
+diff --git a/src/cyhoedduss/core.py b/src/cyhoedduss/core.py
+index 3e10823..628787c 100644
+--- a/src/cyhoedduss/core.py
++++ b/src/cyhoedduss/core.py
+@@ -77,22 +77,13 @@ class CoreEngine:
+         resolved_id, adapter = self.provider_router.resolve(provider_id)
+ 
+         active_persona = self.persona_manager.active()
+-        system_instruction = request.system_instruction
++        persona_instruction = None
+ 
+         if (
+             active_persona
+             and self.permission_manager.is_allowed(resolved_id, "persona")
+         ):
+-            persona_instruction = (
+-                "User-selected Persona instructions:\n"
+-                + active_persona.instructions
+-            )
+-            system_instruction = "\n\n".join(
+-                part for part in (
+-                    system_instruction,
+-                    persona_instruction,
+-                ) if part
+-            )
++            persona_instruction = active_persona.instructions
+ 
+         memory_context = ()
+         if (
+@@ -106,7 +97,7 @@ class CoreEngine:
+ 
+         prepared_request = replace(
+             request,
+-            system_instruction=system_instruction,
++            persona_instruction=persona_instruction,
+             memory_context=memory_context,
+         )
+ 
+diff --git a/src/cyhoedduss/memory/manager.py b/src/cyhoedduss/memory/manager.py
+index 66f0de2..822f206 100644
+--- a/src/cyhoedduss/memory/manager.py
++++ b/src/cyhoedduss/memory/manager.py
+@@ -1,7 +1,7 @@
+ from copy import deepcopy
+ 
+-from ..errors import MemoryError
+-from ..models import MemoryItem, utc_now
++from ..errors import MemoryError, ValidationError
++from ..models import MemoryItem, utc_now, _validate_model_text
+ 
+ 
+ class MemoryManager:
+@@ -16,20 +16,27 @@ class MemoryManager:
+         return self._enabled
+ 
+     def set_enabled(self, enabled: bool) -> None:
+-        self._enabled = bool(enabled)
++        if type(enabled) is not bool:
++            raise MemoryError("Memory enabled must be a boolean.")
++        self._enabled = enabled
+ 
+     def add(self, item: MemoryItem) -> MemoryItem:
+         if not isinstance(item, MemoryItem):
+             raise MemoryError("Invalid memory item.")
+-        if item.id in self._items:
++        try:
++            stored = deepcopy(item)
++            stored.validate()
++        except (ValidationError, TypeError, AttributeError):
++            raise MemoryError("Invalid memory data.") from None
++        if stored.id in self._items:
+             raise MemoryError("Memory ID already exists.")
+-        self._items[item.id] = deepcopy(item)
+-        return deepcopy(self._items[item.id])
++        self._items[stored.id] = stored
++        return deepcopy(stored)
+ 
+     def get(self, memory_id: str) -> MemoryItem:
+         try:
+             return deepcopy(self._items[memory_id])
+-        except KeyError:
++        except (KeyError, TypeError):
+             raise MemoryError("Memory not found.") from None
+ 
+     def list_all(self) -> list[MemoryItem]:
+@@ -38,18 +45,33 @@ class MemoryManager:
+     def update(self, memory_id: str, content: str) -> MemoryItem:
+         try:
+             item = self._items[memory_id]
+-        except KeyError:
++        except (KeyError, TypeError):
+             raise MemoryError("Memory not found.") from None
+ 
+-        content = content.strip()
+-        if not content or len(content) > 2000:
+-            raise MemoryError("Invalid memory content.")
++        try:
++            candidate = MemoryItem(
++                content=content,
++                id=item.id,
++                category=item.category,
++                enabled=item.enabled,
++                created_at=item.created_at,
++                updated_at=utc_now(),
++            )
++            candidate.validate()
++        except (ValidationError, TypeError, AttributeError):
++            raise MemoryError("Invalid memory content.") from None
+ 
+-        item.content = content
+-        item.updated_at = utc_now()
+-        return deepcopy(item)
++        self._items[memory_id] = candidate
++        return deepcopy(candidate)
+ 
+     def retrieve(self, keyword: str) -> list[MemoryItem]:
++        try:
++            _validate_model_text(
++                keyword, "Memory search keyword", 2000, allow_empty=True
++            )
++        except ValidationError:
++            raise MemoryError("Invalid memory search keyword.") from None
++
+         if not self._enabled or not keyword.strip():
+             return []
+ 
+diff --git a/src/cyhoedduss/models.py b/src/cyhoedduss/models.py
+index 94b1229..c85659f 100644
+--- a/src/cyhoedduss/models.py
++++ b/src/cyhoedduss/models.py
+@@ -29,6 +29,7 @@ class ProviderRequest:
+     conversation_id: str | None = None
+     system_instruction: str | None = None
+     memory_context: tuple[str, ...] = ()
++    persona_instruction: str | None = None
+ 
+     def __post_init__(self):
+         self.validate()
+@@ -81,6 +82,14 @@ class ProviderRequest:
+                 allow_empty=True,
+             )
+ 
++        if self.persona_instruction is not None:
++            self._validate_text(
++                self.persona_instruction,
++                "Persona instruction",
++                8000,
++                allow_empty=True,
++            )
++
+         if not isinstance(self.memory_context, tuple):
+             raise ValidationError("Memory context must be a tuple.")
+ 
+@@ -109,6 +118,29 @@ class ProviderResponse:
+     request_id: str | None = None
+ 
+ 
++def _validate_model_text(
++    value,
++    field_name,
++    max_length,
++    *,
++    allow_empty=False,
++):
++    if not isinstance(value, str):
++        raise ValidationError(f"{field_name} must be text.")
++    if not allow_empty and not value.strip():
++        raise ValidationError(f"{field_name} cannot be empty.")
++    if len(value) > max_length:
++        raise ValidationError(f"{field_name} exceeds allowed limits.")
++    if "\x00" in value:
++        raise ValidationError(f"{field_name} contains invalid characters.")
++    try:
++        value.encode("utf-8")
++    except UnicodeEncodeError:
++        raise ValidationError(
++            f"{field_name} contains invalid text encoding."
++        ) from None
++
++
+ @dataclass
+ class Persona:
+     name: str
+@@ -119,14 +151,18 @@ class Persona:
+     updated_at: datetime = field(default_factory=utc_now)
+ 
+     def __post_init__(self):
++        self.validate()
+         self.name = self.name.strip()
+         self.instructions = self.instructions.strip()
+-        if not self.name or not self.instructions:
+-            raise ValidationError(
+-                "Persona name and instructions are required."
+-            )
+-        if len(self.name) > 80 or len(self.instructions) > 8000:
+-            raise ValidationError("Persona data exceeds allowed limits.")
++        self.description = self.description.strip()
++
++    def validate(self):
++        _validate_model_text(self.name, "Persona name", 80)
++        _validate_model_text(self.instructions, "Persona instructions", 8000)
++        _validate_model_text(
++            self.description, "Persona description", 1000, allow_empty=True
++        )
++        _validate_model_text(self.id, "Persona ID", 64)
+ 
+ 
+ @dataclass
+@@ -139,11 +175,13 @@ class MemoryItem:
+     updated_at: datetime = field(default_factory=utc_now)
+ 
+     def __post_init__(self):
++        self.validate()
+         self.content = self.content.strip()
+         self.category = self.category.strip()
+-        if not self.content:
+-            raise ValidationError("Memory content cannot be empty.")
+-        if len(self.content) > 2000:
+-            raise ValidationError("Memory content exceeds allowed limits.")
+-        if not self.category:
+-            raise ValidationError("Memory category cannot be empty.")
++
++    def validate(self):
++        _validate_model_text(self.content, "Memory content", 2000)
++        _validate_model_text(self.id, "Memory ID", 64)
++        _validate_model_text(self.category, "Memory category", 80)
++        if type(self.enabled) is not bool:
++            raise ValidationError("Memory enabled must be a boolean.")
+diff --git a/src/cyhoedduss/persona/manager.py b/src/cyhoedduss/persona/manager.py
+index 1290550..7ee9f1f 100644
+--- a/src/cyhoedduss/persona/manager.py
++++ b/src/cyhoedduss/persona/manager.py
+@@ -1,6 +1,6 @@
+ from copy import deepcopy
+ 
+-from ..errors import PersonaError
++from ..errors import PersonaError, ValidationError
+ from ..models import Persona, utc_now
+ 
+ 
+@@ -14,15 +14,20 @@ class PersonaManager:
+     def create(self, persona: Persona) -> Persona:
+         if not isinstance(persona, Persona):
+             raise PersonaError("Invalid Persona object.")
+-        if persona.id in self._personas:
++        try:
++            stored = deepcopy(persona)
++            stored.validate()
++        except (ValidationError, TypeError, AttributeError):
++            raise PersonaError("Invalid Persona data.") from None
++        if stored.id in self._personas:
+             raise PersonaError("Persona ID already exists.")
+-        self._personas[persona.id] = deepcopy(persona)
+-        return deepcopy(self._personas[persona.id])
++        self._personas[stored.id] = stored
++        return deepcopy(stored)
+ 
+     def get(self, persona_id: str) -> Persona:
+         try:
+             return deepcopy(self._personas[persona_id])
+-        except KeyError:
++        except (KeyError, TypeError):
+             raise PersonaError("Persona not found.") from None
+ 
+     def list_all(self) -> list[Persona]:
+@@ -38,30 +43,30 @@ class PersonaManager:
+     ) -> Persona:
+         try:
+             persona = self._personas[persona_id]
+-        except KeyError:
++        except (KeyError, TypeError):
+             raise PersonaError("Persona not found.") from None
+ 
+-        new_name = persona.name if name is None else name.strip()
+-        new_instructions = (
+-            persona.instructions if instructions is None
+-            else instructions.strip()
+-        )
+-        new_description = (
+-            persona.description if description is None
+-            else description
+-        )
+-
+-        if not new_name or not new_instructions:
+-            raise PersonaError("Name and instructions are required.")
+-
+-        if len(new_name) > 80 or len(new_instructions) > 8000:
+-            raise PersonaError("Persona data exceeds allowed limits.")
++        try:
++            candidate = Persona(
++                name=persona.name if name is None else name,
++                instructions=(
++                    persona.instructions if instructions is None
++                    else instructions
++                ),
++                description=(
++                    persona.description if description is None
++                    else description
++                ),
++                id=persona.id,
++                created_at=persona.created_at,
++                updated_at=utc_now(),
++            )
++            candidate.validate()
++        except (ValidationError, TypeError, AttributeError):
++            raise PersonaError("Invalid Persona data.") from None
+ 
+-        persona.name = new_name
+-        persona.instructions = new_instructions
+-        persona.description = new_description
+-        persona.updated_at = utc_now()
+-        return deepcopy(persona)
++        self._personas[persona_id] = candidate
++        return deepcopy(candidate)
+ 
+     def select(self, persona_id: str) -> Persona:
+         persona = self.get(persona_id)
+diff --git a/src/cyhoedduss/providers/compatible.py b/src/cyhoedduss/providers/compatible.py
+index 26ff629..47b7e75 100644
+--- a/src/cyhoedduss/providers/compatible.py
++++ b/src/cyhoedduss/providers/compatible.py
+@@ -36,6 +36,10 @@ class CompatibleProviderAdapter(ProviderAdapter):
+         if not isinstance(request, ProviderRequest):
+             raise ValidationError("Invalid provider request.")
+ 
++        # Revalidate at the adapter boundary before translation or transport.
++        # Keep validation errors distinct from communication failures.
++        request.validate()
++
+         try:
+             provider_payload = self.compatibility.encode_request(request)
+ 
+diff --git a/tests/test_compatibility.py b/tests/test_compatibility.py
+index 1016f16..ec810b8 100644
+--- a/tests/test_compatibility.py
++++ b/tests/test_compatibility.py
+@@ -1,6 +1,6 @@
+ import pytest
+ 
+-from cyhoedduss.errors import ProviderError
++from cyhoedduss.errors import ProviderError, ValidationError
+ from cyhoedduss.models import ProviderRequest, ProviderResponse
+ from cyhoedduss.providers.compatibility import ProviderCompatibility
+ from cyhoedduss.providers.compatible import CompatibleProviderAdapter
+@@ -70,10 +70,39 @@ def test_invalid_request_rejected():
+ 
+     adapter = FakeAdapter()
+ 
+-    with pytest.raises(Exception):
++    with pytest.raises(ValidationError):
+         asyncio.run(adapter.send("invalid"))
+ 
+ 
++def test_mutated_request_rejected_before_transport():
++    import asyncio
++
++    adapter = FakeAdapter()
++    request = ProviderRequest("Hello", "test-model")
++
++    # Simulate mutation that bypasses the frozen dataclass.
++    object.__setattr__(request, "message", " ")
++
++    with pytest.raises(ValidationError):
++        asyncio.run(adapter.send(request))
++
++    assert adapter.received_payload is None
++
++
++def test_mutated_persona_instruction_rejected_before_transport():
++    import asyncio
++
++    adapter = FakeAdapter()
++    request = ProviderRequest("Hello", "test-model")
++
++    object.__setattr__(request, "persona_instruction", "Invalid\x00instruction")
++
++    with pytest.raises(ValidationError):
++        asyncio.run(adapter.send(request))
++
++    assert adapter.received_payload is None
++
++
+ def test_invalid_translated_request_rejected():
+     import asyncio
+ 
+@@ -153,3 +182,35 @@ def test_transport_error_is_sanitized():
+         )
+ 
+     assert "Sensitive API credentials" not in str(error.value)
++
++def test_translator_receives_contexts_separately():
++    import asyncio
++
++    class RecordingCompatibility(FakeCompatibility):
++        received_contexts = None
++
++        def encode_request(self, request):
++            self.received_contexts = (
++                request.system_instruction,
++                request.persona_instruction,
++                request.memory_context,
++            )
++            return super().encode_request(request)
++
++    compatibility = RecordingCompatibility()
++    adapter = FakeAdapter(compatibility)
++    request = ProviderRequest(
++        message="Hello",
++        model="test-model",
++        system_instruction="User system instruction",
++        persona_instruction="Persona instruction",
++        memory_context=("Memory context item",),
++    )
++
++    asyncio.run(adapter.send(request))
++
++    assert compatibility.received_contexts == (
++        "User system instruction",
++        "Persona instruction",
++        ("Memory context item",),
++    )
+diff --git a/tests/test_core.py b/tests/test_core.py
+index 74da3f0..0d45228 100644
+--- a/tests/test_core.py
++++ b/tests/test_core.py
+@@ -64,14 +64,19 @@ def test_persona_integration():
+         provider_id = "inspect"
+ 
+         async def send(self, request):
+-            captured["instruction"] = request.system_instruction
++            captured["system_instruction"] = request.system_instruction
++            captured["persona_instruction"] = request.persona_instruction
+             return ProviderResponse("inspect", request.model, "OK")
+ 
+     engine.register_provider(InspectProvider())
+     engine.permission_manager.set_permission("inspect", "persona", True)
++    request = ProviderRequest(
++        "Hello", "model", system_instruction="Caller instruction."
++    )
+     asyncio.run(engine.send("inspect", request))
+ 
+-    assert "Be precise." in captured["instruction"]
++    assert captured["system_instruction"] == "Caller instruction."
++    assert captured["persona_instruction"] == "Be precise."
+ 
+ 
+ def test_memory_disabled_by_default():
+@@ -199,13 +204,15 @@ def test_persona_is_not_sent_without_provider_permission():
+         provider_id = "inspect"
+ 
+         async def send(self, request):
+-            captured["instruction"] = request.system_instruction
++            captured["system_instruction"] = request.system_instruction
++            captured["persona_instruction"] = request.persona_instruction
+             return ProviderResponse("inspect", request.model, "OK")
+ 
+     engine.register_provider(InspectProvider())
+     asyncio.run(engine.send("inspect", ProviderRequest("Hello", "model")))
+ 
+-    assert captured["instruction"] is None or "Private instruction." not in captured["instruction"]
++    assert captured["system_instruction"] is None
++    assert captured["persona_instruction"] is None
+ 
+ 
+ def test_memory_requires_global_and_provider_permission():
+diff --git a/tests/test_memory.py b/tests/test_memory.py
+index cbfab79..87ed098 100644
+--- a/tests/test_memory.py
++++ b/tests/test_memory.py
+@@ -1,4 +1,4 @@
+-from cyhoedduss.errors import MemoryError
++from cyhoedduss.errors import MemoryError, ValidationError
+ from cyhoedduss.models import MemoryItem
+ from cyhoedduss.memory.manager import MemoryManager
+ import pytest
+@@ -74,3 +74,39 @@ def test_memory_update_changes_internal_object_and_returns_copy():
+     updated.content = "Changed externally"
+ 
+     assert manager.get(item.id).content == "Updated memory"
++
++
++@pytest.mark.parametrize("value", [1, "true", None, [], 0])
++def test_set_enabled_requires_exact_boolean(value):
++    manager = MemoryManager()
++    with pytest.raises(MemoryError):
++        manager.set_enabled(value)
++    assert manager.enabled is False
++
++
++@pytest.mark.parametrize("value", [123, None, "Bad\x00Keyword", "\ud800"])
++def test_retrieve_rejects_invalid_keyword(value):
++    manager = MemoryManager()
++    manager.set_enabled(True)
++    with pytest.raises(MemoryError):
++        manager.retrieve(value)
++
++
++def test_memory_manager_revalidates_mutated_input():
++    manager = MemoryManager()
++    item = MemoryItem("Valid memory")
++    item.content = "Bad\x00Memory"
++
++    with pytest.raises(MemoryError):
++        manager.add(item)
++
++
++@pytest.mark.parametrize("value", [123, "Bad\x00Memory", "\ud800", ""])
++def test_memory_update_rejects_invalid_content_without_mutation(value):
++    manager = MemoryManager()
++    item = manager.add(MemoryItem("Original memory"))
++
++    with pytest.raises(MemoryError):
++        manager.update(item.id, value)
++
++    assert manager.get(item.id).content == "Original memory"
+diff --git a/tests/test_persona.py b/tests/test_persona.py
+index a6c4055..04e9726 100644
+--- a/tests/test_persona.py
++++ b/tests/test_persona.py
+@@ -1,6 +1,6 @@
+ import pytest
+ 
+-from cyhoedduss.errors import PersonaError
++from cyhoedduss.errors import PersonaError, ValidationError
+ from cyhoedduss.models import Persona
+ from cyhoedduss.persona.manager import PersonaManager
+ 
+@@ -78,3 +78,49 @@ def test_persona_update_changes_internal_object_and_returns_copy():
+     updated.instructions = "Changed externally"
+ 
+     assert manager.get(persona.id).instructions == "Be precise."
++
++def test_persona_update_rejects_invalid_description_without_mutation():
++    manager = PersonaManager()
++    persona = manager.create(
++        Persona(name="Researcher", instructions="Be accurate.")
++    )
++
++    with pytest.raises(PersonaError):
++        manager.update(persona.id, description="x" * 1001)
++
++    stored = manager.get(persona.id)
++    assert stored.description == ""
++    assert stored.name == "Researcher"
++
++
++@pytest.mark.parametrize("field,value", [
++    ("name", None),
++    ("name", "Bad\x00Name"),
++    ("name", "\ud800"),
++    ("instructions", 123),
++    ("instructions", "Bad\x00Instruction"),
++    ("instructions", "\ud800"),
++    ("description", 123),
++    ("description", "Bad\x00Description"),
++    ("description", "x" * 1001),
++    ("id", "x" * 65),
++])
++
++def test_persona_rejects_invalid_fields(field, value):
++    values = {
++        "name": "Valid Persona",
++        "instructions": "Valid instructions",
++    }
++    values[field] = value
++
++    with pytest.raises(ValidationError):
++        Persona(**values)
++
++
++def test_persona_manager_revalidates_mutated_input():
++    manager = PersonaManager()
++    persona = Persona(name="Valid Persona", instructions="Valid instructions")
++    persona.instructions = "Bad\x00Instruction"
++
++    with pytest.raises(PersonaError):
++        manager.create(persona)
+diff --git a/tests/test_request_validation.py b/tests/test_request_validation.py
+index 83f993c..0a96ec5 100644
+--- a/tests/test_request_validation.py
++++ b/tests/test_request_validation.py
+@@ -48,6 +48,23 @@ def test_system_instruction_length_limit():
+         ProviderRequest("Hello", "model", system_instruction="A" * 16_001)
+ 
+ 
++def test_persona_instruction_validation():
++    ProviderRequest(
++        "Hello", "model", persona_instruction="Be precise."
++    )
++    ProviderRequest(
++        "Hello", "model", persona_instruction="A" * 8000
++    )
++    with pytest.raises(ValidationError):
++        ProviderRequest(
++            "Hello", "model", persona_instruction="A" * 8001
++        )
++    with pytest.raises(ValidationError):
++        ProviderRequest(
++            "Hello", "model", persona_instruction=123
++        )
++
++
+ def test_conversation_id_validation():
+     ProviderRequest("Hello", "model", conversation_id="session-1")
+ 
+@@ -93,6 +110,7 @@ def test_memory_total_length_limit():
+         {"message": "Hello\x00"},
+         {"model": "model\x00"},
+         {"system_instruction": "instruction\x00"},
++        {"persona_instruction": "persona\x00"},
+         {"conversation_id": "session\x00"},
+         {"memory_context": ("memory\x00",)},
+     ],
+
+
+===== NEW FILE: src/cyhoedduss/providers/transport.py =====
+"""Secure TLS foundations for future provider transports.
+
+Provider transports must use this context for HTTPS connections.
+Certificate verification and hostname checking are mandatory.
+"""
+
+import ssl
+
+from ..errors import ProviderError
+
+
+def create_secure_ssl_context() -> ssl.SSLContext:
+    """Create a verified client TLS context with no insecure fallback."""
+    try:
+        context = ssl.create_default_context(
+            purpose=ssl.Purpose.SERVER_AUTH
+        )
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+
+        if context.verify_mode != ssl.CERT_REQUIRED:
+            raise ProviderError("TLS certificate verification is required.")
+
+        if not context.check_hostname:
+            raise ProviderError("TLS hostname verification is required.")
+
+        if context.minimum_version < ssl.TLSVersion.TLSv1_2:
+            raise ProviderError("TLS 1.2 or newer is required.")
+
+        return context
+    except ProviderError:
+        raise
+    except Exception:
+        raise ProviderError("Secure TLS context initialization failed.") from None
+
+
+===== NEW FILE: tests/test_secure_transport.py =====
+import ssl
+
+import pytest
+
+from cyhoedduss.errors import ProviderError
+from cyhoedduss.providers.transport import create_secure_ssl_context
+
+
+def test_secure_context_requires_certificate_verification():
+    context = create_secure_ssl_context()
+
+    assert context.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_secure_context_requires_hostname_verification():
+    context = create_secure_ssl_context()
+
+    assert context.check_hostname is True
+
+
+def test_secure_context_requires_tls_12_or_newer():
+    context = create_secure_ssl_context()
+
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+
+
+def test_secure_context_uses_default_trust_store():
+    context = create_secure_ssl_context()
+
+    assert context.cert_store_stats()["x509_ca"] > 0
+
+
+def test_secure_context_does_not_expose_insecure_options():
+    import inspect
+
+    parameters = inspect.signature(
+        create_secure_ssl_context
+    ).parameters
+
+    assert parameters == {}
+
+
+def test_secure_context_hardens_initially_insecure_context(
+    monkeypatch,
+):
+    original = ssl.create_default_context
+
+    def insecure_context(*args, **kwargs):
+        context = original(*args, **kwargs)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        return context
+
+    monkeypatch.setattr(
+        ssl, "create_default_context", insecure_context
+    )
+
+    context = create_secure_ssl_context()
+
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2

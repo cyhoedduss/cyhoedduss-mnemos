@@ -1,7 +1,7 @@
 from copy import deepcopy
 
-from ..errors import MemoryError
-from ..models import MemoryItem, utc_now
+from ..errors import MemoryError, ValidationError
+from ..models import MemoryItem, utc_now, _validate_model_text
 
 
 class MemoryManager:
@@ -16,20 +16,27 @@ class MemoryManager:
         return self._enabled
 
     def set_enabled(self, enabled: bool) -> None:
-        self._enabled = bool(enabled)
+        if type(enabled) is not bool:
+            raise MemoryError("Memory enabled must be a boolean.")
+        self._enabled = enabled
 
     def add(self, item: MemoryItem) -> MemoryItem:
         if not isinstance(item, MemoryItem):
             raise MemoryError("Invalid memory item.")
-        if item.id in self._items:
+        try:
+            stored = deepcopy(item)
+            stored.validate()
+        except (ValidationError, TypeError, AttributeError):
+            raise MemoryError("Invalid memory data.") from None
+        if stored.id in self._items:
             raise MemoryError("Memory ID already exists.")
-        self._items[item.id] = deepcopy(item)
-        return deepcopy(self._items[item.id])
+        self._items[stored.id] = stored
+        return deepcopy(stored)
 
     def get(self, memory_id: str) -> MemoryItem:
         try:
             return deepcopy(self._items[memory_id])
-        except KeyError:
+        except (KeyError, TypeError):
             raise MemoryError("Memory not found.") from None
 
     def list_all(self) -> list[MemoryItem]:
@@ -38,18 +45,33 @@ class MemoryManager:
     def update(self, memory_id: str, content: str) -> MemoryItem:
         try:
             item = self._items[memory_id]
-        except KeyError:
+        except (KeyError, TypeError):
             raise MemoryError("Memory not found.") from None
 
-        content = content.strip()
-        if not content or len(content) > 2000:
-            raise MemoryError("Invalid memory content.")
+        try:
+            candidate = MemoryItem(
+                content=content,
+                id=item.id,
+                category=item.category,
+                enabled=item.enabled,
+                created_at=item.created_at,
+                updated_at=utc_now(),
+            )
+            candidate.validate()
+        except (ValidationError, TypeError, AttributeError):
+            raise MemoryError("Invalid memory content.") from None
 
-        item.content = content
-        item.updated_at = utc_now()
-        return deepcopy(item)
+        self._items[memory_id] = candidate
+        return deepcopy(candidate)
 
     def retrieve(self, keyword: str) -> list[MemoryItem]:
+        try:
+            _validate_model_text(
+                keyword, "Memory search keyword", 2000, allow_empty=True
+            )
+        except ValidationError:
+            raise MemoryError("Invalid memory search keyword.") from None
+
         if not self._enabled or not keyword.strip():
             return []
 

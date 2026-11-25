@@ -1,6 +1,6 @@
 import pytest
 
-from cyhoedduss.errors import ProviderError
+from cyhoedduss.errors import ProviderError, ValidationError
 from cyhoedduss.models import ProviderRequest, ProviderResponse
 from cyhoedduss.providers.compatibility import ProviderCompatibility
 from cyhoedduss.providers.compatible import CompatibleProviderAdapter
@@ -70,8 +70,37 @@ def test_invalid_request_rejected():
 
     adapter = FakeAdapter()
 
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         asyncio.run(adapter.send("invalid"))
+
+
+def test_mutated_request_rejected_before_transport():
+    import asyncio
+
+    adapter = FakeAdapter()
+    request = ProviderRequest("Hello", "test-model")
+
+    # Simulate mutation that bypasses the frozen dataclass.
+    object.__setattr__(request, "message", " ")
+
+    with pytest.raises(ValidationError):
+        asyncio.run(adapter.send(request))
+
+    assert adapter.received_payload is None
+
+
+def test_mutated_persona_instruction_rejected_before_transport():
+    import asyncio
+
+    adapter = FakeAdapter()
+    request = ProviderRequest("Hello", "test-model")
+
+    object.__setattr__(request, "persona_instruction", "Invalid\x00instruction")
+
+    with pytest.raises(ValidationError):
+        asyncio.run(adapter.send(request))
+
+    assert adapter.received_payload is None
 
 
 def test_invalid_translated_request_rejected():
@@ -153,3 +182,35 @@ def test_transport_error_is_sanitized():
         )
 
     assert "Sensitive API credentials" not in str(error.value)
+
+def test_translator_receives_contexts_separately():
+    import asyncio
+
+    class RecordingCompatibility(FakeCompatibility):
+        received_contexts = None
+
+        def encode_request(self, request):
+            self.received_contexts = (
+                request.system_instruction,
+                request.persona_instruction,
+                request.memory_context,
+            )
+            return super().encode_request(request)
+
+    compatibility = RecordingCompatibility()
+    adapter = FakeAdapter(compatibility)
+    request = ProviderRequest(
+        message="Hello",
+        model="test-model",
+        system_instruction="User system instruction",
+        persona_instruction="Persona instruction",
+        memory_context=("Memory context item",),
+    )
+
+    asyncio.run(adapter.send(request))
+
+    assert compatibility.received_contexts == (
+        "User system instruction",
+        "Persona instruction",
+        ("Memory context item",),
+    )

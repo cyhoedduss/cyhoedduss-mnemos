@@ -36,6 +36,10 @@ class CompatibleProviderAdapter(ProviderAdapter):
         if not isinstance(request, ProviderRequest):
             raise ValidationError("Invalid provider request.")
 
+        # Revalidate at the adapter boundary before translation or transport.
+        # Keep validation errors distinct from communication failures.
+        request.validate()
+
         try:
             provider_payload = self.compatibility.encode_request(request)
 

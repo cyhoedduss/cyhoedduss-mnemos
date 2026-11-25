@@ -48,6 +48,23 @@ def test_system_instruction_length_limit():
         ProviderRequest("Hello", "model", system_instruction="A" * 16_001)
 
 
+def test_persona_instruction_validation():
+    ProviderRequest(
+        "Hello", "model", persona_instruction="Be precise."
+    )
+    ProviderRequest(
+        "Hello", "model", persona_instruction="A" * 8000
+    )
+    with pytest.raises(ValidationError):
+        ProviderRequest(
+            "Hello", "model", persona_instruction="A" * 8001
+        )
+    with pytest.raises(ValidationError):
+        ProviderRequest(
+            "Hello", "model", persona_instruction=123
+        )
+
+
 def test_conversation_id_validation():
     ProviderRequest("Hello", "model", conversation_id="session-1")
 
@@ -93,6 +110,7 @@ def test_memory_total_length_limit():
         {"message": "Hello\x00"},
         {"model": "model\x00"},
         {"system_instruction": "instruction\x00"},
+        {"persona_instruction": "persona\x00"},
         {"conversation_id": "session\x00"},
         {"memory_context": ("memory\x00",)},
     ],

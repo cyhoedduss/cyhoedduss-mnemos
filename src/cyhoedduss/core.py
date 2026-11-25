@@ -77,22 +77,13 @@ class CoreEngine:
         resolved_id, adapter = self.provider_router.resolve(provider_id)
 
         active_persona = self.persona_manager.active()
-        system_instruction = request.system_instruction
+        persona_instruction = None
 
         if (
             active_persona
             and self.permission_manager.is_allowed(resolved_id, "persona")
         ):
-            persona_instruction = (
-                "User-selected Persona instructions:\n"
-                + active_persona.instructions
-            )
-            system_instruction = "\n\n".join(
-                part for part in (
-                    system_instruction,
-                    persona_instruction,
-                ) if part
-            )
+            persona_instruction = active_persona.instructions
 
         memory_context = ()
         if (
@@ -106,7 +97,7 @@ class CoreEngine:
 
         prepared_request = replace(
             request,
-            system_instruction=system_instruction,
+            persona_instruction=persona_instruction,
             memory_context=memory_context,
         )
 

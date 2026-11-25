@@ -114,3 +114,27 @@ Catat perubahan dan hasil pengujian tanpa merekam API key atau rahasia. Status k
 - Seluruh izin provider dihapus ketika provider berhasil di-unregister.
 - Kegagalan atau ketiadaan izin tidak boleh menghalangi pengiriman request biasa.
 - Implementasi izin saat ini bersifat in-memory; restart aplikasi mengembalikan seluruh izin ke default-deny. Persistensi izin memerlukan implementasi penyimpanan aman tersendiri.
+
+
+## Provider Context Separation and Trust Boundaries
+
+- `system_instruction`, `persona_instruction`, and `memory_context` must remain separate fields in the internal provider request model through CoreEngine and up to the provider adapter.
+- `system_instruction` represents user-provided instructions; it is not an application-owned security instruction.
+- CoreEngine is responsible for request validation and enforcing provider-specific Persona and Smart Memory permissions before dispatch.
+- Provider adapters are responsible for mapping each context independently according to the target provider API's supported roles and semantics.
+- Adapters must preserve context origin and trust distinctions wherever the provider API supports them.
+- If a provider API cannot safely represent a context separately, the adapter must omit or reject that context rather than silently flattening it into another instruction field.
+- Request validation must be repeated at the adapter boundary to defend against mutation after request construction.
+- Persona and Smart Memory remain untrusted contextual data and must never be treated as application security policy.
+- Provider-specific integration tests must verify role mapping, permission enforcement, context isolation, and resistance to unintended context disclosure.
+
+## Verified TLS Transport Foundation
+
+- The shared TLS foundation is provided by `providers.transport.create_secure_ssl_context`.
+- Real HTTPS provider transports implemented in Phase 4 must use the verified TLS foundation or an equivalently strict provider-specific implementation.
+- Certificate-chain verification and hostname verification are mandatory.
+- TLS 1.2 is the minimum permitted protocol version; newer supported secure versions may be negotiated.
+- Insecure certificate-verification modes, disabled hostname checks, and automatic insecure fallbacks are prohibited.
+- TLS initialization or verification failures must fail closed; provider requests must not silently continue over an insecure connection.
+- Provider transports must apply explicit connection and read timeouts and must not expose credentials in transport errors or logs.
+- The TLS foundation alone does not constitute a completed provider network transport. Actual HTTPS behavior must be verified during Phase 4 integration testing.

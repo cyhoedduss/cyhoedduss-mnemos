@@ -29,6 +29,7 @@ class ProviderRequest:
     conversation_id: str | None = None
     system_instruction: str | None = None
     memory_context: tuple[str, ...] = ()
+    persona_instruction: str | None = None
 
     def __post_init__(self):
         self.validate()
@@ -81,6 +82,14 @@ class ProviderRequest:
                 allow_empty=True,
             )
 
+        if self.persona_instruction is not None:
+            self._validate_text(
+                self.persona_instruction,
+                "Persona instruction",
+                8000,
+                allow_empty=True,
+            )
+
         if not isinstance(self.memory_context, tuple):
             raise ValidationError("Memory context must be a tuple.")
 
@@ -109,6 +118,45 @@ class ProviderResponse:
     request_id: str | None = None
 
 
+
+def _validate_model_timestamp(value, field_name):
+    if not isinstance(value, datetime):
+        raise ValidationError(f"{field_name} must be a datetime.")
+    try:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValidationError(
+                f"{field_name} must be timezone-aware."
+            )
+    except ValidationError:
+        raise
+    except Exception:
+        raise ValidationError(
+            f"{field_name} must have a valid timezone."
+        ) from None
+
+def _validate_model_text(
+    value,
+    field_name,
+    max_length,
+    *,
+    allow_empty=False,
+):
+    if not isinstance(value, str):
+        raise ValidationError(f"{field_name} must be text.")
+    if not allow_empty and not value.strip():
+        raise ValidationError(f"{field_name} cannot be empty.")
+    if len(value) > max_length:
+        raise ValidationError(f"{field_name} exceeds allowed limits.")
+    if "\x00" in value:
+        raise ValidationError(f"{field_name} contains invalid characters.")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValidationError(
+            f"{field_name} contains invalid text encoding."
+        ) from None
+
+
 @dataclass
 class Persona:
     name: str
@@ -119,14 +167,20 @@ class Persona:
     updated_at: datetime = field(default_factory=utc_now)
 
     def __post_init__(self):
+        self.validate()
         self.name = self.name.strip()
         self.instructions = self.instructions.strip()
-        if not self.name or not self.instructions:
-            raise ValidationError(
-                "Persona name and instructions are required."
-            )
-        if len(self.name) > 80 or len(self.instructions) > 8000:
-            raise ValidationError("Persona data exceeds allowed limits.")
+        self.description = self.description.strip()
+
+    def validate(self):
+        _validate_model_text(self.name, "Persona name", 80)
+        _validate_model_text(self.instructions, "Persona instructions", 8000)
+        _validate_model_text(
+            self.description, "Persona description", 1000, allow_empty=True
+        )
+        _validate_model_text(self.id, "Persona ID", 64)
+        _validate_model_timestamp(self.created_at, "Persona created_at")
+        _validate_model_timestamp(self.updated_at, "Persona updated_at")
 
 
 @dataclass
@@ -139,11 +193,15 @@ class MemoryItem:
     updated_at: datetime = field(default_factory=utc_now)
 
     def __post_init__(self):
+        self.validate()
         self.content = self.content.strip()
         self.category = self.category.strip()
-        if not self.content:
-            raise ValidationError("Memory content cannot be empty.")
-        if len(self.content) > 2000:
-            raise ValidationError("Memory content exceeds allowed limits.")
-        if not self.category:
-            raise ValidationError("Memory category cannot be empty.")
+
+    def validate(self):
+        _validate_model_text(self.content, "Memory content", 2000)
+        _validate_model_text(self.id, "Memory ID", 64)
+        _validate_model_text(self.category, "Memory category", 80)
+        if type(self.enabled) is not bool:
+            raise ValidationError("Memory enabled must be a boolean.")
+        _validate_model_timestamp(self.created_at, "Memory created_at")
+        _validate_model_timestamp(self.updated_at, "Memory updated_at")

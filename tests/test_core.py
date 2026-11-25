@@ -64,14 +64,19 @@ def test_persona_integration():
         provider_id = "inspect"
 
         async def send(self, request):
-            captured["instruction"] = request.system_instruction
+            captured["system_instruction"] = request.system_instruction
+            captured["persona_instruction"] = request.persona_instruction
             return ProviderResponse("inspect", request.model, "OK")
 
     engine.register_provider(InspectProvider())
     engine.permission_manager.set_permission("inspect", "persona", True)
+    request = ProviderRequest(
+        "Hello", "model", system_instruction="Caller instruction."
+    )
     asyncio.run(engine.send("inspect", request))
 
-    assert "Be precise." in captured["instruction"]
+    assert captured["system_instruction"] == "Caller instruction."
+    assert captured["persona_instruction"] == "Be precise."
 
 
 def test_memory_disabled_by_default():
@@ -199,13 +204,15 @@ def test_persona_is_not_sent_without_provider_permission():
         provider_id = "inspect"
 
         async def send(self, request):
-            captured["instruction"] = request.system_instruction
+            captured["system_instruction"] = request.system_instruction
+            captured["persona_instruction"] = request.persona_instruction
             return ProviderResponse("inspect", request.model, "OK")
 
     engine.register_provider(InspectProvider())
     asyncio.run(engine.send("inspect", ProviderRequest("Hello", "model")))
 
-    assert captured["instruction"] is None or "Private instruction." not in captured["instruction"]
+    assert captured["system_instruction"] is None
+    assert captured["persona_instruction"] is None
 
 
 def test_memory_requires_global_and_provider_permission():
