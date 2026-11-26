@@ -1,0 +1,4 @@
+6674f5675123f9ced61cee27c602769bcfd2a93aa3330df5742e99026c65b8f2  ./docs/CREDENTIAL_VAULT_SESSION_DESIGN.md
+d99488fd4d8ac45d7acc14c633b5125a1d305141d63bd2add88efe9cc22e05be  ./src/cyhoedduss/credential_vault.py
+c2f9855272ddb8cf32a38433c369af84cb474d75fea9b4c6cfacd5ca882f3faa  ./src/cyhoedduss/vault_session.py
+0d02b93589dd1760108168204e4dc0f6c080d2d1a370e530096fff5a5ee70a14  ./tests/test_vault_session.py

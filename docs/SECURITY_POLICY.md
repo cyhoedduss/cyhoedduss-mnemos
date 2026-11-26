@@ -138,3 +138,57 @@ Catat perubahan dan hasil pengujian tanpa merekam API key atau rahasia. Status k
 - TLS initialization or verification failures must fail closed; provider requests must not silently continue over an insecure connection.
 - Provider transports must apply explicit connection and read timeouts and must not expose credentials in transport errors or logs.
 - The TLS foundation alone does not constitute a completed provider network transport. Actual HTTPS behavior must be verified during Phase 4 integration testing.
+
+
+## Credential Vault Session Lifecycle — Design
+
+Target perilaku Lazy Vault Unlock:
+
+- Startup NEXUS tidak meminta passphrase dan tidak membuka Credential Vault.
+- Fitur yang tidak memerlukan kredensial tetap dapat digunakan ketika Vault terkunci.
+- Ketika operasi pertama membutuhkan API credential, NEXUS meminta passphrase
+  melalui input terminal tanpa menampilkan karakter yang diketik.
+- Setelah autentikasi berhasil, Vault tetap terbuka selama sesi aplikasi agar
+  pengguna tidak diminta passphrase berulang kali untuk setiap request.
+- Perintah penguncian manual dan proses keluar harus menutup sesi Vault.
+- Jalur keluar normal wajib memanggil penutupan Vault melalui mekanisme
+  `finally`; kegagalan penutupan harus dicatat tanpa membocorkan rahasia.
+- Penambahan, penggantian, dan penghapusan kredensial memerlukan verifikasi
+  passphrase ulang sebelum perubahan dilakukan.
+- Perubahan passphrase memerlukan passphrase lama dan passphrase baru yang
+  dikonfirmasi melalui input tersembunyi.
+- Passphrase dan API credential tidak boleh ditulis ke konfigurasi biasa,
+  HISTORY, Persona, Smart Memory, audit log, atau pesan error.
+- Jika autentikasi gagal, Vault tetap terkunci dan request provider yang
+  memerlukan kredensial tidak boleh dikirim.
+- Tidak ada pemulihan passphrase atau backdoor. Jika passphrase hilang,
+  kredensial terenkripsi tidak dapat dipulihkan; pengguna harus membuat Vault
+  baru dan memasukkan ulang kredensial setelah memahami konsekuensinya.
+
+Batasan implementasi:
+- Penutupan Vault harus menghapus referensi kredensial, objek Fernet, dan
+  material passphrase dari objek aktif sejauh yang dapat dilakukan runtime.
+- Python tidak menjamin zeroization sempurna untuk semua salinan objek immutable
+  di memori. Dokumentasi dan antarmuka tidak boleh mengklaim penghapusan memori
+  yang terjamin secara kriptografis.
+- Credential Vault hanya boleh dibuka saat diperlukan; adapter hanya menerima
+  credential selama kebutuhan autentikasi dan tidak boleh menyimpannya sebagai
+  cache jangka panjang.
+- Perilaku penguncian otomatis karena idle belum ditetapkan. Implementasi awal
+  menggunakan penguncian manual dan penutupan saat aplikasi keluar; kebijakan
+  idle dapat ditambahkan setelah evaluasi penggunaan dan risiko.
+
+
+## Phase 4 Transport Verification Boundaries — 2026-11-26
+
+Gemini and Groq have implemented transports with offline test coverage. Groq also has recorded direct API tests and a NEXUS live smoke test. OpenRouter implementation and offline tests are retained but deferred; it is not automatically registered and is not operationally tested.
+
+Timeout, disconnect, malformed JSON, and response-handling tests use offline
+test transports. These tests provide deterministic regression coverage but
+must not be described as live network qualification.
+
+Live evidence is provider-specific: Gemini has direct API model verification; Groq has direct API tests and a NEXUS live smoke test. These results do not establish production readiness or Free Plan quota. OpenRouter has no operational test in this project.
+
+Python runtime cleanup clears active references where implemented, but
+cannot guarantee cryptographic zeroization of all immutable secret copies
+in process memory.

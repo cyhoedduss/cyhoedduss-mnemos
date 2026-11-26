@@ -33,11 +33,35 @@ class CompatibleProviderAdapter(ProviderAdapter):
         self.compatibility = compatibility
 
     async def send(self, request: ProviderRequest) -> ProviderResponse:
+        if self.requires_credentials is True:
+            raise ProviderError(
+                "This provider requires authenticated requests."
+            )
+        return await self._send_compatible(request, None)
+
+    async def send_authenticated(
+        self,
+        request: ProviderRequest,
+        credential: str,
+    ) -> ProviderResponse:
+        if self.requires_credentials is not True:
+            raise ProviderError(
+                "Provider authentication is not enabled."
+            )
+
+        if not isinstance(credential, str) or not credential:
+            raise ProviderError("Provider credential is unavailable.")
+
+        return await self._send_compatible(request, credential)
+
+    async def _send_compatible(
+        self,
+        request: ProviderRequest,
+        credential: str | None,
+    ) -> ProviderResponse:
         if not isinstance(request, ProviderRequest):
             raise ValidationError("Invalid provider request.")
 
-        # Revalidate at the adapter boundary before translation or transport.
-        # Keep validation errors distinct from communication failures.
         request.validate()
 
         try:
@@ -46,9 +70,15 @@ class CompatibleProviderAdapter(ProviderAdapter):
             if not isinstance(provider_payload, Mapping):
                 raise ProviderError("Invalid translated request.")
 
-            response_payload = await self._send_payload(
-                dict(provider_payload)
-            )
+            payload = dict(provider_payload)
+
+            if credential is None:
+                response_payload = await self._send_payload(payload)
+            else:
+                response_payload = await self._send_authenticated_payload(
+                    payload,
+                    credential,
+                )
 
             if not isinstance(response_payload, Mapping):
                 raise ProviderError("Invalid provider payload.")
@@ -70,6 +100,15 @@ class CompatibleProviderAdapter(ProviderAdapter):
             raise ProviderError(
                 f"Communication with provider '{self.provider_id}' failed."
             ) from None
+
+    async def _send_authenticated_payload(
+        self,
+        payload: dict[str, Any],
+        credential: str,
+    ) -> Mapping[str, Any]:
+        raise ProviderError(
+            "Authenticated transport is not implemented for this provider."
+        )
 
     @abstractmethod
     async def _send_payload(

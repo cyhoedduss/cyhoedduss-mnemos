@@ -22,7 +22,9 @@ class CoreEngine:
         provider_registry=None,
         provider_router=None,
         permission_manager=None,
+        vault_session_manager=None,
     ):
+        self.vault_session_manager = vault_session_manager
         self.persona_manager = persona_manager or PersonaManager()
         self.memory_manager = memory_manager or MemoryManager()
         self.provider_registry = provider_registry or ProviderRegistry()
@@ -102,7 +104,28 @@ class CoreEngine:
         )
 
         try:
-            response = await adapter.send(prepared_request)
+            requires_credentials = getattr(
+                adapter, "requires_credentials", False
+            )
+
+            if not isinstance(requires_credentials, bool):
+                raise ProviderError("Invalid provider authentication policy.")
+
+            if requires_credentials:
+                if self.vault_session_manager is None:
+                    raise ProviderError("Provider credentials are unavailable.")
+
+                credential = self.vault_session_manager.get(resolved_id)
+                if not isinstance(credential, str) or not credential:
+                    raise ProviderError("Provider credentials are unavailable.")
+
+                response = await adapter.send_authenticated(
+                    prepared_request,
+                    credential,
+                )
+            else:
+                response = await adapter.send(prepared_request)
+
         except Exception:
             raise ProviderError(
                 f"Request to provider '{resolved_id}' failed."
@@ -111,7 +134,10 @@ class CoreEngine:
         if not isinstance(response, ProviderResponse):
             raise ProviderError("Provider returned an invalid response.")
 
-        if response.provider.strip().lower() != resolved_id:
-            raise ProviderError("Provider response identity mismatch.")
+        if (
+            not isinstance(response.provider, str)
+            or response.provider.strip().lower() != resolved_id
+        ):
+            raise ProviderError("Provider returned an invalid response identity.")
 
         return response

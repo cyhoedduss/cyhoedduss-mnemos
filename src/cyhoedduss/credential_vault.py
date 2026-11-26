@@ -119,11 +119,22 @@ class CredentialVault:
     MAX_PROVIDERS = 128
     MAX_PASSPHRASE_SIZE = 1024
 
-    def __init__(self, path, passphrase):
+    def __init__(
+        self, path, passphrase, *,
+        create_if_missing=True, create_only=False,
+    ):
+        self._closed = False
         self.path = Path(os.path.abspath(path))
         self.lock_path = self.path.with_name(
             self.path.name + ".lock"
         )
+
+        if (
+            not isinstance(create_if_missing, bool)
+            or not isinstance(create_only, bool)
+            or (create_only and not create_if_missing)
+        ):
+            raise CredentialError("Invalid vault creation mode.")
 
         if (
             not isinstance(passphrase, str)
@@ -146,6 +157,8 @@ class CredentialVault:
                         follow_symlinks=False,
                     )
                 except FileNotFoundError:
+                    if not create_if_missing:
+                        raise CredentialError("Vault does not exist.")
                     self._salt = os.urandom(self.SALT_SIZE)
                     self._fernet = self._derive_fernet(
                         self._passphrase, self._salt
@@ -153,6 +166,8 @@ class CredentialVault:
                     self._credentials = {}
                     self._save(self._credentials, directory_fd)
                 else:
+                    if create_only:
+                        raise CredentialError("Vault already exists.")
                     self._load(self._passphrase, directory_fd)
         except CredentialError:
             raise
@@ -515,6 +530,7 @@ class CredentialVault:
                     pass
 
     def set(self, provider_id, credential):
+        self._ensure_open()
         provider = self._normalize_provider(provider_id)
 
         if (
@@ -545,6 +561,7 @@ class CredentialVault:
         return provider
 
     def get(self, provider_id):
+        self._ensure_open()
         provider = self._normalize_provider(provider_id)
 
         with self._locked() as directory_fd:
@@ -552,6 +569,7 @@ class CredentialVault:
             return self._credentials.get(provider)
 
     def delete(self, provider_id):
+        self._ensure_open()
         provider = self._normalize_provider(provider_id)
 
         with self._locked() as directory_fd:
@@ -569,6 +587,23 @@ class CredentialVault:
         return True
 
     def list_providers(self):
+        self._ensure_open()
         with self._locked() as directory_fd:
             self._load(self._passphrase, directory_fd)
             return sorted(self._credentials)
+
+    def _ensure_open(self):
+        if self._closed:
+            raise CredentialError("Credential vault is closed.")
+
+    def close(self):
+        """Close the vault and clear retained secret references."""
+        if self._closed:
+            return
+
+        self._credentials.clear()
+        self._credentials = {}
+        self._fernet = None
+        self._salt = None
+        self._passphrase = None
+        self._closed = True

@@ -42,8 +42,11 @@ dan kebocoran rahasia. Rilis pada v1.0 hanya jika kriteria
 pengujian terpenuhi.
 
 ### 9. Batasan
-Smart Memory dan Persona berbasis memori otomatis tidak
-termasuk dalam spesifikasi ini.
+Persona dan Smart Memory adalah dua sistem terpisah. Persona
+menyediakan instruksi/pola interaksi yang dipilih pengguna,
+sedangkan Smart Memory menyediakan konteks terpilih yang dikelola
+secara terpisah. Smart Memory tidak menjadi bagian dari objek
+Persona dan tetap mengikuti spesifikasi serta izin Memory sendiri.
 
 
 ### 10. Persetujuan Per Provider

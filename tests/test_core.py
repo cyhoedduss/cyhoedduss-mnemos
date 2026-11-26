@@ -271,3 +271,115 @@ def test_request_memory_context_cannot_bypass_provider_permission():
     asyncio.run(engine.send("inspect", request))
 
     assert captured["memory_context"] == ()
+
+def test_core_authentication_rejects_locked_vault(tmp_path):
+    from cyhoedduss.vault_session import VaultSessionManager
+
+    class AuthProvider:
+        provider_id = "secure"
+        requires_credentials = True
+
+        async def send(self, request):
+            raise AssertionError("Unauthenticated path must not be used.")
+
+        async def send_authenticated(self, request, credential):
+            raise AssertionError("Locked Vault must prevent forwarding.")
+
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    engine = CoreEngine(vault_session_manager=vault)
+    engine.register_provider(AuthProvider())
+
+    with pytest.raises(ProviderError):
+        asyncio.run(
+            engine.send("secure", ProviderRequest("Hello", "model"))
+        )
+
+
+def test_core_authentication_rejects_missing_credential():
+    class EmptyVault:
+        def get(self, provider_id):
+            return None
+
+    class AuthProvider:
+        provider_id = "secure"
+        requires_credentials = True
+
+        async def send(self, request):
+            raise AssertionError("Unauthenticated path must not be used.")
+
+        async def send_authenticated(self, request, credential):
+            raise AssertionError("Missing credential must not be forwarded.")
+
+    engine = CoreEngine(vault_session_manager=EmptyVault())
+    engine.register_provider(AuthProvider())
+
+    with pytest.raises(ProviderError):
+        asyncio.run(
+            engine.send("secure", ProviderRequest("Hello", "model"))
+        )
+
+
+def test_core_authentication_forwards_credential_transiently():
+    secret = "test-secret-never-log"
+    captured = {}
+
+    class TestVault:
+        def get(self, provider_id):
+            assert provider_id == "secure"
+            return secret
+
+    class AuthProvider:
+        provider_id = "secure"
+        requires_credentials = True
+
+        async def send(self, request):
+            raise AssertionError("Unauthenticated path must not be used.")
+
+        async def send_authenticated(self, request, credential):
+            captured["credential"] = credential
+            captured["request"] = request
+            return ProviderResponse("secure", request.model, "Authenticated")
+
+    vault = TestVault()
+    adapter = AuthProvider()
+    engine = CoreEngine(vault_session_manager=vault)
+    engine.register_provider(adapter)
+
+    response = asyncio.run(
+        engine.send("secure", ProviderRequest("Hello", "model"))
+    )
+
+    assert response.content == "Authenticated"
+    assert captured["credential"] == secret
+    assert secret not in repr(captured["request"])
+    assert secret not in repr(vars(engine))
+    assert secret not in repr(vars(adapter))
+
+
+def test_legacy_provider_works_without_vault():
+    engine = CoreEngine()
+    engine.register_provider(FakeProvider())
+
+    response = asyncio.run(
+        engine.send("test", ProviderRequest("Hello", "model"))
+    )
+
+    assert response.content == "Test response"
+
+
+
+@pytest.mark.parametrize("identity", [None, 123, [], {}])
+def test_core_rejects_non_string_response_identity(identity):
+    class MalformedProvider:
+        provider_id = "malformed"
+
+        async def send(self, request):
+            return ProviderResponse(identity, request.model, "Invalid")
+
+    engine = CoreEngine()
+    engine.register_provider(MalformedProvider())
+
+    with pytest.raises(ProviderError, match="invalid response identity"):
+        asyncio.run(
+            engine.send("malformed", ProviderRequest("Hello", "model"))
+        )

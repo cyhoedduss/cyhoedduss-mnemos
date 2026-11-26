@@ -1,0 +1,15 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index bcfba25..c783556 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -11,3 +11,10 @@ dependencies = ["httpx>=0.28", "cryptography>=44.0"]
+ 
+ [tool.setuptools.packages.find]
+ where = ["src"]
++
++[tool.pytest.ini_options]
++testpaths = ["tests"]
++norecursedirs = ["audit"]
++
++[project.scripts]
++cyhoedduss = "cyhoedduss.app:main"

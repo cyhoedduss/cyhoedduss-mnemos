@@ -573,3 +573,42 @@ def test_vault_temporary_file_is_removed_after_failed_write(
         vault.set("example", "fake-key")
 
     assert list(tmp_path.glob(".vault-*.tmp")) == []
+
+
+def test_close_clears_vault_secret_references(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+    vault.set("example", "fake-key")
+
+    vault.close()
+
+    assert vault._credentials == {}
+    assert vault._fernet is None
+    assert vault._salt is None
+    assert vault._passphrase is None
+    assert vault._closed is True
+
+
+def test_close_is_idempotent(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+
+    vault.close()
+    vault.close()
+
+    assert vault._closed is True
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda vault: vault.set("example", "fake-key"),
+        lambda vault: vault.get("example"),
+        lambda vault: vault.delete("example"),
+        lambda vault: vault.list_providers(),
+    ],
+)
+def test_operations_rejected_after_close(tmp_path, operation):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+    vault.close()
+
+    with pytest.raises(CredentialError, match="closed"):
+        operation(vault)

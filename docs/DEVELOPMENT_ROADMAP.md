@@ -73,3 +73,44 @@ Phase 3 establishes the following security foundations before real provider tran
 - Persona, Memory, and provider adapters receive defensive validation, including type, text, encoding, NUL-character, and size checks, with adapter-boundary revalidation.
 
 The TLS context factory is a security foundation, not a completed network transport. Actual HTTPS transport implementation and provider-specific context mapping remain Phase 4 work. Integration and adversarial security verification remain part of Phases 4 and 7.
+
+
+## Addendum — Phase 4 Readiness and Credential Vault Session Design
+
+Urutan perencanaan Phase 4 yang telah disetujui dan dilaksanakan:
+1. Sinkronisasi dokumentasi terhadap keputusan arsitektur yang telah disetujui.
+2. Finalisasi desain siklus hidup Credential Vault dan Lazy Vault Unlock.
+3. Integrasi pengelolaan kredensial dengan aplikasi dan pengujian keamanan.
+4. Implementasi transport HTTPS terverifikasi dan adapter Gemini, Groq,
+   serta OpenRouter.
+5. Evaluasi AI Horde secara terpisah sebagai kandidat eksperimental.
+
+Status implementasi dan bukti pengujian terkini dicatat pada bagian
+"Phase 4 Implementation Status" di bawah. Gemini dan Groq menjadi provider
+aktif yang diprioritaskan. OpenRouter tetap dipertahankan sebagai kandidat
+tertunda untuk evaluasi lebih lanjut; tidak didaftarkan otomatis dan tidak
+menjadi bagian dari pengujian operasional saat ini.
+
+
+## Phase 4 Implementation Status — 2026-11-27
+
+Gemini and Groq are the active provider priorities. Their adapters and
+authenticated transports have offline test coverage. Groq has passed direct
+API tests for three models and a NEXUS live smoke test using
+`openai/gpt-oss-20b`. This does not establish live NEXUS qualification for
+every Groq model or verify Free Plan quota status.
+
+Gemini models directly verified by API are `gemini-3.1-flash-lite`,
+`gemini-3-flash-preview`, and `gemini-3.5-flash-lite`. This is direct API
+evidence, not a claim that a NEXUS live integration test has passed.
+
+The latest recorded full suite before the deferred-provider registration
+change reported 402 passed and 2 skipped. The two skips concern unavailable
+hard-link support on the current platform. The latest focused regression
+after the registration change passed 46 tests. A new full-suite run remains
+to be recorded.
+
+OpenRouter adapter code, tests, and audit records are preserved, but the
+provider is deferred: it is not automatically registered or offered as an
+active provider. No operational OpenRouter testing is authorized at this
+stage. AI Horde remains an experimental candidate for separate evaluation.

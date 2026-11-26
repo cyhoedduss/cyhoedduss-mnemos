@@ -214,3 +214,100 @@ def test_translator_receives_contexts_separately():
         "Persona instruction",
         ("Memory context item",),
     )
+
+
+class AuthenticatedFakeAdapter(FakeAdapter):
+    requires_credentials = True
+
+    def __init__(self):
+        super().__init__()
+        self.authenticated_call = None
+
+    async def _send_authenticated_payload(self, payload, credential):
+        self.authenticated_call = (payload, credential)
+        return {"answer": "Authenticated response"}
+
+
+def test_authenticated_transport_receives_credential_separately():
+    import asyncio
+
+    adapter = AuthenticatedFakeAdapter()
+    request = ProviderRequest("Hello", "test-model")
+    secret = "test-secret-credential"
+
+    response = asyncio.run(adapter.send_authenticated(request, secret))
+
+    assert response.content == "Authenticated response"
+    assert adapter.authenticated_call == (
+        {"prompt": "Hello", "model_name": "test-model"},
+        secret,
+    )
+    payload, received_credential = adapter.authenticated_call
+    assert received_credential == secret
+    assert secret not in repr(payload)
+    assert secret not in repr(request)
+
+
+def test_authenticated_adapter_rejects_ordinary_send():
+    import asyncio
+
+    adapter = AuthenticatedFakeAdapter()
+
+    with pytest.raises(ProviderError):
+        asyncio.run(adapter.send(ProviderRequest("Hello", "test-model")))
+
+    assert adapter.authenticated_call is None
+
+
+def test_unauthenticated_adapter_rejects_authenticated_send():
+    import asyncio
+
+    adapter = FakeAdapter()
+
+    with pytest.raises(ProviderError):
+        asyncio.run(
+            adapter.send_authenticated(
+                ProviderRequest("Hello", "test-model"),
+                "test-secret",
+            )
+        )
+
+    assert adapter.received_payload is None
+
+
+@pytest.mark.parametrize("credential", ["", None, 123])
+def test_authenticated_adapter_rejects_invalid_credential(credential):
+    import asyncio
+
+    adapter = AuthenticatedFakeAdapter()
+
+    with pytest.raises(ProviderError):
+        asyncio.run(
+            adapter.send_authenticated(
+                ProviderRequest("Hello", "test-model"),
+                credential,
+            )
+        )
+
+    assert adapter.authenticated_call is None
+
+
+def test_authenticated_transport_error_is_sanitized():
+    import asyncio
+
+    class BrokenAuthenticatedAdapter(AuthenticatedFakeAdapter):
+        async def _send_authenticated_payload(self, payload, credential):
+            raise RuntimeError(f"Transport failed: {credential}")
+
+    adapter = BrokenAuthenticatedAdapter()
+    secret = "sensitive-test-credential"
+
+    with pytest.raises(ProviderError) as error:
+        asyncio.run(
+            adapter.send_authenticated(
+                ProviderRequest("Hello", "test-model"),
+                secret,
+            )
+        )
+
+    assert secret not in str(error.value)

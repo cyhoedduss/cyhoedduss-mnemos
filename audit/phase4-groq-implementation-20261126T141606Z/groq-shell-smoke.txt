@@ -1,0 +1,12 @@
+────────────────────────────────────────────────────────────────
+CYHOEDDUSS NEXUS
+Intelligent & Secure AI Provider Gateway
+────────────────────────────────────────────────────────────────
+Gunakan /help untuk perintah operasional.
+NEXUS > gemini, groq
+NEXUS > Status NEXUS:
+  Provider terdaftar : gemini, groq
+  Provider dipilih   : Belum dipilih
+  Model dipilih      : Belum dipilih
+  Vault              : LOCKED
+NEXUS > NEXUS Testing Shell ditutup.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-27 — Provider Status and Registration
+
+- Gemini and Groq ditetapkan sebagai provider aktif yang diprioritaskan.
+- Model Gemini dan Groq dibatasi pada model yang memiliki bukti pengujian.
+- OpenRouter ditunda, tidak didaftarkan otomatis, dan tidak ditampilkan
+  sebagai provider aktif.
+- Kode adapter, tes offline, dan seluruh catatan audit OpenRouter
+  dipertahankan.
+- Mencatat bukti pengujian API langsung Gemini dan Groq serta smoke test
+  live NEXUS Groq dengan batasan kualifikasi yang jelas.
+- Memperbarui dokumentasi keamanan, spesifikasi provider, dan roadmap.
+
 ## Unreleased
 - Identitas dan misi CYHOEDDUSS ditetapkan.
 - Termux, Python, Git, OpenSSL, HTTPX, dan Pytest disiapkan.

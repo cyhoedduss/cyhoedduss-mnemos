@@ -1,0 +1,38 @@
+[
+  {
+    "path": "docs/PERSONA_SPECIFICATION.md",
+    "before_sha256": "67aedf8010bf0cde917dd9e00debe488645efd2d24b4c943ee2a3e323afef225",
+    "after_sha256": "ebcdc57124560377a3d845cf36e86c2582b318bdadc281db2c2718d4b591289c",
+    "status": "modified"
+  },
+  {
+    "path": "docs/PROVIDER_SPECIFICATION.md",
+    "before_sha256": "30a5087f89d7c8953e660ddb47aa96407b0b8cb79dda42dab2455c69adcece9e",
+    "after_sha256": "3b66b23251a9617fb3619afdc24298f1ab29a7af3fcb1fe8e12cff413119a6ca",
+    "status": "modified"
+  },
+  {
+    "path": "docs/DEVELOPMENT_ROADMAP.md",
+    "before_sha256": "2f81b1d1a86a4ebb96f4aae96914d139e91616b4138ad97f2ac5ffad7fdebdce",
+    "after_sha256": "cd31b5f832ef54505e1d71ad7c1d2fe9f1d1df9149a6d982ccec24151e6cdd59",
+    "status": "modified"
+  },
+  {
+    "path": "docs/SECURITY_POLICY.md",
+    "before_sha256": "00651ff6c596737ca68682b07faf06a507f10d6ee5d03fba180cb96f0060791f",
+    "after_sha256": "203cbc83a947956f5f59d27a0a2238d0157315f8c6cfee3d4f816292c90f4a50",
+    "status": "modified"
+  },
+  {
+    "path": "docs/INTERFACE_SPECIFICATION.md",
+    "before_sha256": "7d2155b6773044ef1ea15bd82de3e6f962924ad6df46b74e25f7b9bc0a7cc26b",
+    "after_sha256": "e72fa2995eeaec27e00da5c2c038bde78864dfe09e62325f8736f1c8094718c3",
+    "status": "modified"
+  },
+  {
+    "path": "docs/CREDENTIAL_VAULT_SESSION_DESIGN.md",
+    "before_sha256": null,
+    "after_sha256": "6674f5675123f9ced61cee27c602769bcfd2a93aa3330df5742e99026c65b8f2",
+    "status": "added"
+  }
+]

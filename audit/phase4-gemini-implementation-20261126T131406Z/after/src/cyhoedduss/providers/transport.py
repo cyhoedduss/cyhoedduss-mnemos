@@ -1,0 +1,145 @@
+"""Secure TLS and bounded HTTPS transport for provider integrations."""
+
+import json
+import re
+import ssl
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from ..errors import ProviderError
+
+
+def create_secure_ssl_context() -> ssl.SSLContext:
+    """Create a verified client TLS context with no insecure fallback."""
+    try:
+        context = ssl.create_default_context(
+            purpose=ssl.Purpose.SERVER_AUTH
+        )
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+
+        if context.verify_mode != ssl.CERT_REQUIRED:
+            raise ProviderError("TLS certificate verification is required.")
+        if not context.check_hostname:
+            raise ProviderError("TLS hostname verification is required.")
+        if context.minimum_version < ssl.TLSVersion.TLSv1_2:
+            raise ProviderError("TLS 1.2 or newer is required.")
+        return context
+    except ProviderError:
+        raise
+    except Exception:
+        raise ProviderError("Secure TLS context initialization failed.") from None
+
+
+class GeminiHTTPTransport:
+    """Gemini REST transport with verified TLS and bounded responses."""
+
+    BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
+    MAX_RESPONSE_BYTES = 1_000_000
+
+    def __init__(
+        self,
+        *,
+        timeout: float = 30,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not 1 <= timeout <= 180
+        ):
+            raise ProviderError("Invalid provider timeout.")
+
+        if (
+            isinstance(max_response_bytes, bool)
+            or not isinstance(max_response_bytes, int)
+            or not 1 <= max_response_bytes <= 10_000_000
+        ):
+            raise ProviderError("Invalid provider response limit.")
+
+        if httpx_transport is not None and not isinstance(
+            httpx_transport, httpx.AsyncBaseTransport
+        ):
+            raise ProviderError("Invalid HTTP transport.")
+
+        self.timeout = float(timeout)
+        self.max_response_bytes = max_response_bytes
+        self._httpx_transport = httpx_transport
+
+    async def generate_content(
+        self,
+        model: str,
+        payload: Mapping[str, Any],
+        credential: str,
+    ) -> Mapping[str, Any]:
+        if not isinstance(model, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", model
+        ):
+            raise ProviderError("Invalid Gemini model identifier.")
+
+        if (
+            not isinstance(credential, str)
+            or not credential
+            or len(credential) > 4096
+            or "\r" in credential
+            or "\n" in credential
+        ):
+            raise ProviderError("Gemini credentials are unavailable.")
+
+        if not isinstance(payload, Mapping):
+            raise ProviderError("Invalid Gemini request payload.")
+
+        url = self.BASE_URL + quote(model, safe="") + ":generateContent"
+        headers = {
+            "x-goog-api-key": credential,
+            "content-type": "application/json",
+            "accept": "application/json",
+        }
+
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream(
+                    "POST", url, headers=headers, json=dict(payload)
+                ) as response:
+                    if not 200 <= response.status_code < 300:
+                        raise ProviderError(
+                            "Gemini returned an unsuccessful HTTP status."
+                        )
+
+                    chunks = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > self.max_response_bytes:
+                            raise ProviderError(
+                                "Gemini response exceeds the size limit."
+                            )
+                        chunks.append(chunk)
+
+                    try:
+                        decoded = json.loads(b"".join(chunks))
+                    except (ValueError, UnicodeError):
+                        raise ProviderError(
+                            "Gemini returned invalid JSON."
+                        ) from None
+
+                    if not isinstance(decoded, Mapping):
+                        raise ProviderError(
+                            "Gemini returned an invalid response."
+                        )
+                    return decoded
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("Gemini transport request failed.") from None

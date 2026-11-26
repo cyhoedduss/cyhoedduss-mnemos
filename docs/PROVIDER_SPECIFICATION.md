@@ -1,7 +1,27 @@
 # Provider Specification
 
-## Status
-Daftar provider v1.0 belum ditetapkan. Provider gratis atau free-tier menjadi prioritas.
+## Status dan Prioritas Integrasi
+
+Daftar final provider v1.0 tetap bergantung pada evaluasi dan pengujian.
+Urutan kerja integrasi yang telah disetujui untuk Phase 4:
+
+1. Google Gemini — provider aktif; model yang ditampilkan dibatasi
+   pada model yang telah terbukti dapat digunakan.
+2. Groq — provider aktif; model pilihan dibatasi pada model yang telah
+   diuji.
+3. OpenRouter — ditunda sebagai kandidat evaluasi. Tidak didaftarkan
+   otomatis atau ditampilkan sebagai provider aktif. Kode adapter, tes,
+   dan catatan audit tetap dipertahankan.
+4. AI Horde — kandidat eksperimental komunitas; bukan bagian dari
+   gelombang integrasi utama.
+
+Urutan ini adalah prioritas pengerjaan, bukan pernyataan bahwa provider
+telah lolos evaluasi atau bahwa semua modelnya gratis. Model, batas kuota,
+harga, dan ketersediaan harus diverifikasi dari dokumentasi resmi ketika
+integrasi dan benchmark dilakukan.
+
+Provider lain tidak otomatis masuk ruang lingkup implementasi hanya
+karena disebut sebagai kandidat atau referensi.
 
 ## Kriteria
 - Memiliki API resmi dan dokumentasi.
@@ -18,7 +38,9 @@ Daftar provider v1.0 belum ditetapkan. Provider gratis atau free-tier menjadi pr
 4. Periksa keamanan dan pemisahan data.
 5. Catat hasil dan putuskan kelayakan.
 
-Tidak ada provider atau urutan integrasi yang ditetapkan sebelum pengujian.
+Prioritas aktif ditetapkan berdasarkan hasil evaluasi dan keputusan
+proyek. Status implementasi, pengujian, dan kualifikasi setiap provider
+harus dibedakan secara eksplisit.
 
 ## Addendum: Persona Adapter dan Kompatibilitas
 
@@ -48,3 +70,60 @@ Provider integration must respect the centralized CoreEngine permission gate:
 - Revoked permissions must not affect already completed requests but must apply to subsequent requests.
 - Unregistering a provider removes its stored permissions.
 - The current permission manager is process-local; all permissions reset to default-deny after application restart.
+
+## Phase 4 implementation evidence — 2026-11-27
+
+### Provider status
+
+- **Google Gemini:** adapter dan transport autentikasi tersedia. Model yang
+  terbukti dapat digunakan melalui pengujian API langsung:
+  `gemini-3.1-flash-lite`, `gemini-3-flash-preview`, dan
+  `gemini-3.5-flash-lite`. Jangan tampilkan model katalog yang belum
+  diverifikasi.
+- **Groq:** adapter dan transport autentikasi tersedia. Tiga model telah
+  lulus pengujian API langsung: `openai/gpt-oss-20b`,
+  `openai/gpt-oss-120b`, dan `qwen/qwen3.8-27b`. NEXUS juga lulus smoke
+  test live menggunakan `openai/gpt-oss-20b`. Kuota Free Plan belum
+  diverifikasi.
+- **OpenRouter:** implementasi dan tes offline dipertahankan, tetapi
+  integrasi ditunda untuk evaluasi lebih lanjut. Tidak didaftarkan otomatis,
+  tidak ditampilkan sebagai provider aktif, dan tidak dilakukan pengujian
+  operasional.
+- **AI Horde:** tetap kandidat eksperimental, belum menjadi provider aktif.
+
+### Credential and context controls
+
+- Kredensial diteruskan sementara melalui jalur autentikasi CoreEngine dan
+  Vault, bukan melalui ProviderRequest atau konfigurasi adapter.
+- `system_instruction`, `persona_instruction`, dan `memory_context`
+  tetap dipisahkan.
+- Izin Persona dan Memory bersifat independen, spesifik per provider,
+  dan default-deny.
+- Kode OpenRouter dan catatan kebijakan routing historis tetap disimpan.
+  Keberadaan kode tersebut tidak berarti provider aktif atau telah
+  memperoleh kualifikasi live.
+
+### Verification evidence
+
+- Full suite terakhir sebelum perubahan registrasi provider:
+  **402 passed, 2 skipped**.
+- Dua tes dilewati karena dukungan hard link tidak tersedia pada platform.
+- Setelah perubahan registrasi OpenRouter, pengujian terarah:
+  **46 passed**.
+- Hasil full suite terbaru setelah perubahan registrasi masih perlu dicatat.
+- `git diff --check` harus dijalankan kembali sebelum checkpoint.
+
+### Qualification boundaries
+
+- Pengujian langsung Gemini tidak boleh disamakan dengan pengujian live
+  melalui integrasi NEXUS.
+- Pengujian langsung tiga model Groq tidak berarti ketiganya telah diuji
+  melalui NEXUS; smoke test NEXUS yang tercatat menggunakan
+  `openai/gpt-oss-20b`.
+- Status kuota, harga aktual, rate limit, dan kelayakan Free Plan tidak
+  boleh diasumsikan dari respons API yang berhasil.
+- Pengujian offline tidak membuktikan seluruh perilaku jaringan produksi.
+- Kontrol routing privasi OpenRouter tidak menjamin perilaku pemrosesan,
+  retensi, atau logging pihak upstream.
+- Python tidak menjamin zeroisasi kriptografis setiap salinan secret
+  immutable di memori proses.

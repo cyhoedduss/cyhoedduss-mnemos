@@ -23,6 +23,7 @@ class CommandProcessor:
             "select": 1,
         },
         "model": {
+            "list": 0,
             "select": 1,
         },
         "persona": {
@@ -40,6 +41,15 @@ class CommandProcessor:
             "list": 0,
             "show": 1,
             "delete": 1,
+        },
+        "vault": {
+            "status": 0,
+            "init": 0,
+            "unlock": 0,
+            "lock": 0,
+            "add": 1,
+            "remove": 1,
+            "list": 0,
         },
     }
 

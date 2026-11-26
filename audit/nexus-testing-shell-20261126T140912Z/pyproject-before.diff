@@ -1,0 +1,12 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index bcfba25..26f7ce2 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -11,3 +11,7 @@ dependencies = ["httpx>=0.28", "cryptography>=44.0"]
+ 
+ [tool.setuptools.packages.find]
+ where = ["src"]
++
++[tool.pytest.ini_options]
++testpaths = ["tests"]
++norecursedirs = ["audit"]

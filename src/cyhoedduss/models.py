@@ -111,11 +111,35 @@ class ProviderRequest:
 
 
 @dataclass(frozen=True)
+class TokenUsage:
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    thoughts_tokens: int | None = None
+
+    def __post_init__(self):
+        for name in (
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "thoughts_tokens",
+        ):
+            value = getattr(self, name)
+            if value is not None and (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 0
+            ):
+                raise ValidationError(f"{name} must be a non-negative integer.")
+
+
+@dataclass(frozen=True)
 class ProviderResponse:
     provider: str
     model: str
     content: str
     request_id: str | None = None
+    usage: TokenUsage | None = None
 
 
 

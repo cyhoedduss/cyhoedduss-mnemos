@@ -86,3 +86,39 @@ def test_empty_command_rejected(processor):
 def test_oversized_command_rejected(processor):
     with pytest.raises(ValidationError):
         processor.parse("/help " + "x" * 4100)
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/vault status", Command("vault", ("status",))),
+        ("/vault init", Command("vault", ("init",))),
+        ("/vault unlock", Command("vault", ("unlock",))),
+        ("/vault lock", Command("vault", ("lock",))),
+        ("/vault add gemini", Command("vault", ("add", "gemini"))),
+        ("/vault remove groq", Command("vault", ("remove", "groq"))),
+        ("/vault list", Command("vault", ("list",))),
+    ],
+)
+def test_parse_vault_commands(processor, text, expected):
+    assert processor.parse(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/vault",
+        "/vault unknown",
+        "/vault status extra",
+        "/vault init extra",
+        "/vault unlock extra",
+        "/vault lock extra",
+        "/vault add",
+        "/vault add gemini extra",
+        "/vault remove",
+        "/vault remove groq extra",
+        "/vault list extra",
+    ],
+)
+def test_invalid_vault_commands_rejected(processor, text):
+    with pytest.raises(ValidationError):
+        processor.parse(text)

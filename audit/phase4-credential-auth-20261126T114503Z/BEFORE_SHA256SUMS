@@ -1,0 +1,5 @@
+6c8139cc0ac2d0c5626d9736deaab7a1e0872cfd0506e25b7c37170eff0f6f11  ./src/cyhoedduss/core.py
+9dfa2b1cb2f26b6e0655a255846c5762e9f8ca6266f9ced374f821060d7d8b87  ./src/cyhoedduss/providers/base.py
+120b61c4965c0383a18aa31fe229c4b737679cea1ab43d823532758cc5403eb7  ./src/cyhoedduss/providers/compatible.py
+71952393302c35450497f76e02bd7ad03dad3d5d39bf197533a1e7d12e57c438  ./tests/test_compatibility.py
+e26c10d4086752a1ebfa4320d4b216665e07a426d7b3460a0eec6cba2a45d8b2  ./tests/test_core.py
