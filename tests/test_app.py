@@ -54,13 +54,14 @@ def test_header_uses_nexus_identity_and_hint(tmp_path):
     assert "Gunakan /help" in rendered
 
 
-def test_help_does_not_advertise_memory_persona_or_history(tmp_path):
+def test_help_advertises_history_but_not_memory_or_persona(tmp_path):
     app, output = make_app(tmp_path)
     app.handle_line("/help")
     rendered = "\n".join(output).lower()
     assert "/memory" not in rendered
     assert "/persona" not in rendered
-    assert "/history" not in rendered
+    assert "/history list" in rendered
+    assert "/history continue" in rendered
     assert "/provider select" in rendered
 
 
@@ -422,3 +423,38 @@ def test_default_registration_excludes_deferred_openrouter(tmp_path):
     assert "groq" in providers
     assert "openrouter" not in providers
 
+
+
+
+def test_provider_switch_clears_previous_provider_model(tmp_path):
+    app, _ = make_app(tmp_path)
+    app._select_provider("gemini")
+    app._select_model(app.VERIFIED_GEMINI_MODELS[0])
+
+    app._select_provider("groq")
+
+    assert app.selected_model is None
+    assert app.config.get("default_model") is None
+
+    app._select_model(app.VERIFIED_GROQ_MODELS[0])
+    app._select_provider("gemini")
+
+    assert app.selected_model is None
+    assert app.config.get("default_model") is None
+
+
+def test_groq_model_selection_rejects_unverified_model(tmp_path):
+    app, _ = make_app(tmp_path)
+    app._select_provider("groq")
+
+    with pytest.raises(ValidationError, match="belum diverifikasi"):
+        app._select_model("groq-model-not-tested")
+
+
+def test_groq_chat_rejects_unverified_legacy_model(tmp_path):
+    app, _ = make_app(tmp_path)
+    app._select_provider("groq")
+    app.selected_model = "groq-old-model"
+
+    with pytest.raises(ValidationError, match="belum diverifikasi"):
+        app.handle_line("pesan uji")

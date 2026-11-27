@@ -5,7 +5,7 @@ from .errors import (
     ValidationError,
 )
 from .memory.manager import MemoryManager
-from .models import ProviderRequest, ProviderResponse
+from .models import ProviderRequest, ProviderResponse, TokenUsage
 from .persona.manager import PersonaManager
 from .providers.permissions import ProviderPermissionManager
 from .providers.registry import ProviderRegistry
@@ -85,7 +85,7 @@ class CoreEngine:
             active_persona
             and self.permission_manager.is_allowed(resolved_id, "persona")
         ):
-            persona_instruction = active_persona.instructions
+            persona_instruction = active_persona.to_instruction()
 
         memory_context = ()
         if (
@@ -139,5 +139,41 @@ class CoreEngine:
             or response.provider.strip().lower() != resolved_id
         ):
             raise ProviderError("Provider returned an invalid response identity.")
+
+        if (
+            not isinstance(response.model, str)
+            or not response.model
+            or len(response.model) > ProviderRequest.MAX_MODEL_LENGTH
+            or response.model != request.model
+        ):
+            raise ProviderError("Provider returned an invalid response model.")
+
+        if (
+            not isinstance(response.content, str)
+            or not response.content.strip()
+            or "\x00" in response.content
+        ):
+            raise ProviderError("Provider returned invalid response content.")
+
+        try:
+            response.content.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ProviderError("Provider returned invalid response content.") from None
+
+        if (
+            response.request_id is not None
+            and (
+                not isinstance(response.request_id, str)
+                or len(response.request_id) > 256
+                or "\x00" in response.request_id
+            )
+        ):
+            raise ProviderError("Provider returned invalid response metadata.")
+
+        if (
+            response.usage is not None
+            and not isinstance(response.usage, TokenUsage)
+        ):
+            raise ProviderError("Provider returned invalid response metadata.")
 
         return response

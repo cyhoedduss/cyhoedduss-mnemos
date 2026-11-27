@@ -13,6 +13,9 @@ from .config import ConfigManager
 from .core import CoreEngine
 from .errors import CyhoeddussError, ProviderError, ValidationError
 from .models import ProviderRequest
+from .persona.manager import PersonaManager
+from .history.manager import HistoryManager, SessionManager
+from .storage.database import SQLiteDatabase
 from .providers.gemini import GeminiProviderAdapter
 from .providers.groq import GroqProviderAdapter
 from .vault_session import VaultSessionManager
@@ -37,6 +40,13 @@ class NexusApplication:
         "qwen/qwen3.8-27b",
     )
 
+    @classmethod
+    def _verified_models_for(cls, provider_id):
+        return {
+            "gemini": cls.VERIFIED_GEMINI_MODELS,
+            "groq": cls.VERIFIED_GROQ_MODELS,
+        }.get(provider_id)
+
     def __init__(
         self,
         *,
@@ -47,6 +57,7 @@ class NexusApplication:
         config=None,
         vault=None,
         color=None,
+        database=None,
     ):
         self.input_fn = input_fn
         self.secret_fn = secret_fn
@@ -54,7 +65,24 @@ class NexusApplication:
         self.config = config or ConfigManager()
         self.config.load()
         self.vault = vault or VaultSessionManager()
-        self.engine = engine or CoreEngine(vault_session_manager=self.vault)
+        if engine is None:
+            database = database or SQLiteDatabase()
+            self.engine = CoreEngine(
+                persona_manager=PersonaManager(database=database),
+                vault_session_manager=self.vault,
+            )
+        else:
+            self.engine = engine
+
+        self.database = database
+        self.session_manager = (
+            SessionManager(database) if database is not None else None
+        )
+        self.history_manager = (
+            HistoryManager(database) if database is not None else None
+        )
+        self._active_conversation_id = None
+        self._active_conversation_provider = None
         self.commands = CommandProcessor()
         self.selected_provider = None
         self.selected_model = self.config.get("default_model")
@@ -252,8 +280,12 @@ class NexusApplication:
         self.output("  /status               Periksa status aktual")
         self.output("  /provider list        Daftar provider tersedia")
         self.output("  /provider select ID   Pilih provider")
-        self.output("  /model list           Daftar model Gemini terverifikasi")
+        self.output("  /model list           Daftar model provider terverifikasi")
         self.output("  /model select NAMA    Pilih model")
+        self.output("  /history list         Daftar sesi lokal")
+        self.output("  /history show ID      Lihat isi sesi")
+        self.output("  /history continue ID  Lanjutkan sesi")
+        self.output("  /history delete ID    Hapus sesi")
         self.output("  /vault status         Status Vault")
         self.output("  /vault init           Buat Vault baru")
         self.output("  /vault unlock         Buka Vault")
@@ -298,6 +330,11 @@ class NexusApplication:
     def _select_provider(self, provider_id):
         provider_id = provider_id.strip().lower()
         self.engine.provider_registry.get(provider_id)
+        if provider_id != self.selected_provider:
+            self._active_conversation_id = None
+            self._active_conversation_provider = None
+            self.selected_model = None
+            self.config.update(default_model=None)
         self.selected_provider = provider_id
         self.connection_status = "OFFLINE"
         self.connection_detail = "Provider berubah; koneksi belum diuji"
@@ -310,13 +347,12 @@ class NexusApplication:
     def _select_model(self, model):
         if not model or len(model) > ProviderRequest.MAX_MODEL_LENGTH:
             raise ValidationError("Nama model tidak valid.")
-        if (
-            self.selected_provider == "gemini"
-            and model not in self.VERIFIED_GEMINI_MODELS
-        ):
+        verified_models = self._verified_models_for(self.selected_provider)
+        if verified_models is not None and model not in verified_models:
             raise ValidationError(
-                "Model Gemini belum diverifikasi dan tidak dapat dipilih. "
-                "Gunakan /model list untuk melihat pilihan resmi NEXUS."
+                f"Model {self.selected_provider} belum diverifikasi dan "
+                "tidak dapat dipilih. Gunakan /model list untuk melihat "
+                "pilihan resmi NEXUS."
             )
         self.selected_model = model
         self.connection_status = "OFFLINE"
@@ -328,13 +364,19 @@ class NexusApplication:
         self.output(f"Model dipilih: {model}")
 
     def _list_gemini_models(self):
-        if self.selected_provider != "gemini":
+        if not self.selected_provider:
+            raise ValidationError("Pilih provider terlebih dahulu.")
+
+        models = self._verified_models_for(self.selected_provider)
+        if models is None:
             raise ValidationError(
-                "Pilih provider gemini terlebih dahulu."
+                "Katalog model provider ini belum diverifikasi."
             )
 
-        self.output("Model Gemini terverifikasi (lolos pengujian API):")
-        for model_id in self.VERIFIED_GEMINI_MODELS:
+        self.output(
+            f"Model {self.selected_provider.upper()} terverifikasi:"
+        )
+        for model_id in models:
             self.output(f"  {model_id}")
         self.output("Pilih dengan: /model select NAMA_MODEL")
 
@@ -418,33 +460,118 @@ class NexusApplication:
             raise ValidationError(
                 "Pilih model terlebih dahulu: /model select NAMA_MODEL"
             )
+        verified_models = self._verified_models_for(self.selected_provider)
         if (
-            self.selected_provider == "gemini"
-            and self.selected_model not in self.VERIFIED_GEMINI_MODELS
+            verified_models is not None
+            and self.selected_model not in verified_models
         ):
             raise ValidationError(
-                "Model Gemini yang tersimpan belum diverifikasi. "
-                "Pilih model baru melalui /model list."
+                f"Model {self.selected_provider} yang tersimpan belum "
+                "diverifikasi. Pilih model baru melalui /model list."
             )
+
+        session_id = self._active_conversation_id
+        created_session = False
+        prompt = message
+
+        if self.history_manager is not None:
+            if self._active_conversation_provider != self.selected_provider:
+                session_id = None
+
+            if session_id is None:
+                title = message.strip().replace("\\n", " ")[:200]
+                title = title or "Percakapan baru"
+                session = self.session_manager.create(
+                    self.selected_provider, title
+                )
+                session_id = session["id"]
+                created_session = True
+            else:
+                context = self.history_manager.get_context(
+                    session_id, limit=20
+                )
+                transcript = []
+                remaining = 12000
+
+                for item in context:
+                    content = item["content"]
+                    if len(content) > remaining:
+                        content = content[-remaining:]
+                    if not content:
+                        continue
+
+                    label = (
+                        "Pengguna"
+                        if item["role"] == "user"
+                        else "Assistant"
+                    )
+                    transcript.append(label + ": " + content)
+                    remaining -= len(content)
+                    if remaining <= 0:
+                        break
+
+                if transcript:
+                    prompt = (
+                        "Riwayat percakapan sebelumnya:\\n"
+                        + "\\n\\n".join(transcript)
+                        + "\\n\\nPesan terbaru pengguna:\\n"
+                        + message
+                    )
+                    if len(prompt) > ProviderRequest.MAX_MESSAGE_LENGTH:
+                        prompt = prompt[-ProviderRequest.MAX_MESSAGE_LENGTH:]
+
         request = ProviderRequest(
-            message=message,
+            message=prompt,
             model=self.selected_model,
+            conversation_id=session_id,
         )
+
         started = time.perf_counter()
         self.connection_status = "CHECKING"
         self.connection_detail = "Permintaan provider sedang diproses"
         self._render_connection_status()
+
         try:
             response = asyncio.run(
                 self.engine.send(self.selected_provider, request)
             )
         except Exception:
+            if created_session:
+                self.session_manager.delete(session_id)
             self.connection_status = "OFFLINE"
             self.connection_detail = "Permintaan provider gagal"
             self.connected_provider = None
             self.connected_model = None
             self._render_connection_status()
             raise
+
+        history_warning = None
+        if self.history_manager is not None:
+            try:
+                self.history_manager.add_exchange(
+                    session_id,
+                    message,
+                    response.content,
+                    response.provider,
+                    response.model,
+                )
+            except Exception:
+                if created_session:
+                    try:
+                        self.session_manager.delete(session_id)
+                    except Exception:
+                        pass
+                self._active_conversation_id = None
+                self._active_conversation_provider = None
+                history_warning = (
+                    "PERINGATAN: Respons provider berhasil diterima, "
+                    "tetapi gagal disimpan ke History. Sesi aktif direset "
+                    "agar konteks percakapan tidak keliru."
+                )
+            else:
+                self._active_conversation_id = session_id
+                self._active_conversation_provider = self.selected_provider
+
         self.connection_status = "ONLINE"
         self.connection_detail = "Respons provider berhasil diterima"
         self.connected_provider = response.provider
@@ -453,6 +580,8 @@ class NexusApplication:
         elapsed = time.perf_counter() - started
 
         self.output(response.content)
+        if history_warning:
+            self.output(history_warning)
         self.output(f"Waktu respons: {elapsed:.2f} detik")
 
         usage = getattr(response, "usage", None)
@@ -470,6 +599,102 @@ class NexusApplication:
             ]
             if details:
                 self.output("Penggunaan token: " + " | ".join(details))
+
+    def _history_command(self, action, session_id=None):
+        if self.session_manager is None or self.history_manager is None:
+            raise ValidationError(
+                "History belum tersedia pada engine yang diinjeksi. "
+                "Sediakan SQLiteDatabase saat membuat NexusApplication."
+            )
+
+        if action == "list":
+            sessions = self.session_manager.list_sessions()
+            if not sessions:
+                self.output("Belum ada riwayat percakapan.")
+                return
+
+            for item in sessions:
+                self.output(
+                    f"{item['id']} | {item['provider']} | "
+                    f"{item['title']} | {item['message_count']} pesan | "
+                    f"{item['updated_at']}"
+                )
+            return
+
+        if action == "show":
+            session = self.session_manager.get(session_id)
+            if session is None:
+                raise ValidationError("Sesi percakapan tidak ditemukan.")
+
+            self.output(
+                f"Sesi {session['id']} | {session['provider']} | "
+                f"{session['title']}"
+            )
+            for item in self.history_manager.get_messages(session_id):
+                label = (
+                    "Pengguna"
+                    if item["role"] == "user"
+                    else "Assistant"
+                )
+                self.output(
+                    f"[{item['created_at']}] {label}: {item['content']}"
+                )
+            return
+
+        if action == "continue":
+            session = self.session_manager.get(session_id)
+            if session is None:
+                raise ValidationError("Sesi percakapan tidak ditemukan.")
+
+            if session["provider"] not in self.engine.list_providers():
+                raise ValidationError(
+                    "Provider sesi tidak tersedia pada aplikasi ini."
+                )
+
+            if self.selected_provider != session["provider"]:
+                raise ValidationError(
+                    f"Sesi ini milik provider '{session['provider']}'. "
+                    f"Pilih dahulu dengan /provider select "
+                    f"{session['provider']}."
+                )
+
+            latest_model = self.history_manager.latest_model(session_id)
+            if latest_model:
+                verified_models = self._verified_models_for(
+                    self.selected_provider
+                )
+                if (
+                    verified_models is not None
+                    and latest_model not in verified_models
+                ):
+                    raise ValidationError(
+                        f"Model sesi {self.selected_provider} tidak lagi "
+                        "terverifikasi; pilih model terverifikasi sebelum "
+                        "melanjutkan."
+                    )
+
+                self.selected_model = latest_model
+                self.config.update(default_model=latest_model)
+
+            self._active_conversation_id = session_id
+            self._active_conversation_provider = session["provider"]
+            self.output(f"Sesi dilanjutkan: {session_id}")
+            return
+
+        if action == "delete":
+            deleted = self.session_manager.delete(session_id)
+            if not deleted:
+                self.output("Sesi tidak ditemukan.")
+                return
+
+            if self._active_conversation_id == session_id:
+                self._active_conversation_id = None
+                self._active_conversation_provider = None
+
+            self.output("Sesi dan seluruh pesannya telah dihapus.")
+            return
+
+        raise ValidationError("Operasi History tidak dikenal.")
 
     def handle_line(self, line):
         text = line.strip()
@@ -501,6 +726,8 @@ class NexusApplication:
                 self._select_model(args[1])
         elif command.name == "vault":
             self._vault_command(*args)
+        elif command.name == "history":
+            self._history_command(*args)
         elif command.name == "exit":
             self.running = False
         else:

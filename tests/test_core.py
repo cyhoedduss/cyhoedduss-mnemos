@@ -368,6 +368,43 @@ def test_legacy_provider_works_without_vault():
 
 
 
+@pytest.mark.parametrize(
+    "response_model,content,request_id,usage",
+    [
+        ("other-model", "Valid answer", None, None),
+        ("model", "", None, None),
+        ("model", "   ", None, None),
+        ("model", None, None, None),
+        ("model", "Valid answer", [], None),
+        ("model", "Valid answer", None, {}),
+        ("model", "Valid answer", "\x00", None),
+        ("model", "Invalid\x00answer", None, None),
+    ],
+)
+def test_core_rejects_malformed_provider_response(
+    response_model, content, request_id, usage
+):
+    class MalformedProvider:
+        provider_id = "malformed"
+
+        async def send(self, request):
+            return ProviderResponse(
+                "malformed",
+                response_model,
+                content,
+                request_id=request_id,
+                usage=usage,
+            )
+
+    engine = CoreEngine()
+    engine.register_provider(MalformedProvider())
+
+    with pytest.raises(ProviderError):
+        asyncio.run(
+            engine.send("malformed", ProviderRequest("Hello", "model"))
+        )
+
+
 @pytest.mark.parametrize("identity", [None, 123, [], {}])
 def test_core_rejects_non_string_response_identity(identity):
     class MalformedProvider:

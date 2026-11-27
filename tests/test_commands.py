@@ -122,3 +122,9 @@ def test_parse_vault_commands(processor, text, expected):
 def test_invalid_vault_commands_rejected(processor, text):
     with pytest.raises(ValidationError):
         processor.parse(text)
+
+
+def test_parse_history_continue(processor):
+    assert processor.parse("/history continue session-01") == Command(
+        "history", ("continue", "session-01")
+    )

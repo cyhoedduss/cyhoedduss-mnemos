@@ -160,3 +160,76 @@ def test_persona_accepts_timezone_aware_timestamps():
     )
     assert persona.created_at is timestamp
     assert persona.updated_at is timestamp
+
+
+def test_persona_character_fields_and_instruction_rendering():
+    persona = Persona(
+        name="Educator",
+        instructions="Be helpful.",
+        identity="A patient educator",
+        personality="Curious and calm",
+        communication_style="Use clear language",
+        behavior="Explain concepts step by step",
+        expertise="Science",
+    )
+    rendered = persona.to_instruction()
+    assert "Identity:" in rendered
+    assert "Personality:" in rendered
+    assert "Communication style:" in rendered
+    assert "Behavior:" in rendered
+    assert "Expertise:" in rendered
+    assert "Instructions:" in rendered
+    assert "Be helpful." in rendered
+
+
+def test_persona_legacy_instruction_remains_unchanged():
+    persona = Persona(name="Researcher", instructions="Be accurate.")
+    assert persona.to_instruction() == "Be accurate."
+
+
+def test_persona_manager_updates_character_fields():
+    manager = PersonaManager()
+    persona = manager.create(
+        Persona(name="Educator", instructions="Be helpful.")
+    )
+    updated = manager.update(
+        persona.id,
+        identity="Patient teacher",
+        personality="Calm",
+        communication_style="Simple language",
+        behavior="Explain clearly",
+        expertise="Mathematics",
+    )
+    assert updated.identity == "Patient teacher"
+    assert updated.personality == "Calm"
+    assert updated.communication_style == "Simple language"
+    assert updated.behavior == "Explain clearly"
+    assert updated.expertise == "Mathematics"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("identity", "x" * 1001),
+        ("personality", "x" * 1001),
+        ("communication_style", "x" * 1001),
+        ("behavior", "x" * 1001),
+        ("expertise", "x" * 1001),
+        ("identity", "Bad\x00Value"),
+    ],
+)
+def test_persona_rejects_invalid_character_fields(field, value):
+    values = {"name": "Valid", "instructions": "Be helpful."}
+    values[field] = value
+    with pytest.raises(ValidationError):
+        Persona(**values)
+
+
+def test_persona_manager_rejects_invalid_character_update_without_mutation():
+    manager = PersonaManager()
+    persona = manager.create(
+        Persona(name="Educator", instructions="Be helpful.")
+    )
+    with pytest.raises(PersonaError):
+        manager.update(persona.id, personality="x" * 1001)
+    assert manager.get(persona.id).personality == ""

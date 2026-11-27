@@ -295,6 +295,10 @@ def test_gemini_transport_rejects_invalid_models_and_credentials():
             await transport.generate_content("../invalid", {}, "secret")
         with pytest.raises(ProviderError):
             await transport.generate_content("gemini-test", {}, "bad\nkey")
+        with pytest.raises(ProviderError):
+            await transport.list_models("bad\nkey")
+        with pytest.raises(ProviderError):
+            await transport.list_models("bad\rkey")
 
     asyncio.run(run())
 

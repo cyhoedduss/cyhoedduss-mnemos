@@ -32,3 +32,7 @@ class LoggingError(CyhoeddussError):
 
 class CredentialError(CyhoeddussError):
     """Credential vault security, authentication, or storage failure."""
+
+
+class StorageError(CyhoeddussError):
+    """Local database storage failure."""

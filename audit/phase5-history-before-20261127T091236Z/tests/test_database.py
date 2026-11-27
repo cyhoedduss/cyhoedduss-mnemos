@@ -1,0 +1,116 @@
+import os
+import sqlite3
+import stat
+
+import pytest
+
+from cyhoedduss.storage.database import SQLiteDatabase, StorageError
+
+
+def test_database_initializes_schema_metadata(tmp_path):
+    database = SQLiteDatabase(tmp_path / "data" / "nexus.db")
+
+    database.initialize()
+
+    assert database.path.exists()
+    assert database.schema_version() == 0
+
+    with database.connection() as connection:
+        row = connection.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+
+    assert row == ("schema_migrations",)
+
+
+def test_database_uses_restricted_permissions(tmp_path):
+    database = SQLiteDatabase(tmp_path / "private" / "nexus.db")
+    database.initialize()
+
+    assert stat.S_IMODE(database.path.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(database.path.stat().st_mode) == 0o600
+
+
+def test_database_enables_foreign_keys(tmp_path):
+    database = SQLiteDatabase(tmp_path / "nexus.db")
+
+    with database.connection() as connection:
+        enabled = connection.execute("PRAGMA foreign_keys").fetchone()[0]
+
+    assert enabled == 1
+
+
+def test_transaction_rolls_back_on_failure(tmp_path):
+    database = SQLiteDatabase(tmp_path / "nexus.db")
+    database.initialize()
+
+    with pytest.raises(RuntimeError):
+        with database.transaction() as connection:
+            connection.execute(
+                "CREATE TABLE rollback_probe (value TEXT)"
+            )
+            raise RuntimeError("forced rollback")
+
+    with database.connection() as connection:
+        result = connection.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'rollback_probe'"
+        ).fetchone()
+
+    assert result is None
+
+
+def test_database_rejects_symlink_file(tmp_path):
+    target = tmp_path / "target.db"
+    target.touch()
+    link = tmp_path / "linked.db"
+    link.symlink_to(target)
+
+    database = SQLiteDatabase(link)
+
+    with pytest.raises(StorageError):
+        database.initialize()
+
+
+def test_database_rejects_relative_path():
+    with pytest.raises(StorageError):
+        SQLiteDatabase("relative/nexus.db")
+
+
+def test_database_rejects_hard_linked_file(tmp_path):
+    if not hasattr(os, "link"):
+        pytest.skip("Hard-link creation is unavailable on this platform.")
+
+    original = tmp_path / "original.db"
+    original.touch()
+    linked = tmp_path / "linked.db"
+    os.link(original, linked)
+
+    database = SQLiteDatabase(linked)
+
+    with pytest.raises(StorageError):
+        database.initialize()
+
+
+def test_database_rejects_non_regular_file(tmp_path):
+    directory = tmp_path / "not-a-database"
+    directory.mkdir()
+
+    database = SQLiteDatabase(directory)
+
+    with pytest.raises(StorageError):
+        database.initialize()
+
+
+
+def test_initialize_preserves_existing_schema_version(tmp_path):
+    database = SQLiteDatabase(tmp_path / "nexus.db")
+    database.initialize()
+
+    with database.connection() as connection:
+        connection.execute("PRAGMA user_version = 7")
+
+    database.initialize()
+
+    assert database.schema_version() == 7

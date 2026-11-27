@@ -154,8 +154,8 @@ class GeminiHTTPTransport:
             not isinstance(credential, str)
             or not credential
             or len(credential) > 4096
-            or "\\r" in credential
-            or "\\n" in credential
+            or "\r" in credential
+            or "\n" in credential
         ):
             raise ProviderError("Gemini credentials are unavailable.")
 

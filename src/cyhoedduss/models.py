@@ -189,12 +189,40 @@ class Persona:
     id: str = field(default_factory=new_id)
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
+    identity: str = ""
+    personality: str = ""
+    communication_style: str = ""
+    behavior: str = ""
+    expertise: str = ""
+    values: str = ""
+    appearance: str = ""
+    persona_type: str = "custom"
 
     def __post_init__(self):
         self.validate()
-        self.name = self.name.strip()
-        self.instructions = self.instructions.strip()
-        self.description = self.description.strip()
+        for name in (
+            "name", "instructions", "description", "identity",
+            "personality", "communication_style", "behavior", "expertise", "values",
+            "appearance",
+        ):
+            setattr(self, name, getattr(self, name).strip())
+
+    def to_instruction(self):
+        sections = (
+            ("Identity", self.identity),
+            ("Personality", self.personality),
+            ("Communication style", self.communication_style),
+            ("Behavior", self.behavior),
+            ("Expertise", self.expertise),
+            ("Values", self.values),
+            ("Instructions", self.instructions),
+        )
+        populated = [
+            f"{label}:\n{value}"
+            for label, value in sections
+            if value
+        ]
+        return self.instructions if len(populated) == 1 else "\n\n".join(populated)
 
     def validate(self):
         _validate_model_text(self.name, "Persona name", 80)
@@ -203,8 +231,24 @@ class Persona:
             self.description, "Persona description", 1000, allow_empty=True
         )
         _validate_model_text(self.id, "Persona ID", 64)
+        for name, limit in (
+            ("identity", 1000),
+            ("personality", 1000),
+            ("communication_style", 1000),
+            ("behavior", 1000),
+            ("expertise", 1000),
+            ("values", 1000),
+            ("appearance", 1000),
+        ):
+            _validate_model_text(
+                getattr(self, name), f"Persona {name}", limit, allow_empty=True
+            )
+        if not isinstance(self.persona_type, str) or self.persona_type not in ("system", "custom"):
+            raise ValidationError("Invalid Persona type.")
         _validate_model_timestamp(self.created_at, "Persona created_at")
         _validate_model_timestamp(self.updated_at, "Persona updated_at")
+        if len(self.to_instruction()) > 8000:
+            raise ValidationError("Combined Persona instructions exceed allowed limits.")
 
 
 @dataclass

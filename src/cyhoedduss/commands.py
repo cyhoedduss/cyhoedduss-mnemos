@@ -40,6 +40,7 @@ class CommandProcessor:
         "history": {
             "list": 0,
             "show": 1,
+            "continue": 1,
             "delete": 1,
         },
         "vault": {
