@@ -342,3 +342,88 @@ def test_gemini_adapter_preserves_model_for_concurrent_requests():
     assert second.model == "gemini-two"
     assert second.content == "gemini-two"
     assert sorted(observed) == ["gemini-one", "gemini-two"]
+
+
+def test_gemini_native_streaming_assembles_text_and_usage():
+    events = [
+        {
+            "responseId": "gemini-stream-1",
+            "candidates": [{
+                "content": {"parts": [{"text": "Halo "}]}
+            }],
+        },
+        {
+            "responseId": "gemini-stream-1",
+            "candidates": [{
+                "content": {"parts": [{"text": "CYHOEDDUSS"}]},
+                "finishReason": "STOP",
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 8,
+                "candidatesTokenCount": 4,
+                "totalTokenCount": 12,
+            },
+        },
+    ]
+
+    async def handler(request):
+        assert request.url.path.endswith(
+            "/v1beta/models/gemini-test:streamGenerateContent"
+        )
+        assert request.url.params["alt"] == "sse"
+        assert request.headers["accept"] == "text/event-stream"
+        body = "".join(
+            f"data: {json.dumps(event)}\n\n" for event in events
+        )
+        return httpx.Response(200, text=body)
+
+    adapter = GeminiProviderAdapter(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+    chunks = []
+
+    response = asyncio.run(
+        adapter.stream_authenticated(
+            ProviderRequest("Hello", "gemini-test"),
+            "test-secret",
+            chunks.append,
+        )
+    )
+
+    assert chunks == ["Halo ", "CYHOEDDUSS"]
+    assert response.content == "Halo CYHOEDDUSS"
+    assert response.request_id == "gemini-stream-1"
+    assert response.usage.prompt_tokens == 8
+    assert response.usage.completion_tokens == 4
+    assert response.usage.total_tokens == 12
+
+
+def test_gemini_native_streaming_rejects_incomplete_stream():
+    event = {
+        "candidates": [{
+            "content": {"parts": [{"text": "Partial"}]}
+        }]
+    }
+
+    async def handler(request):
+        return httpx.Response(
+            200,
+            text=f"data: {json.dumps(event)}\n\n",
+        )
+
+    transport = GeminiHTTPTransport(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+    chunks = []
+
+    with pytest.raises(ProviderError, match="before completion"):
+        asyncio.run(
+            transport.stream_generate_content(
+                "gemini-test",
+                {"contents": []},
+                "test-secret",
+                chunks.append,
+            )
+        )
+
+    assert chunks == ["Partial"]

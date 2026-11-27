@@ -170,10 +170,10 @@ def test_nexus_groq_menu_chat_and_token_usage(tmp_path, model):
     engine = CoreEngine(vault_session_manager=vault)
     engine.register_provider(make_groq_adapter(captured))
     output = []
-    selections = iter(("groq", model))
+    selections = []
 
     app = NexusApplication(
-        input_fn=lambda prompt: next(selections),
+        input_fn=lambda prompt: selections.pop(0),
         secret_fn=lambda prompt: "",
         output=output.append,
         engine=engine,
@@ -183,8 +183,8 @@ def test_nexus_groq_menu_chat_and_token_usage(tmp_path, model):
     )
 
     assert "groq" in engine.list_providers()
+    selections.extend((str(engine.list_providers().index("groq") + 1), model))
     app._menu_provider()
-    app._menu_model()
     app.handle_line("NEXUS Groq integration test")
 
     assert app.selected_provider == "groq"
@@ -200,3 +200,110 @@ def test_nexus_groq_menu_chat_and_token_usage(tmp_path, model):
     assert vault.calls == ["groq"]
     assert captured["payload"]["model"] == model
     assert vault.credential not in json.dumps(captured["payload"])
+
+
+def test_core_streams_groq_using_vault_and_persona_permission():
+    captured = {}
+    chunks = []
+    vault = FakeVault()
+    permissions = ProviderPermissionManager()
+
+    async def handler(request):
+        captured["headers"] = dict(request.headers)
+        captured["payload"] = json.loads(request.content)
+        events = [
+            {
+                "id": "chatcmpl-core-stream",
+                "choices": [{"delta": {"content": "Jawaban "}}],
+            },
+            {
+                "id": "chatcmpl-core-stream",
+                "choices": [{"delta": {"content": "stream Groq"}}],
+            },
+            {
+                "id": "chatcmpl-core-stream",
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 7,
+                    "completion_tokens": 3,
+                    "total_tokens": 10,
+                },
+            },
+        ]
+        body = "".join(
+            f"data: {json.dumps(event)}\n\n" for event in events
+        )
+        return httpx.Response(200, text=body + "data: [DONE]\n\n")
+
+    adapter = GroqProviderAdapter(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+    engine = CoreEngine(
+        vault_session_manager=vault,
+        permission_manager=permissions,
+    )
+    engine.register_provider(adapter)
+
+    persona = engine.persona_manager.create(
+        Persona(name="Approved", instructions="Persona streaming approved.")
+    )
+    engine.persona_manager.select(persona.id)
+    permissions.set_permission("groq", "persona", True)
+
+    response = asyncio.run(
+        engine.send_stream(
+            "groq",
+            ProviderRequest("Halo", "test-model"),
+            chunks.append,
+        )
+    )
+
+    assert chunks == ["Jawaban ", "stream Groq"]
+    assert response.content == "Jawaban stream Groq"
+    assert response.request_id == "chatcmpl-core-stream"
+    assert response.usage.total_tokens == 10
+    assert vault.calls == ["groq"]
+    assert captured["headers"]["authorization"] == "Bearer " + vault.credential
+    assert captured["payload"]["stream"] is True
+    assert "Persona streaming approved." in json.dumps(
+        captured["payload"]["messages"]
+    )
+    assert vault.credential not in json.dumps(captured["payload"])
+    assert "stream_options" in captured["payload"]
+
+
+def test_core_streaming_keeps_memory_permission_default_denied():
+    captured = {}
+    vault = FakeVault()
+
+    async def handler(request):
+        captured["payload"] = json.loads(request.content)
+        event = {
+            "choices": [{"delta": {"content": "No memory leaked"}}]
+        }
+        return httpx.Response(
+            200,
+            text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n",
+        )
+
+    engine = CoreEngine(vault_session_manager=vault)
+    engine.register_provider(
+        GroqProviderAdapter(
+            httpx_transport=httpx.MockTransport(handler)
+        )
+    )
+    engine.memory_manager.add(MemoryItem("Private memory must stay private"))
+    engine.memory_manager.set_enabled(True)
+
+    response = asyncio.run(
+        engine.send_stream(
+            "groq",
+            ProviderRequest("Hello", "test-model"),
+            lambda chunk: None,
+        )
+    )
+
+    assert response.content == "No memory leaked"
+    assert "Private memory must stay private" not in json.dumps(
+        captured["payload"]
+    )

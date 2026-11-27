@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 from ..models import ProviderRequest, ProviderResponse
 
@@ -16,6 +17,27 @@ class ProviderAdapter(ABC):
     ) -> ProviderResponse:
         """Send a request using the provider's official API."""
         raise NotImplementedError
+
+    async def stream(
+        self,
+        request: ProviderRequest,
+        on_chunk: Callable[[str], None],
+    ) -> ProviderResponse:
+        """Compatibility fallback: deliver a regular response as one chunk."""
+        response = await self.send(request)
+        on_chunk(response.content)
+        return response
+
+    async def stream_authenticated(
+        self,
+        request: ProviderRequest,
+        credential: str,
+        on_chunk: Callable[[str], None],
+    ) -> ProviderResponse:
+        """Compatibility fallback for authenticated providers."""
+        response = await self.send_authenticated(request, credential)
+        on_chunk(response.content)
+        return response
 
     async def send_authenticated(
         self,

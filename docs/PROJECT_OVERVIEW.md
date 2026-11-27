@@ -24,7 +24,16 @@ adaptasi khusus untuk setiap provider. Target pengembangan berada
 dalam Phase 0-8, dengan rilis pada v1.0 bergantung pada kelulusan
 pengujian dan persyaratan keamanan.
 
-## Smart Memory
+## Standard Streaming Interface
 
-Smart Memory mengelola informasi kontekstual jangka panjang
-dengan kendali pengguna. Sistem ini terpisah dari HISTORY.
+NEXUS menyediakan antarmuka streaming standar pada CoreEngine. Gemini dan Groq
+menggunakan native SSE untuk mengirim teks secara bertahap. Adapter provider
+lain tetap kompatibel melalui fallback non-streaming. Respons akhir dirakit
+dan divalidasi sebelum diteruskan ke HISTORY. Stream yang gagal tidak diulang
+otomatis untuk menghindari request dan biaya ganda.
+
+## Batasan v1.0
+
+SMART MEMORY tidak termasuk ruang lingkup CYHOEDDUSS NEXUS v1.0.
+Spesifikasi terdahulu dipertahankan sebagai arsip untuk pertimbangan
+versi mendatang dan bukan bagian dari implementasi aktif.

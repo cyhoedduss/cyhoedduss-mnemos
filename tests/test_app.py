@@ -144,7 +144,7 @@ def test_status_reports_actual_selection_and_vault_state(tmp_path):
     rendered = "\n".join(output)
     assert "gemini" in rendered
     assert "Belum dipilih" in rendered
-    assert "LOCKED" in rendered
+    assert "LOCKED" not in rendered
 
 
 def test_memory_commands_are_not_exposed_by_testing_shell(tmp_path):
@@ -346,11 +346,10 @@ def test_main_menu_contains_numbered_options(tmp_path):
     rendered = "\\n".join(output)
     for item in (
         "1. Mulai percakapan",
-        "2. Pilih provider",
-        "3. Pilih model",
-        "4. Kelola API key",
-        "5. Status sistem",
-        "6. Bantuan",
+        "2. Vault",
+        "3. Provider",
+        "4. Status sistem",
+        "5. Bantuan",
         "0. Keluar",
     ):
         assert item in rendered
@@ -422,6 +421,10 @@ def test_default_registration_excludes_deferred_openrouter(tmp_path):
     assert "gemini" in providers
     assert "groq" in providers
     assert "openrouter" not in providers
+    assert app.engine.permission_manager.is_allowed("gemini", "persona")
+    assert app.engine.permission_manager.is_allowed("groq", "persona")
+    assert not app.engine.permission_manager.is_allowed("gemini", "memory")
+    assert not app.engine.permission_manager.is_allowed("groq", "memory")
 
 
 

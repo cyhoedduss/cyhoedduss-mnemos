@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-11-28 — Native Provider Streaming
+
+- Menetapkan Standard Streaming Interface sebagai bagian permanen arsitektur NEXUS.
+- Menambahkan CoreEngine.send_stream() dengan jalur Persona, permission, dan Vault yang sama dengan send().
+- Gemini dan Groq menggunakan native Server-Sent Events (SSE).
+- Provider tanpa native streaming tetap kompatibel melalui fallback adapter.
+- Respons streaming dirakit menjadi respons lengkap beserta metadata penggunaan sebelum disimpan ke HISTORY.
+- Kegagalan stream tidak memicu retry otomatis dan respons parsial tidak disimpan sebagai pertukaran lengkap.
+- Terminal interaktif menampilkan chunk saat diterima; jalur non-interaktif tetap menggunakan send().
+
+## 2026-11-28 — SMART MEMORY Ditunda
+
+- Mengeluarkan SMART MEMORY dari ruang lingkup dan roadmap CYHOEDDUSS NEXUS v1.0.
+- Mengembalikan Phase 7 ke System Testing & Security Hardening.
+- Mengembalikan Phase 8 ke Release CYHOEDDUSS NEXUS v1.0.
+- Spesifikasi SMART MEMORY lama dipertahankan sebagai arsip, bukan rencana implementasi aktif.
+- Tidak ada aktivasi atau pengembangan SMART MEMORY; izin Memory provider tetap default-deny.
+- Implementasi di versi mendatang memerlukan persetujuan eksplisit baru.
+
+
+## 2026-11-27 — SMART MEMORY Dedicated Phase Before Release
+
+- Menetapkan Phase 7 sebagai phase khusus implementasi lengkap SMART MEMORY.
+- Menggeser System Testing & Security Hardening ke Phase 8.
+- Menggeser Release CYHOEDDUSS NEXUS v1.0 ke Phase 9.
+- Menetapkan SMART MEMORY sebagai release gate wajib sebelum v1.0.
+- Mempertahankan pemisahan HISTORY, SYSTEM PERSONA, dan SMART MEMORY.
+- Mempertahankan persetujuan global dan izin per-provider dengan default-deny.
+- Menambahkan kriteria penerimaan persistence, retrieval, lifecycle, privacy,
+  audit, integrasi, dan pemulihan setelah restart.
+
 ## 2026-11-27 — Provider Status and Registration
 
 - Gemini and Groq ditetapkan sebagai provider aktif yang diprioritaskan.

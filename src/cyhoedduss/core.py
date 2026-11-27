@@ -71,6 +71,24 @@ class CoreEngine:
         provider_id: str | None,
         request: ProviderRequest,
     ) -> ProviderResponse:
+        return await self._send(provider_id, request, None)
+
+    async def send_stream(
+        self,
+        provider_id: str | None,
+        request: ProviderRequest,
+        on_chunk,
+    ) -> ProviderResponse:
+        if not callable(on_chunk):
+            raise ValidationError("Invalid streaming callback.")
+        return await self._send(provider_id, request, on_chunk)
+
+    async def _send(
+        self,
+        provider_id: str | None,
+        request: ProviderRequest,
+        on_chunk,
+    ) -> ProviderResponse:
         if not isinstance(request, ProviderRequest):
             raise ValidationError("Invalid provider request.")
 
@@ -119,12 +137,21 @@ class CoreEngine:
                 if not isinstance(credential, str) or not credential:
                     raise ProviderError("Provider credentials are unavailable.")
 
-                response = await adapter.send_authenticated(
-                    prepared_request,
-                    credential,
-                )
+                if on_chunk is None:
+                    response = await adapter.send_authenticated(
+                        prepared_request, credential
+                    )
+                else:
+                    response = await adapter.stream_authenticated(
+                        prepared_request, credential, on_chunk
+                    )
             else:
-                response = await adapter.send(prepared_request)
+                if on_chunk is None:
+                    response = await adapter.send(prepared_request)
+                else:
+                    response = await adapter.stream(
+                        prepared_request, on_chunk
+                    )
 
         except Exception:
             raise ProviderError(

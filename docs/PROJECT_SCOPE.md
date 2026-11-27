@@ -7,7 +7,6 @@
 - Pengelolaan koneksi dan error.
 - Sesi dan riwayat percakapan per provider (HISTORY).
 - Pengelolaan Persona: membuat, mengubah, memilih, dan menghapus.
-- Smart Memory dengan kendali pengguna.
 - Provider Compatibility Layer dan adapter provider.
 - Perlindungan kredensial, komunikasi, Persona, dan data lokal.
 - Pengujian keamanan, kompatibilitas, dan dokumentasi.
@@ -24,13 +23,13 @@ Perbaikan bug, keamanan, dan stabilitas tetap menjadi bagian
 proyek inti.
 
 ## Keputusan dan batasan implementasi
-Persona dan Smart Memory termasuk target pengembangan Phase 0-8.
-HISTORY, Persona, dan Smart Memory adalah tiga sistem berbeda.
+Persona termasuk target pengembangan Phase 0-8.
+HISTORY dan Persona memiliki tanggung jawab serta lifecycle
+masing-masing.
 
-Smart Memory menyimpan konteks jangka panjang yang relevan,
-terpisah dari arsip percakapan lengkap HISTORY. Pengguna harus
-dapat melihat, mengubah, menghapus, dan mengendalikan penggunaan
-memori.
+SMART MEMORY tidak termasuk ruang lingkup atau target release v1.0.
+Spesifikasi terdahulu disimpan sebagai arsip untuk pertimbangan
+versi mendatang dan tidak boleh diimplementasikan tanpa persetujuan baru.
 
 Persona mengatur instruksi dan pola interaksi pengguna. Representasi
 internal Persona diterjemahkan melalui adapter sesuai mekanisme
@@ -40,7 +39,7 @@ Rilis seluruh fitur tetap bergantung pada pengujian kompatibilitas,
 keamanan, privasi, stabilitas, dan kriteria penerimaan v1.0.
 
 ## Riwayat keputusan
-Keputusan awal yang mengecualikan Persona dan Smart Memory dari
-v1.0 telah diperbarui melalui keputusan tanggal 2026-11-23.
-Ketentuan dalam bagian ruang lingkup terbaru ini menggantikan
-pengecualian sebelumnya.
+Keputusan tanggal 2026-11-23 memasukkan Persona ke ruang lingkup v1.0.
+Keputusan terbaru tanggal 2026-11-28 menetapkan SMART MEMORY dikeluarkan
+dari ruang lingkup dan roadmap v1.0. Keputusan terbaru ini menggantikan
+keputusan SMART MEMORY sebelumnya.

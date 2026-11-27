@@ -19,15 +19,15 @@ Evaluasi provider gratis terlebih dahulu, integrasi API resmi, pengujian, dan op
 Routing terpadu, pemilihan model, sesi, dan riwayat lokal per provider.
 
 ## Phase 6 — NEXUS Interface
-Implementasi CLI sesuai referensi visual.
+Implementasi CLI sesuai referensi visual, termasuk fondasi pengelolaan Persona dan akses fitur. Fitur hanya boleh ditampilkan sebagai aktif setelah implementasinya tersedia dan lolos pemeriksaan.
 
-## Phase 7 — Testing & Security Hardening
-Pengujian integrasi, keamanan, stabilitas, dan instalasi.
+## Phase 7 — System Testing & Security Hardening
+Pengujian menyeluruh terhadap integrasi, keamanan, privasi, stabilitas, kompatibilitas provider, pemulihan data, instalasi, Persona, dan HISTORY. Seluruh temuan kritis wajib diselesaikan sebelum release.
 
-## Phase 8 — Release
-Dokumentasi penggunaan, pemeriksaan dependensi, clean-install test, dan rilis v1.0.
+## Phase 8 — Release CYHOEDDUSS NEXUS v1.0
+Dokumentasi penggunaan, pemeriksaan dependensi, clean-install test, validasi akhir, persiapan distribusi, dan rilis v1.0. Release hanya dilakukan setelah Phase 7 lulus dan seluruh kriteria penerimaan v1.0 terpenuhi.
 
-Ekspansi fitur dilakukan setelah v1.0 selesai.
+Ekspansi fitur non-kritis dilakukan setelah v1.0 selesai.
 
 ## Addendum Roadmap Persona — 2026-11-23
 
@@ -40,25 +40,12 @@ Persona menjadi target pengembangan dalam Phase 0-8:
 - Phase 4: implementasi adapter berdasarkan provider yang lolos evaluasi.
 - Phase 5: integrasi Persona dengan AI Engine, BRIDGE, dan HISTORY.
 - Phase 6: pengelolaan Persona melalui NEXUS.
-- Phase 7: pengujian kompatibilitas, keamanan, dan konsistensi.
+- Phase 7: pengujian kompatibilitas, keamanan, dan konsistensi Persona.
 - Phase 8: dokumentasi dan rilis Persona bersama v1.0 jika seluruh
   kriteria pengujian terpenuhi.
 
 Ketentuan: satu format Persona internal, banyak adapter provider.
 Pemilihan provider tetap berdasarkan pengujian aktual.
-
-## Smart Memory — Phase 0-8
-
-- Phase 0: spesifikasi dan batasan Smart Memory.
-- Phase 1: kebutuhan teknis.
-- Phase 2: Memory Manager dan struktur penyimpanan.
-- Phase 3: keamanan dan privasi memori.
-- Phase 4: kompatibilitas konteks antar-provider.
-- Phase 5: penyimpanan, retrieval, pembaruan, dan integrasi.
-- Phase 6: pengelolaan melalui NEXUS.
-- Phase 7: pengujian relevansi, akurasi, dan keamanan.
-- Phase 8: rilis bersama v1.0 jika seluruh pengujian lulus.
-
 
 ## Addendum — Final Phase 3 Security Foundation
 
@@ -68,7 +55,7 @@ Phase 3 establishes the following security foundations before real provider tran
 - The TLS foundation requires certificate verification, hostname verification, and TLS 1.2 or newer.
 - Real provider HTTPS transports in Phase 4 must use this foundation or an equivalently strict implementation, with no insecure fallback.
 - The internal request model preserves `system_instruction`, `persona_instruction`, and `memory_context` as separate fields.
-- CoreEngine validates requests and enforces provider-specific Persona and Smart Memory permissions.
+- CoreEngine validates requests and enforces provider-specific Persona permissions. Legacy Memory permission checks remain default-deny and do not activate a Memory feature.
 - Provider adapters map each context independently according to the provider API. If safe separation is unsupported, the adapter must omit or reject the context rather than silently flattening it.
 - Persona, Memory, and provider adapters receive defensive validation, including type, text, encoding, NUL-character, and size checks, with adapter-boundary revalidation.
 

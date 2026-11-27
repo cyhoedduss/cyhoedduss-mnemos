@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from abc import abstractmethod
 from typing import Any
 
@@ -53,6 +53,98 @@ class CompatibleProviderAdapter(ProviderAdapter):
             raise ProviderError("Provider credential is unavailable.")
 
         return await self._send_compatible(request, credential)
+
+    async def stream(
+        self,
+        request: ProviderRequest,
+        on_chunk: Callable[[str], None],
+    ) -> ProviderResponse:
+        if self.requires_credentials is True:
+            raise ProviderError(
+                "This provider requires authenticated requests."
+            )
+        return await self._stream_compatible(request, None, on_chunk)
+
+    async def stream_authenticated(
+        self,
+        request: ProviderRequest,
+        credential: str,
+        on_chunk: Callable[[str], None],
+    ) -> ProviderResponse:
+        if self.requires_credentials is not True:
+            raise ProviderError("Provider authentication is not enabled.")
+        if not isinstance(credential, str) or not credential:
+            raise ProviderError("Provider credential is unavailable.")
+        return await self._stream_compatible(request, credential, on_chunk)
+
+    async def _stream_compatible(
+        self,
+        request: ProviderRequest,
+        credential: str | None,
+        on_chunk: Callable[[str], None],
+    ) -> ProviderResponse:
+        if not isinstance(request, ProviderRequest):
+            raise ValidationError("Invalid provider request.")
+        if not callable(on_chunk):
+            raise ValidationError("Invalid streaming callback.")
+        request.validate()
+
+        emitted = False
+
+        def emit(chunk: str) -> None:
+            nonlocal emitted
+            if not isinstance(chunk, str):
+                raise ProviderError("Provider returned an invalid stream chunk.")
+            if chunk:
+                on_chunk(chunk)
+                emitted = True
+
+        try:
+            translated = self.compatibility.encode_request(request)
+            if not isinstance(translated, Mapping):
+                raise ProviderError("Invalid translated request.")
+            payload = dict(translated)
+
+            if credential is None:
+                response_payload = await self._stream_payload(payload, emit)
+            else:
+                response_payload = await self._stream_authenticated_payload(
+                    payload, credential, emit
+                )
+
+            if not isinstance(response_payload, Mapping):
+                raise ProviderError("Invalid provider payload.")
+
+            response = self.compatibility.decode_response(
+                response_payload, request
+            )
+            if not isinstance(response, ProviderResponse):
+                raise ProviderError("Invalid normalized response.")
+            if response.provider.strip().lower() != self.provider_id:
+                raise ProviderError("Provider identity mismatch.")
+
+            if not emitted:
+                emit(response.content)
+            return response
+        except Exception:
+            raise ProviderError(
+                f"Communication with provider '{self.provider_id}' failed."
+            ) from None
+
+    async def _stream_payload(
+        self,
+        payload: dict[str, Any],
+        emit: Callable[[str], None],
+    ) -> Mapping[str, Any]:
+        return await self._send_payload(payload)
+
+    async def _stream_authenticated_payload(
+        self,
+        payload: dict[str, Any],
+        credential: str,
+        emit: Callable[[str], None],
+    ) -> Mapping[str, Any]:
+        return await self._send_authenticated_payload(payload, credential)
 
     async def _send_compatible(
         self,

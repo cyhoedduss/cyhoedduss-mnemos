@@ -38,7 +38,17 @@ Pemeriksaan status tidak mengirim pesan tambahan.
 ## Ketentuan
 Input percakapan hanya dikirim setelah provider dan model dipilih dengan jelas.
 Jangan menampilkan fitur atau perintah yang belum diimplementasikan sebagai
-fitur aktif. Operasi Persona dan Smart Memory tetap mengikuti roadmap Phase 6.
+fitur aktif. Pengelolaan Persona mengikuti Phase 6. Fitur yang ditunda
+atau belum disetujui tidak boleh ditampilkan sebagai fitur aktif.
+
+## Standard Streaming Interface
+
+- Percakapan interaktif menampilkan teks provider secara bertahap ketika chunk diterima.
+- Native streaming pada versi ini tersedia untuk Gemini dan Groq melalui SSE.
+- Provider lain tetap dapat digunakan melalui fallback adapter tanpa native streaming.
+- Respons hanya dianggap selesai setelah transport dan adapter mengembalikan respons lengkap yang tervalidasi.
+- Respons lengkap, bukan potongan parsial, diteruskan ke HISTORY.
+- Kegagalan streaming ditampilkan sebagai kegagalan request dan tidak diulang otomatis.
 
 ## Credential Vault
 Vault tersedia melalui submenu dan perintah lanjutan:

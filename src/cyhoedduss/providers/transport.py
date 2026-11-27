@@ -35,6 +35,37 @@ def create_secure_ssl_context() -> ssl.SSLContext:
         raise ProviderError("Secure TLS context initialization failed.") from None
 
 
+async def _iter_sse_data(response, max_bytes: int, provider: str):
+    """Yield Server-Sent Events data fields while enforcing a byte limit."""
+    total = 0
+    data_lines = []
+
+    async for line in response.aiter_lines():
+        total += len(line.encode("utf-8")) + 1
+        if total > max_bytes:
+            raise ProviderError(
+                f"{provider} response exceeds the size limit."
+            )
+
+        if line == "":
+            if data_lines:
+                yield "\n".join(data_lines)
+                data_lines.clear()
+            continue
+
+        if line.startswith(":"):
+            continue
+
+        field, separator, value = line.partition(":")
+        if field == "data":
+            if separator and value.startswith(" "):
+                value = value[1:]
+            data_lines.append(value)
+
+    if data_lines:
+        yield "\n".join(data_lines)
+
+
 class GeminiHTTPTransport:
     """Gemini REST transport with verified TLS and bounded responses."""
 
@@ -144,6 +175,158 @@ class GeminiHTTPTransport:
         except Exception:
             raise ProviderError("Gemini transport request failed.") from None
 
+
+    async def stream_generate_content(
+        self,
+        model: str,
+        payload: Mapping[str, Any],
+        credential: str,
+        on_chunk,
+    ) -> Mapping[str, Any]:
+        """Stream Gemini SSE events and return the assembled response."""
+        if not isinstance(model, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", model
+        ):
+            raise ProviderError("Invalid Gemini model identifier.")
+
+        if (
+            not isinstance(credential, str)
+            or not credential
+            or len(credential) > 4096
+            or "\\r" in credential
+            or "\\n" in credential
+        ):
+            raise ProviderError("Gemini credentials are unavailable.")
+
+        if not isinstance(payload, Mapping) or not callable(on_chunk):
+            raise ProviderError("Invalid Gemini streaming request.")
+
+        url = self.BASE_URL + quote(model, safe="") + ":streamGenerateContent"
+        headers = {
+            "x-goog-api-key": credential,
+            "content-type": "application/json",
+            "accept": "text/event-stream",
+        }
+        text_parts = []
+        response_id = None
+        usage_metadata = {}
+        finish_reason = None
+
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    url,
+                    params={"alt": "sse"},
+                    headers=headers,
+                    json=dict(payload),
+                ) as response:
+                    if not 200 <= response.status_code < 300:
+                        raise ProviderError(
+                            "Gemini returned an unsuccessful streaming status."
+                        )
+
+                    async for event_data in _iter_sse_data(
+                        response, self.max_response_bytes, "Gemini"
+                    ):
+                        try:
+                            event = json.loads(event_data)
+                        except (ValueError, UnicodeError):
+                            raise ProviderError(
+                                "Gemini returned invalid streaming data."
+                            ) from None
+
+                        if not isinstance(event, Mapping):
+                            raise ProviderError(
+                                "Gemini returned an invalid streaming event."
+                            )
+
+                        if isinstance(event.get("error"), Mapping):
+                            raise ProviderError(
+                                "Gemini reported a streaming error."
+                            )
+
+                        event_id = event.get("responseId")
+                        if isinstance(event_id, str):
+                            response_id = event_id
+
+                        metadata = event.get("usageMetadata")
+                        if isinstance(metadata, Mapping):
+                            usage_metadata = dict(metadata)
+
+                        candidates = event.get("candidates", [])
+                        if not isinstance(candidates, list):
+                            raise ProviderError(
+                                "Gemini returned invalid streaming candidates."
+                            )
+
+                        for candidate in candidates:
+                            if not isinstance(candidate, Mapping):
+                                raise ProviderError(
+                                    "Gemini returned an invalid streaming candidate."
+                                )
+                            candidate_finish = candidate.get("finishReason")
+                            if isinstance(candidate_finish, str) and candidate_finish:
+                                finish_reason = candidate_finish
+
+                            content = candidate.get("content")
+                            if content is None:
+                                continue
+                            if not isinstance(content, Mapping):
+                                raise ProviderError(
+                                    "Gemini returned invalid streaming content."
+                                )
+                            parts = content.get("parts", [])
+                            if not isinstance(parts, list):
+                                raise ProviderError(
+                                    "Gemini returned invalid streaming parts."
+                                )
+                            for part in parts:
+                                if not isinstance(part, Mapping):
+                                    raise ProviderError(
+                                        "Gemini returned an invalid streaming part."
+                                    )
+                                value = part.get("text")
+                                if value is None:
+                                    continue
+                                if not isinstance(value, str):
+                                    raise ProviderError(
+                                        "Gemini returned invalid streaming text."
+                                    )
+                                if value:
+                                    text_parts.append(value)
+                                    on_chunk(value)
+
+            answer = "".join(text_parts)
+            if not answer.strip():
+                raise ProviderError(
+                    "Gemini returned an empty streaming response."
+                )
+            if finish_reason is None:
+                raise ProviderError(
+                    "Gemini stream ended before completion."
+                )
+
+            return {
+                "responseId": response_id,
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{"text": answer}],
+                    }
+                }],
+                "usageMetadata": usage_metadata,
+            }
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("Gemini streaming request failed.") from None
 
     async def list_models(
         self,
@@ -278,6 +461,116 @@ class GroqHTTPTransport:
         self.timeout = float(timeout)
         self.max_response_bytes = max_response_bytes
         self._httpx_transport = httpx_transport
+
+    async def stream_chat_completion(
+        self,
+        payload: Mapping[str, Any],
+        credential: str,
+        on_chunk,
+    ) -> Mapping[str, Any]:
+        """Stream Groq SSE deltas and return a normalized full response."""
+        if not isinstance(payload, Mapping) or not callable(on_chunk):
+            raise ProviderError("Invalid Groq streaming request.")
+
+        model = payload.get("model")
+        if (
+            not isinstance(model, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", model)
+            or ".." in model
+        ):
+            raise ProviderError("Invalid Groq model identifier.")
+        if (
+            not isinstance(credential, str)
+            or not credential
+            or len(credential) > 4096
+            or "\\r" in credential
+            or "\\n" in credential
+        ):
+            raise ProviderError("Groq credentials are unavailable.")
+
+        request_payload = dict(payload)
+        request_payload["stream"] = True
+        request_payload["stream_options"] = {"include_usage": True}
+        headers = {
+            "Authorization": f"Bearer {credential}",
+            "content-type": "application/json",
+            "accept": "text/event-stream",
+        }
+        text_parts = []
+        request_id = None
+        usage = None
+        received_done = False
+
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream(
+                    "POST", self.BASE_URL, headers=headers, json=request_payload
+                ) as response:
+                    if not 200 <= response.status_code < 300:
+                        raise ProviderError(
+                            "Groq returned an unsuccessful HTTP status."
+                        )
+                    async for data in _iter_sse_data(
+                        response, self.max_response_bytes, "Groq"
+                    ):
+                        if data == "[DONE]":
+                            received_done = True
+                            break
+                        try:
+                            event = json.loads(data)
+                        except (ValueError, UnicodeError):
+                            raise ProviderError("Groq returned invalid stream JSON.") from None
+                        if not isinstance(event, Mapping):
+                            raise ProviderError("Groq returned an invalid stream event.")
+                        if event.get("error") is not None:
+                            raise ProviderError("Groq returned a streaming error.")
+
+                        event_id = event.get("id")
+                        if isinstance(event_id, str):
+                            request_id = event_id
+                        event_usage = event.get("usage")
+                        if isinstance(event_usage, Mapping):
+                            usage = event_usage
+
+                        choices = event.get("choices", [])
+                        if not isinstance(choices, list):
+                            raise ProviderError("Groq returned invalid stream choices.")
+                        for choice in choices:
+                            if not isinstance(choice, Mapping):
+                                raise ProviderError("Groq returned an invalid stream choice.")
+                            delta = choice.get("delta", {})
+                            if not isinstance(delta, Mapping):
+                                raise ProviderError("Groq returned invalid stream delta.")
+                            content = delta.get("content")
+                            if content is None:
+                                continue
+                            if not isinstance(content, str):
+                                raise ProviderError("Groq returned invalid stream text.")
+                            if content:
+                                text_parts.append(content)
+                                on_chunk(content)
+
+            answer = "".join(text_parts)
+            if not received_done or not answer.strip():
+                raise ProviderError("Groq returned an incomplete or empty stream.")
+
+            result = {
+                "id": request_id,
+                "choices": [{"message": {"role": "assistant", "content": answer}}],
+            }
+            if usage is not None:
+                result["usage"] = usage
+            return result
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("Groq transport request failed.") from None
 
     async def create_chat_completion(
         self,

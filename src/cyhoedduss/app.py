@@ -5,6 +5,8 @@ import getpass
 import re
 import shutil
 import sys
+import textwrap
+import subprocess
 import time
 from collections.abc import Mapping
 
@@ -94,6 +96,8 @@ class NexusApplication:
         self.color = (
             sys.stdout.isatty() if color is None else bool(color)
         )
+        self.interactive_terminal = output is None and sys.stdout.isatty()
+        self._header_rendered = False
         self._register_available_providers()
 
         configured = self.config.get("default_provider")
@@ -106,10 +110,46 @@ class NexusApplication:
         if "groq" not in self.engine.list_providers():
             self.engine.register_provider(GroqProviderAdapter())
 
+        # Aktifkan System Persona hanya untuk provider aktif NEXUS.
+        for provider_id in ("gemini", "groq"):
+            self.engine.permission_manager.set_permission(
+                provider_id, "persona", True
+            )
+
     def _paint(self, value, color):
         if not self.color:
             return value
         return f"{color}{value}{RESET}"
+
+    def _wrap_response(self, value):
+        terminal_width = shutil.get_terminal_size(
+            fallback=(64, 24)
+        ).columns
+        width = max(20, min(terminal_width, 64) - 2)
+        wrapped_lines = []
+
+        for line in value.splitlines():
+            if not line.strip():
+                wrapped_lines.append("")
+                continue
+
+            leading = line[:len(line) - len(line.lstrip())]
+            content = line[len(leading):]
+            bullet = re.match(r"(?:[-*+]\s+|\d+[.)]\s+)", content)
+            continuation = leading
+            if bullet:
+                continuation += " " * len(bullet.group(0))
+
+            wrapped_lines.append(textwrap.fill(
+                content,
+                width=max(20, width - len(leading)),
+                initial_indent=leading,
+                subsequent_indent=continuation,
+                break_long_words=False,
+                break_on_hyphens=False,
+            ))
+
+        return "\n".join(wrapped_lines)
 
     def _divider(self):
         width = shutil.get_terminal_size(fallback=(64, 24)).columns
@@ -126,28 +166,56 @@ class NexusApplication:
 
     def _render_connection_status(self):
         width = max(
-            24,
+            20,
             min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
         )
         label = self._connection_label()
-        if self.connection_status == "ONLINE":
-            identity = (
-                f"Provider: {self.connected_provider} | "
-                f"Model: {self.connected_model}"
-            )
-        else:
-            identity = self.connection_detail
+        vault_state = getattr(self.vault, "state", None)
+        vault_unlocked = getattr(self.vault, "is_unlocked", False)
+        vault_value = getattr(vault_state, "value", "UNLOCKED" if vault_unlocked else "LOCKED")
+        vault_label = f"Vault: {'TERBUKA' if vault_value == 'UNLOCKED' else 'TERKUNCI'}"
 
-        for line in (label, identity):
-            rendered = line.rjust(width) if len(line) <= width else line
-            self.output(self._paint(
-                rendered,
-                MINT if self.connection_status == "ONLINE"
-                else CYAN if self.connection_status == "CHECKING"
-                else "\\033[38;2;220;110;110m",
-            ))
+        if self.connection_status == "ONLINE":
+            status_lines = [
+                label,
+                f"Provider: {self.connected_provider}",
+                f"Model: {self.connected_model}",
+                vault_label,
+            ]
+            color = MINT
+        else:
+            detail = self.connection_detail or ""
+            detail_lines = textwrap.wrap(
+                detail,
+                width=width,
+                break_long_words=False,
+                break_on_hyphens=False,
+            )[:2]
+            status_lines = [
+                label,
+                *(detail_lines + [""] * (2 - len(detail_lines))),
+                vault_label,
+            ]
+            color = (
+                CYAN if self.connection_status == "CHECKING"
+                else "\033[38;2;220;110;110m"
+            )
+
+        if self.interactive_terminal and self._header_rendered:
+            sys.stdout.write("\033[s")
+            for row, line in enumerate(status_lines, start=3):
+                rendered = line.rjust(width) if row == 3 else line
+                sys.stdout.write(f"\033[{row};1H\033[2K")
+                sys.stdout.write(self._paint(rendered, color))
+            sys.stdout.write("\033[u")
+            sys.stdout.flush()
+        else:
+            for index, line in enumerate(status_lines):
+                rendered = line.rjust(width) if index == 0 else line
+                self.output(self._paint(rendered, color))
 
     def render_header(self):
+        self._header_rendered = False
         self._divider()
         self.output(self._paint("CYHOEDDUSS NEXUS", MINT))
         self._render_connection_status()
@@ -156,6 +224,15 @@ class NexusApplication:
         ))
         self._divider()
         self.output("Gunakan /help untuk perintah operasional.")
+        self._header_rendered = self.interactive_terminal
+
+    def _clear_screen(self):
+        self._header_rendered = False
+        if sys.stdout.isatty():
+            subprocess.run(["clear"], check=False)
+        else:
+            sys.stdout.write("\033[2J\033[H")
+            sys.stdout.flush()
 
     def _show_main_menu(self):
         self.output("")
@@ -163,15 +240,22 @@ class NexusApplication:
         self.output("")
         self.output(f"Provider : {self.selected_provider or 'Belum dipilih'}")
         self.output(f"Model    : {self.selected_model or 'Belum dipilih'}")
-        self.output(f"Vault    : {self.vault.state.value}")
         self.output(f"Koneksi  : {self._connection_label()}")
+        menu_vault_state = getattr(self.vault, "state", None)
+        menu_vault_unlocked = getattr(self.vault, "is_unlocked", False)
+        menu_vault_value = getattr(
+            menu_vault_state,
+            "value",
+            "UNLOCKED" if menu_vault_unlocked else "LOCKED",
+        )
+        menu_vault_label = "TERBUKA" if menu_vault_value == "UNLOCKED" else "TERKUNCI"
+        self.output(f"Vault    : {menu_vault_label}")
         self.output("")
         self.output("1. Mulai percakapan")
-        self.output("2. Pilih provider")
-        self.output("3. Pilih model")
-        self.output("4. Kelola API key")
-        self.output("5. Status sistem")
-        self.output("6. Bantuan")
+        self.output("2. Vault")
+        self.output("3. Provider")
+        self.output("4. Status sistem")
+        self.output("5. Bantuan")
         self.output("0. Keluar")
 
     def _menu_provider(self):
@@ -183,9 +267,10 @@ class NexusApplication:
         choice = self.input_fn("Provider > ").strip()
         if choice == "0":
             return
-        if choice.isdigit() and 1 <= int(choice) <= len(providers):
-            choice = providers[int(choice) - 1]
-        self._select_provider(choice)
+        if not choice.isdigit() or not 1 <= int(choice) <= len(providers):
+            raise ValidationError("Nomor provider tidak valid.")
+        self._select_provider(providers[int(choice) - 1])
+        self._menu_model()
 
     def _menu_model(self):
         if not self.selected_provider:
@@ -259,20 +344,26 @@ class NexusApplication:
         if not self.selected_model:
             raise ValidationError("Pilih model terlebih dahulu.")
 
+        self._clear_screen()
+        self.render_header()
         self.output("Percakapan dimulai. Ketik /back untuk kembali ke menu.")
-        while self.running:
-            try:
-                line = self.input_fn("Kamu > ")
-            except (EOFError, KeyboardInterrupt):
-                self.output("")
-                self.running = False
-                return
-            if line.strip().lower() in ("/back", "/menu"):
-                return
-            try:
-                self.handle_line(line)
-            except (CyhoeddussError, ValueError) as exc:
-                self.output(f"Error: {exc}")
+        self._conversation_active = True
+        try:
+            while self.running:
+                try:
+                    line = self.input_fn(self._paint("Kamu > ", MINT))
+                except (EOFError, KeyboardInterrupt):
+                    self.output("")
+                    self.running = False
+                    return
+                if line.strip().lower() in ("/back", "/menu"):
+                    return
+                try:
+                    self.handle_line(line)
+                except (CyhoeddussError, ValueError) as exc:
+                    self.output(f"Error: {exc}")
+        finally:
+            self._conversation_active = False
 
     def _help(self):
         self.output("Perintah NEXUS Testing:")
@@ -310,7 +401,6 @@ class NexusApplication:
         self.output(
             f"  Model dipilih      : {self.selected_model or 'Belum dipilih'}"
         )
-        self.output(f"  Vault              : {self.vault.state.value}")
         if self.selected_provider:
             adapter = self.engine.provider_registry.get(
                 self.selected_provider
@@ -341,7 +431,6 @@ class NexusApplication:
         self.connected_provider = None
         self.connected_model = None
         self.config.update(default_provider=provider_id)
-        self._render_connection_status()
         self.output(f"Provider dipilih: {provider_id}")
 
     def _select_model(self, model):
@@ -360,7 +449,6 @@ class NexusApplication:
         self.connected_provider = None
         self.connected_model = None
         self.config.update(default_model=model)
-        self._render_connection_status()
         self.output(f"Model dipilih: {model}")
 
     def _list_gemini_models(self):
@@ -394,6 +482,8 @@ class NexusApplication:
             second = self.secret_fn("Ulangi passphrase: ")
             self.vault.initialize(first, second)
             self.output("Vault berhasil dibuat dan dibuka.")
+            if self.interactive_terminal and self._header_rendered:
+                self._render_connection_status()
             return
 
         if action == "unlock":
@@ -403,11 +493,15 @@ class NexusApplication:
             phrase = self.secret_fn("Passphrase Vault: ")
             self.vault.unlock(phrase)
             self.output("Vault berhasil dibuka.")
+            if self.interactive_terminal and self._header_rendered:
+                self._render_connection_status()
             return
 
         if action == "lock":
             self.vault.lock()
             self.output("Vault dikunci.")
+            if self.interactive_terminal and self._header_rendered:
+                self._render_connection_status()
             return
 
         if action == "list":
@@ -531,11 +625,87 @@ class NexusApplication:
         self.connection_detail = "Permintaan provider sedang diproses"
         self._render_connection_status()
 
+        live_stream = self.interactive_terminal
+        stream_started = False
+
         try:
-            response = asyncio.run(
-                self.engine.send(self.selected_provider, request)
-            )
+            if live_stream:
+                width = max(
+                    20,
+                    min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64) - 2,
+                )
+                sys.stdout.write(
+                    self._paint(f"{self.selected_provider} >", CYAN) + " "
+                )
+                sys.stdout.flush()
+                stream_started = True
+
+                pending = ""
+                column = 0
+
+                def write_word(word):
+                    nonlocal column
+                    if not word:
+                        return
+                    parts = textwrap.wrap(
+                        word,
+                        width=width,
+                        break_long_words=True,
+                        break_on_hyphens=False,
+                    ) or [word]
+                    for part in parts:
+                        if column and column + len(part) > width:
+                            sys.stdout.write("\n")
+                            column = 0
+                        sys.stdout.write(self._paint(part, CYAN))
+                        column += len(part)
+                        if len(parts) > 1 and part != parts[-1]:
+                            sys.stdout.write("\n")
+                            column = 0
+
+                def display_chunk(chunk):
+                    nonlocal pending, column
+                    pending += chunk
+                    while pending:
+                        index = next(
+                            (i for i, char in enumerate(pending) if char.isspace()),
+                            -1,
+                        )
+                        if index < 0:
+                            break
+                        write_word(pending[:index])
+                        separator = pending[index]
+                        if separator in "\r\n":
+                            sys.stdout.write("\n")
+                            column = 0
+                        elif column:
+                            if column + 1 > width:
+                                sys.stdout.write("\n")
+                                column = 0
+                            else:
+                                sys.stdout.write(" ")
+                                column += 1
+                        pending = pending[index + 1:]
+                    sys.stdout.flush()
+
+                response = asyncio.run(
+                    self.engine.send_stream(
+                        self.selected_provider,
+                        request,
+                        display_chunk,
+                    )
+                )
+                write_word(pending)
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+            else:
+                response = asyncio.run(
+                    self.engine.send(self.selected_provider, request)
+                )
         except Exception:
+            if stream_started:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
             if created_session:
                 self.session_manager.delete(session_id)
             self.connection_status = "OFFLINE"
@@ -579,7 +749,9 @@ class NexusApplication:
         self._render_connection_status()
         elapsed = time.perf_counter() - started
 
-        self.output(response.content)
+        if not live_stream:
+            self.output(self._paint(f"{response.provider} >", CYAN))
+            self.output(self._paint(self._wrap_response(response.content), CYAN))
         if history_warning:
             self.output(history_warning)
         self.output(f"Waktu respons: {elapsed:.2f} detik")
@@ -736,9 +908,10 @@ class NexusApplication:
             )
 
     def run(self):
-        self.render_header()
         try:
             while self.running:
+                self._clear_screen()
+                self.render_header()
                 self._show_main_menu()
                 try:
                     choice = self.input_fn("Pilihan > ").strip()
@@ -750,22 +923,32 @@ class NexusApplication:
                     if choice == "1":
                         self._conversation()
                     elif choice == "2":
-                        self._menu_provider()
-                    elif choice == "3":
-                        self._menu_model()
-                    elif choice == "4":
+                        self._clear_screen()
                         self._menu_vault()
-                    elif choice == "5":
+                    elif choice == "3":
+                        self._clear_screen()
+                        self._menu_provider()
+                    elif choice == "4":
+                        self._clear_screen()
                         self._status()
-                    elif choice == "6":
+                        try:
+                            self.input_fn("Tekan Enter untuk kembali ke menu...")
+                        except (EOFError, KeyboardInterrupt, StopIteration):
+                            pass
+                    elif choice == "5":
+                        self._clear_screen()
                         self._help()
+                        try:
+                            self.input_fn("Tekan Enter untuk kembali ke menu...")
+                        except (EOFError, KeyboardInterrupt, StopIteration):
+                            pass
                     elif choice == "0":
                         self.running = False
                     elif choice.startswith("/"):
                         self.handle_line(choice)
                     elif choice:
                         self.output(
-                            "Pilihan tidak dikenal. Masukkan angka 0 sampai 6."
+                            "Pilihan tidak dikenal. Masukkan angka 0 sampai 5."
                         )
                 except (CyhoeddussError, ValueError, StopIteration) as exc:
                     self.output(f"Error: {exc}")

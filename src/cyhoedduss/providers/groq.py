@@ -171,3 +171,15 @@ class GroqProviderAdapter(CompatibleProviderAdapter):
             payload,
             credential,
         )
+
+    async def _stream_authenticated_payload(
+        self,
+        payload: dict[str, Any],
+        credential: str,
+        emit,
+    ) -> Mapping[str, Any]:
+        return await self.transport.stream_chat_completion(
+            payload,
+            credential,
+            emit,
+        )

@@ -362,3 +362,62 @@ def test_groq_core_adapter_sends_authenticated_request():
     assert response.content == "Groq adapter response"
     assert observed["authorization"] == "Bearer offline-secret"
     assert "offline-secret" not in repr(observed["body"])
+
+
+def test_groq_native_streaming_assembles_text_and_usage():
+    observed = {}
+    events = [
+        {"id": "chatcmpl-stream", "choices": [{"delta": {"content": "Halo "}}]},
+        {"id": "chatcmpl-stream", "choices": [{"delta": {"content": "CYHOEDDUSS"}}]},
+        {
+            "id": "chatcmpl-stream",
+            "choices": [],
+            "usage": {"prompt_tokens": 8, "completion_tokens": 4, "total_tokens": 12},
+        },
+    ]
+
+    async def handler(request):
+        observed["headers"] = dict(request.headers)
+        observed["payload"] = json.loads(request.content)
+        body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+        return httpx.Response(200, text=body + "data: [DONE]\n\n")
+
+    transport = GroqHTTPTransport(httpx_transport=httpx.MockTransport(handler))
+    chunks = []
+    result = asyncio.run(
+        transport.stream_chat_completion(
+            {"model": "test-model", "messages": []},
+            "test-secret",
+            chunks.append,
+        )
+    )
+
+    assert chunks == ["Halo ", "CYHOEDDUSS"]
+    assert result["choices"][0]["message"]["content"] == "Halo CYHOEDDUSS"
+    assert result["id"] == "chatcmpl-stream"
+    assert result["usage"]["total_tokens"] == 12
+    assert observed["headers"]["accept"] == "text/event-stream"
+    assert observed["payload"]["stream"] is True
+    assert observed["payload"]["stream_options"] == {"include_usage": True}
+    assert "test-secret" not in json.dumps(observed["payload"])
+
+
+def test_groq_native_streaming_rejects_incomplete_stream():
+    async def handler(request):
+        event = {"choices": [{"delta": {"content": "Partial"}}]}
+        return httpx.Response(
+            200,
+            text=f"data: {json.dumps(event)}\n\n",
+        )
+
+    transport = GroqHTTPTransport(httpx_transport=httpx.MockTransport(handler))
+    chunks = []
+    with pytest.raises(ProviderError, match="incomplete or empty stream"):
+        asyncio.run(
+            transport.stream_chat_completion(
+                {"model": "test-model", "messages": []},
+                "test-secret",
+                chunks.append,
+            )
+        )
+    assert chunks == ["Partial"]

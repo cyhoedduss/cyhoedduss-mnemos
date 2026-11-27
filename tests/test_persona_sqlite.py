@@ -22,7 +22,7 @@ def test_sqlite_persona_starts_with_protected_system_persona(tmp_path):
     assert active.id == SYSTEM_PERSONA_ID
     assert active.persona_type == "system"
     assert active.name == "CYHOEDDUSS"
-    assert "Vault credentials" in active.instructions
+    assert "kredensial Vault" in active.instructions
     assert manager.list_all() == [active]
 
 
@@ -98,7 +98,7 @@ def test_system_persona_core_identity_is_protected(tmp_path):
 
     reopened = make_manager(tmp_path)
     assert reopened.get(SYSTEM_PERSONA_ID).identity == (
-        "A professional AI assistant and the consistent identity of the CYHOEDDUSS ecosystem"
+        "Identitas sistem utama CYHOEDDUSS yang menggunakan layanan provider AI"
     )
     assert reopened.get(SYSTEM_PERSONA_ID).communication_style == (
         "Friendly and concise"
@@ -162,15 +162,15 @@ def test_system_persona_has_cyhoedduss_character_identity(tmp_path):
     rendered = persona.to_instruction().lower()
 
     assert persona.persona_type == "system"
-    assert "professional" in rendered
-    assert "calm" in rendered
-    assert "critically minded" in rendered
-    assert "naturally" in rendered
-    assert "correct mistakes" in rendered
-    assert "uncertainty" in rendered
-    assert "privacy" in rendered
-    assert "security" in rendered
-    assert "Vault credentials" in rendered or "vault credentials" in rendered
+    assert "layanan ai provider" in rendered
+    assert "sistem utama" in rendered
+    assert "bukan cyhoedduss itu sendiri" in rendered
+    assert "bahasa indonesia" in rendered
+    assert "jawaban pertama" in rendered
+    assert "ketidakpastian" in rendered
+    assert "privasi" in rendered
+    assert "keamanan" in rendered
+    assert "kredensial vault" in rendered
     assert persona.personality
     assert persona.communication_style
     assert persona.behavior

@@ -176,6 +176,22 @@ class GeminiProviderAdapter(CompatibleProviderAdapter):
         finally:
             _ACTIVE_MODEL.reset(token)
 
+    async def stream_authenticated(
+        self,
+        request: ProviderRequest,
+        credential: str,
+        on_chunk,
+    ) -> ProviderResponse:
+        token = _ACTIVE_MODEL.set(
+            request.model if isinstance(request, ProviderRequest) else None
+        )
+        try:
+            return await super().stream_authenticated(
+                request, credential, on_chunk
+            )
+        finally:
+            _ACTIVE_MODEL.reset(token)
+
     async def list_models_authenticated(
         self,
         credential: str,
@@ -190,6 +206,23 @@ class GeminiProviderAdapter(CompatibleProviderAdapter):
         payload: dict[str, Any],
     ) -> Mapping[str, Any]:
         raise ProviderError("Gemini requires authenticated requests.")
+
+    async def _stream_authenticated_payload(
+        self,
+        payload: dict[str, Any],
+        credential: str,
+        emit,
+    ) -> Mapping[str, Any]:
+        model = _ACTIVE_MODEL.get()
+        if not isinstance(model, str):
+            raise ProviderError("Gemini model context is unavailable.")
+
+        return await self.transport.stream_generate_content(
+            model,
+            payload,
+            credential,
+            emit,
+        )
 
     async def _send_authenticated_payload(
         self,
