@@ -402,6 +402,22 @@ def test_groq_native_streaming_assembles_text_and_usage():
     assert "test-secret" not in json.dumps(observed["payload"])
 
 
+
+@pytest.mark.parametrize("credential", ["bad\rkey", "bad\nkey"])
+def test_groq_native_streaming_rejects_credentials_with_newlines(credential):
+    async def handler(request):
+        raise AssertionError("HTTP request must not be sent")
+
+    transport = GroqHTTPTransport(httpx_transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderError, match="credentials are unavailable"):
+        asyncio.run(
+            transport.stream_chat_completion(
+                {"model": "test-model", "messages": []},
+                credential,
+                lambda chunk: None,
+            )
+        )
+
 def test_groq_native_streaming_rejects_incomplete_stream():
     async def handler(request):
         event = {"choices": [{"delta": {"content": "Partial"}}]}

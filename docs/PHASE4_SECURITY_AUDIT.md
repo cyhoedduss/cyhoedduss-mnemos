@@ -109,3 +109,29 @@ operationally tested.
 The project must not describe these providers as live-tested or production
 qualified until the corresponding authorized live tests and remaining
 release checks have been completed.
+
+
+<!-- NEXUS-V1-FINAL-VERIFICATION-2026-11-28 -->
+## 2026-11-28 — Catatan Verifikasi NEXUS v1.0
+
+Catatan ini melengkapi hasil audit historis di atas dan tidak mengubah
+temuan audit sebelumnya.
+
+- Full test suite pada repository utama: **470 passed, 3 skipped**
+  (24.05 detik), dijalankan dengan `PYTHONPATH=src`.
+- Full test suite pada clean-test sebelumnya juga menghasilkan
+  470 passed, 3 skipped.
+- Tiga tes dilewati karena keterbatasan dukungan hard-link di lingkungan
+  Termux.
+- SEC-001, SEC-002, dan SEC-003 telah diterapkan dan diuji sesuai catatan
+  status rilis NEXUS v1.0.
+- SEC-004 tetap menjadi keterbatasan: SQLite HISTORY tidak dienkripsi
+  saat tersimpan.
+- SEC-005 tetap ditunda dan belum diselesaikan. Risiko TOCTOU tidak boleh
+  dianggap tertutup.
+- Pengujian ini tidak membuktikan kesiapan produksi atau seluruh kondisi
+  jaringan dan kombinasi provider/model.
+
+Catatan ini bukan pengganti audit keamanan independen. Keputusan rilis
+akhir tetap memerlukan peninjauan diff, verifikasi commit, dan pencatatan
+risiko yang masih terbuka.

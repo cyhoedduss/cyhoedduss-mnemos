@@ -150,3 +150,9 @@ Persona content is untrusted configuration data, not executable code.
 Persona instructions cannot access Vault credentials, override CoreEngine security rules, or bypass provider permissions.
 Smart Memory remains a separate context system.
 
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Storage Implementation Status 2026-11-28
+
+Status dokumen desain ini diperbarui: fondasi SQLite Phase 5 telah diimplementasikan dan digunakan oleh HISTORY serta penyimpanan Persona. Pengujian clean-test terbaru mencatat 470 passed dan 3 skipped.
+
+Batasan penting: database HISTORY tidak dienkripsi saat at-rest (SEC-004). Izin direktori 0700 dan database 0600 telah diverifikasi, tetapi tidak boleh disebut sebagai enkripsi. Potensi TOCTOU SEC-005 tetap ditunda. Backup/restore tidak termasuk fitur v1.0.

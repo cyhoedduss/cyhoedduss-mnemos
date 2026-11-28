@@ -138,3 +138,10 @@ Rancangan awal:
   secara permanen.
 - Credential diteruskan melalui jalur autentikasi khusus, terpisah dari
   ProviderRequest dan konteks Persona/Memory.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Implementation Status 2026-11-28
+
+Desain lifecycle Vault telah diimplementasikan dan diuji pada clean-test. Menu Vault tetap terbuka setelah tindakan status dan daftar credential, serta kembali ke menu utama melalui pilihan `0`. Uji regresi menu Vault lulus dan pengujian manual clean-test dikonfirmasi berhasil.
+
+Status desain ini menggantikan label lama “implementasi fondasi sesi sedang diverifikasi” untuk perilaku yang telah diuji. Hal ini tidak mengklaim semua jalur kegagalan atau semua opsi Vault telah diuji manual.

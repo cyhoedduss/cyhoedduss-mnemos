@@ -40,3 +40,10 @@
 - FR-MEM-04: Penggunaan memori dapat dikendalikan pengguna.
 - FR-MEM-05: Memori dapat digunakan lintas sesi dan provider sesuai izin.
 - NFR-MEM-01: Memori tidak boleh otomatis menimpa instruksi keamanan.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — v1.0 Scope Clarification 2026-11-28
+
+Persyaratan Smart Memory FR-MEM/NFR-MEM di atas merupakan catatan historis dan tidak menjadi persyaratan implementasi atau release gate NEXUS v1.0. SMART MEMORY tidak dikembangkan atau diaktifkan; izin Memory provider tetap default-deny.
+
+Backup/restore tidak termasuk persyaratan v1.0. Penyimpanan HISTORY menggunakan SQLite lokal. HISTORY tidak dienkripsi saat at-rest; keterbatasan ini dicatat sebagai SEC-004.

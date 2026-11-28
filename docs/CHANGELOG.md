@@ -122,3 +122,13 @@
 - Added tests for permission validation, isolation, revocation, Persona gating, Memory gating, and unregister cleanup.
 - Permissions are currently process-local and reset to default-deny after application restart; secure persistence remains future work.
 - Verification: 183 tests passed; Python compilation and git diff checks passed.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## 2026-11-28 — NEXUS v1.0 Verification and Documentation
+
+- Mencatat hasil full suite clean-test: 470 passed, 3 skipped.
+- Mencatat uji instalasi bersih dan percakapan provider yang dinyatakan lulus oleh pemilik proyek.
+- Mencatat perbaikan loop menu Help dan Credential Vault beserta tes regresinya.
+- Menegaskan SMART MEMORY dan backup/restore tidak termasuk ruang lingkup v1.0.
+- Memperjelas SEC-004 sebagai keterbatasan enkripsi HISTORY at-rest dan SEC-005 sebagai risiko TOCTOU yang ditunda.
+- Menambahkan dokumen status rilis dan batas kualifikasi provider.

@@ -304,39 +304,61 @@ class NexusApplication:
             self._select_model(model)
 
     def _menu_vault(self):
-        self.output("")
-        self.output("Pengelolaan Credential Vault")
-        self.output("1. Status Vault")
-        self.output("2. Buat Vault")
-        self.output("3. Buka Vault")
-        self.output("4. Kunci Vault")
-        self.output("5. Simpan API key")
-        self.output("6. Hapus API key")
-        self.output("7. Daftar credential")
-        self.output("0. Kembali")
-        choice = self.input_fn("Vault > ").strip()
+        while self.running:
+            self.output("")
+            self.output("Pengelolaan Credential Vault")
+            self.output("1. Status Vault")
+            self.output("2. Buat Vault")
+            self.output("3. Buka Vault")
+            self.output("4. Kunci Vault")
+            self.output("5. Simpan API key")
+            self.output("6. Hapus API key")
+            self.output("7. Daftar credential")
+            self.output("0. Kembali")
 
-        actions = {
-            "1": ("status",),
-            "2": ("init",),
-            "3": ("unlock",),
-            "4": ("lock",),
-            "7": ("list",),
-        }
-        if choice in actions:
-            self._vault_command(*actions[choice])
-        elif choice in ("5", "6"):
-            providers = self.engine.list_providers()
-            self.output("Pilih provider:")
-            for index, provider in enumerate(providers, 1):
-                self.output(f"{index}. {provider}")
-            selected = self.input_fn("Provider > ").strip()
-            if selected.isdigit() and 1 <= int(selected) <= len(providers):
-                selected = providers[int(selected) - 1]
-            if choice == "5":
-                self._vault_command("add", selected)
-            else:
-                self._vault_command("remove", selected)
+            try:
+                choice = self.input_fn("Vault > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return
+
+            if choice == "0":
+                return
+
+            actions = {
+                "1": ("status",),
+                "2": ("init",),
+                "3": ("unlock",),
+                "4": ("lock",),
+                "7": ("list",),
+            }
+
+            try:
+                if choice in actions:
+                    self._vault_command(*actions[choice])
+                elif choice in ("5", "6"):
+                    providers = self.engine.list_providers()
+                    self.output("Pilih provider:")
+                    for index, provider in enumerate(providers, 1):
+                        self.output(f"{index}. {provider}")
+
+                    try:
+                        selected = self.input_fn("Provider > ").strip()
+                    except (EOFError, KeyboardInterrupt, StopIteration):
+                        self.output("")
+                        return
+
+                    if selected.isdigit() and 1 <= int(selected) <= len(providers):
+                        selected = providers[int(selected) - 1]
+
+                    if choice == "5":
+                        self._vault_command("add", selected)
+                    else:
+                        self._vault_command("remove", selected)
+                else:
+                    self.output("Pilihan tidak dikenal. Masukkan angka 0 sampai 7.")
+            except (CyhoeddussError, ValueError) as exc:
+                self.output(f"Error: {exc}")
 
     def _conversation(self):
         if not self.selected_provider:
@@ -364,6 +386,25 @@ class NexusApplication:
                     self.output(f"Error: {exc}")
         finally:
             self._conversation_active = False
+
+    def _help_menu(self):
+        self._help()
+        while self.running:
+            try:
+                line = self.input_fn("Bantuan > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return
+
+            if line.lower() in ("/back", "/menu"):
+                return
+            if not line:
+                continue
+
+            try:
+                self.handle_line(line)
+            except (CyhoeddussError, ValueError) as exc:
+                self.output(f"Error: {exc}")
 
     def _help(self):
         self.output("Perintah NEXUS Testing:")
@@ -522,6 +563,10 @@ class NexusApplication:
             if not self.vault.is_unlocked:
                 phrase = self.secret_fn("Passphrase Vault: ")
                 self.vault.unlock(phrase)
+            phrase = self.secret_fn(
+                "Verifikasi passphrase Vault: "
+            )
+            self.vault.verify_passphrase(phrase)
             credential = self.secret_fn(
                 f"API key untuk {provider_id}: "
             )
@@ -937,11 +982,7 @@ class NexusApplication:
                             pass
                     elif choice == "5":
                         self._clear_screen()
-                        self._help()
-                        try:
-                            self.input_fn("Tekan Enter untuk kembali ke menu...")
-                        except (EOFError, KeyboardInterrupt, StopIteration):
-                            pass
+                        self._help_menu()
                     elif choice == "0":
                         self.running = False
                     elif choice.startswith("/"):

@@ -36,3 +36,10 @@ Memory Manager menjadi komponen terpisah dari History Manager.
 HISTORY menyimpan arsip percakapan lengkap, sedangkan Smart Memory
 menyimpan informasi kontekstual terpilih. Pengiriman konteks memori
 ke provider dilakukan melalui BRIDGE.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — v1.0 Component Boundaries 2026-11-28
+
+SMART MEMORY tidak termasuk implementasi v1.0. Tidak ada Memory Manager aktif yang menjadi target rilis versi ini. Permission gate dan pemisahan `memory_context` tetap dipertahankan sebagai fondasi keamanan dan harus tetap default-deny. Dokumen arsitektur Memory yang lebih lama merupakan catatan historis, bukan arahan implementasi.
+
+HISTORY menggunakan SQLite lokal. Backup/restore bukan fitur v1.0. Database HISTORY tidak dienkripsi at-rest; izin filesystem bukan pengganti enkripsi. SEC-004 tetap dicatat sebagai keterbatasan terbuka.

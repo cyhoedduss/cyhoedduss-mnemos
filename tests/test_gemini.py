@@ -398,6 +398,22 @@ def test_gemini_native_streaming_assembles_text_and_usage():
     assert response.usage.total_tokens == 12
 
 
+
+@pytest.mark.parametrize("credential", ["bad\rkey", "bad\nkey"])
+def test_gemini_native_streaming_rejects_credentials_with_newlines(credential):
+    async def handler(request):
+        raise AssertionError("HTTP request must not be sent")
+
+    transport = GeminiHTTPTransport(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+    with pytest.raises(ProviderError, match="credentials are unavailable"):
+        asyncio.run(
+            transport.stream_generate_content(
+                "gemini-test", {"contents": []}, credential, lambda chunk: None
+            )
+        )
+
 def test_gemini_native_streaming_rejects_incomplete_stream():
     event = {
         "candidates": [{
@@ -417,6 +433,42 @@ def test_gemini_native_streaming_rejects_incomplete_stream():
     chunks = []
 
     with pytest.raises(ProviderError, match="before completion"):
+        asyncio.run(
+            transport.stream_generate_content(
+                "gemini-test",
+                {"contents": []},
+                "test-secret",
+                chunks.append,
+            )
+        )
+
+    assert chunks == ["Partial"]
+
+@pytest.mark.parametrize(
+    "finish_reason",
+    ["MAX_TOKENS", "SAFETY", "RECITATION", "BLOCKLIST", "OTHER",
+     "FINISH_REASON_UNSPECIFIED"],
+)
+def test_gemini_native_streaming_rejects_non_stop_finish_reasons(finish_reason):
+    event = {
+        "candidates": [{
+            "content": {"parts": [{"text": "Partial"}]},
+            "finishReason": finish_reason,
+        }]
+    }
+
+    async def handler(request):
+        return httpx.Response(
+            200,
+            text=f"data: {json.dumps(event)}\n\n",
+        )
+
+    transport = GeminiHTTPTransport(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+    chunks = []
+
+    with pytest.raises(ProviderError, match="did not complete normally"):
         asyncio.run(
             transport.stream_generate_content(
                 "gemini-test",

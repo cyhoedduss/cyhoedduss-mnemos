@@ -43,3 +43,12 @@ Keputusan tanggal 2026-11-23 memasukkan Persona ke ruang lingkup v1.0.
 Keputusan terbaru tanggal 2026-11-28 menetapkan SMART MEMORY dikeluarkan
 dari ruang lingkup dan roadmap v1.0. Keputusan terbaru ini menggantikan
 keputusan SMART MEMORY sebelumnya.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Final v1.0 Scope Decision 2026-11-28
+
+SMART MEMORY dikeluarkan dari ruang lingkup dan roadmap v1.0. Tidak boleh ada implementasi atau aktivasi SMART MEMORY dalam versi ini. Izin Memory provider tetap default-deny; fondasi validasi, pemisahan konteks, dan kontrol izin yang sudah ada tetap dipertahankan. Peninjauan kembali hanya dapat dilakukan melalui persetujuan eksplisit untuk versi mendatang.
+
+Backup/restore bukan fitur v1.0 dan tidak menjadi release gate. Tidak ada perubahan mekanisme storage yang diizinkan hanya untuk menambahkan backup/restore.
+
+Clean-install dinyatakan lulus oleh pemilik proyek pada 2026-11-28. Status ini tidak menutup SEC-004 atau SEC-005 dan tidak menyatakan seluruh provider telah terkualifikasi untuk produksi.

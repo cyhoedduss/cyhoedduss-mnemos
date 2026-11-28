@@ -127,3 +127,10 @@ Provider integration must respect the centralized CoreEngine permission gate:
   retensi, atau logging pihak upstream.
 - Python tidak menjamin zeroisasi kriptografis setiap salinan secret
   immutable di memori proses.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Provider and Memory Scope 2026-11-28
+
+SMART MEMORY tidak termasuk ruang lingkup v1.0 dan tidak boleh diaktifkan. Izin Memory provider tetap default-deny. Referensi Memory pada bagian spesifikasi di atas adalah catatan batas arsitektur/riwayat desain, bukan kewajiban integrasi provider untuk rilis ini.
+
+Uji percakapan provider pada instalasi bersih dinyatakan lulus oleh pemilik proyek. Karena provider/model yang diuji pada sesi tersebut tidak dicatat secara rinci di bukti proyek, catatan ini tidak memperluas klaim kualifikasi Gemini/Groq atau seluruh model yang tersedia. OpenRouter tetap ditunda dan AI Horde tetap eksperimental.

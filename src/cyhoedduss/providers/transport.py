@@ -193,8 +193,8 @@ class GeminiHTTPTransport:
             not isinstance(credential, str)
             or not credential
             or len(credential) > 4096
-            or "\\r" in credential
-            or "\\n" in credential
+            or "\r" in credential
+            or "\n" in credential
         ):
             raise ProviderError("Gemini credentials are unavailable.")
 
@@ -271,8 +271,12 @@ class GeminiHTTPTransport:
                                 raise ProviderError(
                                     "Gemini returned an invalid streaming candidate."
                                 )
-                            candidate_finish = candidate.get("finishReason")
-                            if isinstance(candidate_finish, str) and candidate_finish:
+                            if "finishReason" in candidate:
+                                candidate_finish = candidate.get("finishReason")
+                                if not isinstance(candidate_finish, str) or not candidate_finish:
+                                    raise ProviderError(
+                                        "Gemini returned an invalid streaming finish reason."
+                                    )
                                 finish_reason = candidate_finish
 
                             content = candidate.get("content")
@@ -311,6 +315,10 @@ class GeminiHTTPTransport:
             if finish_reason is None:
                 raise ProviderError(
                     "Gemini stream ended before completion."
+                )
+            if finish_reason != "STOP":
+                raise ProviderError(
+                    "Gemini stream did not complete normally."
                 )
 
             return {
@@ -483,8 +491,8 @@ class GroqHTTPTransport:
             not isinstance(credential, str)
             or not credential
             or len(credential) > 4096
-            or "\\r" in credential
-            or "\\n" in credential
+            or "\r" in credential
+            or "\n" in credential
         ):
             raise ProviderError("Groq credentials are unavailable.")
 

@@ -101,3 +101,20 @@ OpenRouter adapter code, tests, and audit records are preserved, but the
 provider is deferred: it is not automatically registered or offered as an
 active provider. No operational OpenRouter testing is authorized at this
 stage. AI Horde remains an experimental candidate for separate evaluation.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Release Verification Status 2026-11-28
+
+Keputusan ruang lingkup terbaru: SMART MEMORY tidak termasuk v1.0, tidak boleh dikembangkan atau diaktifkan, dan izin Memory provider tetap default-deny. Backup/restore juga bukan fitur v1.0 dan tidak menjadi release gate.
+
+Urutan penyelesaian:
+1. Perbaikan bug nyata pada UI dan opsi NEXUS, termasuk menu Help dan Vault.
+2. Uji instalasi bersih dan uji percakapan provider.
+3. Pembaruan dokumentasi setelah kedua tahap tersebut.
+4. Pemeriksaan akhir, commit yang dapat diaudit, kemudian pembersihan direktori secara selektif.
+
+Checkpoint clean-test dinyatakan lulus oleh pemilik proyek pada 2026-11-28: 470 passed, 3 skipped, dan uji percakapan provider berhasil menurut konfirmasi pengguna. Tiga tes hard-link dilewati karena keterbatasan platform.
+
+Pekerjaan berikutnya adalah verifikasi regresi dari repository utama, review diff, commit, dan pembersihan yang mempertahankan arsip audit. SEC-005 tetap ditunda. Kelulusan clean-install tidak berarti seluruh release gate atau risiko keamanan telah ditutup.
+
+Rincian bukti, batas kualifikasi, dan risiko terdapat pada `NEXUS_V1_RELEASE_STATUS.md`.

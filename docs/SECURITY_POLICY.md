@@ -192,3 +192,19 @@ Live evidence is provider-specific: Gemini has direct API model verification; Gr
 Python runtime cleanup clears active references where implemented, but
 cannot guarantee cryptographic zeroization of all immutable secret copies
 in process memory.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Security Status and Deferred Risks 2026-11-28
+
+### SMART MEMORY scope
+SMART MEMORY bukan fitur NEXUS v1.0 dan tidak boleh dikembangkan atau diaktifkan pada versi ini. Izin Memory provider harus tetap default-deny. Ketentuan keamanan lama mengenai pemisahan konteks dan validasi dipertahankan sebagai fondasi keamanan, bukan otorisasi untuk mengaktifkan fitur Memory.
+
+### Security findings
+- **SEC-001:** verifikasi ulang passphrase sebelum perubahan credential Vault telah diterapkan dan diuji.
+- **SEC-002:** validasi CR/LF pada credential stream Gemini/Groq telah diterapkan dan diuji.
+- **SEC-003:** kebijakan penyelesaian stream Gemini telah diterapkan dan diuji; respons tidak lengkap/finish reason non-normal ditolak dan tidak disimpan sebagai pertukaran lengkap.
+- **SEC-004:** HISTORY SQLite tidak dienkripsi saat tersimpan. Direktori 0700 dan database 0600 membatasi akses filesystem, tetapi tidak setara dengan enkripsi at-rest.
+- **SEC-005:** potensi TOCTOU antara validasi file descriptor dan `sqlite3.connect(path)` masih ditunda. Statusnya terbuka, bukan selesai.
+
+### Release boundary
+Backup/restore tidak termasuk v1.0. Jangan mengklaim seluruh keamanan telah tersertifikasi atau seluruh risiko telah ditutup hanya berdasarkan hasil pytest dan clean-install. Detail verifikasi tercatat dalam `NEXUS_V1_RELEASE_STATUS.md`.

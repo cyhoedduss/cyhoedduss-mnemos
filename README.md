@@ -1,22 +1,46 @@
-# CYHOEDDUSS
-
+# CYHOEDDUSS NEXUS
 **Intelligent & Secure AI Provider Gateway**
 
-CYHOEDDUSS NEXUS adalah jembatan yang aman antara pengguna dan berbagai AI provider.
+CYHOEDDUSS bukan AI. CYHOEDDUSS adalah jembatan aman antara pengguna dan berbagai AI provider melalui antarmuka terminal NEXUS.
 
-## Core Pillars
-- **BRIDGE** — koneksi dan routing berbagai AI provider.
-- **SECURITY** — perlindungan kredensial, komunikasi, dan data.
-- **HISTORY** — arsip percakapan lengkap per provider.
-- **PERSONA** — pengelolaan instruksi dan pola interaksi.
-- **SMART MEMORY** — pengelolaan konteks jangka panjang dengan kendali pengguna.
+## Pilar utama
+- **BRIDGE** — koneksi, routing, dan integrasi AI provider.
+- **SECURITY** — perlindungan kredensial, komunikasi, izin, dan data.
+- **HISTORY** — penyimpanan percakapan lokal yang terpisah per provider.
+- **PERSONA** — identitas dan instruksi CYHOEDDUSS yang diterapkan melalui adapter provider.
+
+SMART MEMORY tidak termasuk ruang lingkup NEXUS v1.0 dan tidak dikembangkan atau diaktifkan. Izin Memory provider tetap default-deny.
 
 ## Platform
-- Android Termux
-- Python
+- Android dengan Termux
+- Python 3.11+
+- SQLite untuk penyimpanan lokal
+- HTTPX untuk komunikasi provider
 
-## Interface
-CYHOEDDUSS NEXUS — Native Terminal CLI
+## Antarmuka
+NEXUS menggunakan CLI native Termux berbasis stdin/stdout, bukan GUI atau TUI layar penuh.
 
-## Release Target
-v1.0 — seluruh fitur bergantung pada kelulusan pengujian kompatibilitas, keamanan, dan stabilitas.
+## Provider
+- Google Gemini dan Groq: provider aktif yang diprioritaskan.
+- OpenRouter: ditunda, tidak didaftarkan otomatis sebagai provider aktif.
+- AI Horde: kandidat eksperimental, bukan provider aktif v1.0.
+
+Model yang ditawarkan harus dibatasi pada katalog yang memiliki bukti pengujian. Keberhasilan API langsung tidak otomatis membuktikan kualifikasi live melalui NEXUS.
+
+## Status verifikasi 2026-11-28
+- Suite otomatis: **470 passed, 3 skipped**.
+- Uji instalasi bersih: dinyatakan lulus oleh pemilik proyek, termasuk uji percakapan dengan provider.
+- Perbaikan menu Help dan menu Credential Vault telah diuji.
+- Tiga tes dilewati karena keterbatasan dukungan hard-link pada lingkungan Termux.
+
+Rincian, batas kualifikasi, risiko, dan pekerjaan tersisa tercatat dalam [Status Rilis NEXUS v1.0](docs/NEXUS_V1_RELEASE_STATUS.md).
+
+## Batasan v1.0
+- Backup/restore bukan fitur v1.0.
+- SMART MEMORY bukan fitur v1.0.
+- OpenRouter tidak aktif dan tidak menjalani pengujian operasional.
+- SEC-005 masih merupakan risiko yang ditunda.
+- HISTORY SQLite tidak dienkripsi saat tersimpan; perlindungan saat ini mengandalkan izin filesystem.
+
+## Target
+CYHOEDDUSS NEXUS v1.0 hanya dapat dinyatakan siap rilis setelah seluruh pemeriksaan akhir, risiko, dokumentasi, dan kriteria penerimaan yang tersisa ditinjau.

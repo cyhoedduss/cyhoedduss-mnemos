@@ -37,3 +37,12 @@ otomatis untuk menghindari request dan biaya ganda.
 SMART MEMORY tidak termasuk ruang lingkup CYHOEDDUSS NEXUS v1.0.
 Spesifikasi terdahulu dipertahankan sebagai arsip untuk pertimbangan
 versi mendatang dan bukan bagian dari implementasi aktif.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Scope and Verification 2026-11-28
+
+SMART MEMORY bukan pilar maupun fitur aktif NEXUS v1.0. Fitur tersebut dikeluarkan dari ruang lingkup dan roadmap versi ini; izin Memory provider tetap default-deny. Dokumen spesifikasi lama dipertahankan sebagai arsip historis.
+
+Backup/restore bukan fitur v1.0. HISTORY tetap tersimpan lokal dan belum dienkripsi saat at-rest; lihat SEC-004. Risiko SEC-005 tetap ditunda.
+
+Clean-test dinyatakan lulus oleh pemilik proyek pada 2026-11-28, dengan 470 passed dan 3 skipped serta uji percakapan provider yang dikonfirmasi berhasil. Ini tidak sama dengan kualifikasi produksi seluruh provider/model.

@@ -249,6 +249,7 @@ def test_vault_init_add_list_and_remove_with_real_session(tmp_path):
     secret_values = iter([
         phrase,
         phrase,
+        phrase,
         "test-api-key-value",
         phrase,
     ])
@@ -461,3 +462,55 @@ def test_groq_chat_rejects_unverified_legacy_model(tmp_path):
 
     with pytest.raises(ValidationError, match="belum diverifikasi"):
         app.handle_line("pesan uji")
+
+
+def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
+    app, output = make_app(
+        tmp_path,
+        lines=("5", "/status", "/back", "0"),
+    )
+    app.run()
+    rendered = "\n".join(output)
+
+    assert "Perintah NEXUS Testing:" in rendered
+    assert "Status NEXUS:" in rendered
+    assert "Provider terdaftar" in rendered
+    assert app.running is False
+    assert app.vault.closed is True
+
+
+def test_help_menu_executes_history_list_command(tmp_path):
+    app, output = make_app(
+        tmp_path,
+        lines=("5", "/history list", "/back", "0"),
+    )
+
+    app.run()
+    rendered = "\n".join(output)
+
+    assert "History belum tersedia" in rendered
+
+
+def test_help_menu_exit_command_stops_application(tmp_path):
+    app, output = make_app(tmp_path, lines=("/exit",))
+
+    app._help_menu()
+
+    assert app.running is False
+
+
+def test_vault_menu_stays_open_until_back_selection(tmp_path):
+    app, output = make_app(
+        tmp_path,
+        lines=("2", "1", "7", "0", "0"),
+    )
+    app.vault.is_unlocked = True
+    app.vault.state.value = "UNLOCKED"
+
+    app.run()
+    rendered = "\\n".join(output)
+
+    assert "Vault: UNLOCKED" in rendered
+    assert "Provider berkredensial: Kosong" in rendered
+    assert app.running is False
+    assert app.vault.closed is True

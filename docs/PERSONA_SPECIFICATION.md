@@ -59,3 +59,8 @@ Persona dan tetap mengikuti spesifikasi serta izin Memory sendiri.
 - Izin dihapus ketika provider di-unregister.
 - Tanpa izin, request tetap dapat dikirim tanpa instruksi Persona aktif.
 - Izin saat ini hanya berlaku selama proses aplikasi berjalan dan kembali nonaktif setelah restart.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Memory Boundary 2026-11-28
+
+Persona tetap menjadi bagian target v1.0. SMART MEMORY tetap sistem terpisah, tetapi dikeluarkan dari ruang lingkup dan roadmap v1.0 serta tidak boleh dikembangkan atau diaktifkan. Seluruh izin Memory provider harus tetap default-deny. Bagian yang membahas Memory di dokumen ini hanya menjelaskan batas pemisahan arsitektur dan bukan rencana implementasi v1.0.

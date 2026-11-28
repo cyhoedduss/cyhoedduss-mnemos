@@ -85,3 +85,12 @@ All existing `audit/phase5-*` snapshots and design records are retained in the r
 ## 9. Completion Statement
 
 The Phase 5 implementation and available technical verification are complete based on the recorded source changes, audit snapshots, database inspection, and test results above. The skipped platform-dependent tests and deferred capabilities are explicitly recorded rather than represented as completed.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Verification Record 2026-11-28
+
+Catatan ini memperbarui angka verifikasi historis pada laporan Phase 5 tanpa mengubah hasil yang tercatat pada tanggal sebelumnya.
+
+Full suite clean-test terbaru: **470 passed, 3 skipped**. Tiga tes dilewati karena hard-link tidak tersedia pada lingkungan Termux. Uji instalasi bersih dan uji percakapan provider dinyatakan lulus oleh pemilik proyek.
+
+Batasan penting tetap berlaku: HISTORY SQLite tidak dienkripsi at-rest (SEC-004); potensi TOCTOU SEC-005 ditunda; izin provider bersifat process-local dan default-deny setelah restart; SMART MEMORY tidak termasuk v1.0 dan tidak boleh diaktifkan. Lihat `NEXUS_V1_RELEASE_STATUS.md`.

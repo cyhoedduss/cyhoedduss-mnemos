@@ -61,3 +61,12 @@ Vault tersedia melalui submenu dan perintah lanjutan:
 - `/vault list` — hanya menampilkan nama provider yang memiliki credential.
 
 Credential tidak boleh ditampilkan atau dicatat dalam output.
+
+<!-- NEXUS-V1-RELEASE-STATUS-2026-11-28 -->
+## Addendum — Implemented Menu Behavior 2026-11-28
+
+Menu Help dan submenu Credential Vault menggunakan loop interaktif sehingga setelah suatu tindakan, pengguna tetap berada di submenu sampai memilih kembali. Pada submenu Vault, pilihan `0` berarti kembali ke menu utama. Pilihan status dan daftar credential tidak menampilkan nilai rahasia.
+
+Perbaikan menu Vault diuji dengan tes regresi yang memastikan status UNLOCKED dan daftar provider berkredensial tampil tanpa menutup submenu. Uji manual clean-test juga dikonfirmasi berhasil.
+
+Daftar menu utama historis di atas harus dibaca bersama implementasi aktual `src/cyhoedduss/app.py`; jangan menganggap daftar lama sebagai bukti bahwa seluruh label/opsi masih identik.
