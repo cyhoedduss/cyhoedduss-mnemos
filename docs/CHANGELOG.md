@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-28 — Roadmap 1 UI Refinement Completed
+
+- Menambahkan TUI tiga zona berbasis curses khusus mode percakapan interaktif.
+- Mempertahankan CLI lama untuk menu utama, pengaturan provider, dan Credential Vault.
+- Mempertahankan streaming provider dan jalur non-interaktif.
+- Menambahkan scrolling area percakapan, pembungkusan teks, pembaruan status,
+  dukungan resize terminal, dan pemisahan warna pesan.
+- Menambahkan dukungan suspend curses untuk input rahasia Credential Vault.
+- Merapikan tampilan metrik waktu respons dan token tanpa baris kosong tambahan.
+- Validasi terakhir: 11 tes UI, 34 tes aplikasi, dan 481 passed, 3 skipped
+  pada seluruh test suite.
+- Uji visual dan interaksi langsung dikonfirmasi benar oleh pemilik proyek.
+- Laporan lengkap: `docs/ROADMAP_1_UI_REFINEMENT_COMPLETION.md`.
+- Bug setelah penutupan ditangani melalui Bug Maintenance Lane terpisah;
+  urutan roadmap tidak berubah.
+
 ## 2026-11-28 — Native Provider Streaming
 
 - Menetapkan Standard Streaming Interface sebagai bagian permanen arsitektur NEXUS.

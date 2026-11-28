@@ -195,7 +195,7 @@ def test_nexus_groq_menu_chat_and_token_usage(tmp_path, model):
     assert "Groq offline response" in output
     assert any("input=12" in line for line in output)
     assert any("output=8" in line for line in output)
-    assert any("thoughts=2" in line for line in output)
+    assert not any("thoughts=2" in line for line in output)
     assert any("total=20" in line for line in output)
     assert vault.calls == ["groq"]
     assert captured["payload"]["model"] == model

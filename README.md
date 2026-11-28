@@ -18,7 +18,14 @@ SMART MEMORY tidak termasuk ruang lingkup NEXUS v1.0 dan tidak dikembangkan atau
 - HTTPX untuk komunikasi provider
 
 ## Antarmuka
-NEXUS menggunakan CLI native Termux berbasis stdin/stdout, bukan GUI atau TUI layar penuh.
+NEXUS menggunakan CLI native Termux. Menu utama, pengaturan provider,
+dan Credential Vault tetap menggunakan antarmuka CLI. Mode percakapan
+interaktif menggunakan TUI tiga zona berbasis curses dengan header dan
+prompt tetap serta area percakapan yang dapat digulir. Jalur non-interaktif
+tetap menggunakan alur CLI tanpa mengaktifkan curses.
+
+Rincian implementasi dan hasil verifikasi UI tercatat dalam
+[laporan penyelesaian Roadmap 1](docs/ROADMAP_1_UI_REFINEMENT_COMPLETION.md).
 
 ## Provider
 - Google Gemini dan Groq: provider aktif yang diprioritaskan.
@@ -28,7 +35,10 @@ NEXUS menggunakan CLI native Termux berbasis stdin/stdout, bukan GUI atau TUI la
 Model yang ditawarkan harus dibatasi pada katalog yang memiliki bukti pengujian. Keberhasilan API langsung tidak otomatis membuktikan kualifikasi live melalui NEXUS.
 
 ## Status verifikasi 2026-11-28
-- Suite otomatis: **470 passed, 3 skipped**.
+- Checkpoint clean-test sebelumnya: **470 passed, 3 skipped**.
+- Regresi terbaru setelah UI Refinement: **481 passed, 3 skipped**.
+- Tes UI: **11 passed**; tes aplikasi: **34 passed**.
+- Uji visual dan interaksi UI percakapan dinyatakan benar oleh pemilik proyek.
 - Uji instalasi bersih: dinyatakan lulus oleh pemilik proyek, termasuk uji percakapan dengan provider.
 - Perbaikan menu Help dan menu Credential Vault telah diuji.
 - Tiga tes dilewati karena keterbatasan dukungan hard-link pada lingkungan Termux.

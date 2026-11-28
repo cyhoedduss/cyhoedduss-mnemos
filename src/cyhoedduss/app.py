@@ -165,19 +165,58 @@ class NexusApplication:
         return labels.get(self.connection_status, "● OFFLINE")
 
     def _render_connection_status(self):
+        ui = getattr(self, "_conversation_ui", None)
+        if ui is not None:
+            ui.set_status(self.connection_status)
+            return
+
+        if getattr(self, "_conversation_active", False):
+            if self.interactive_terminal and self._header_rendered:
+                width = max(
+                    20,
+                    min(
+                        shutil.get_terminal_size(
+                            fallback=(64, 24)
+                        ).columns,
+                        64,
+                    ),
+                )
+                title = "CYHOEDDUSS NEXUS"
+                label = self._connection_label()
+                label_color = (
+                    MINT if self.connection_status == "ONLINE"
+                    else CYAN if self.connection_status == "CHECKING"
+                    else "\033[38;2;220;110;110m"
+                )
+                spaces = max(1, width - len(title) - len(label))
+                header = (
+                    self._paint("\033[1m" + title + "\033[0m", MINT)
+                    + " " * spaces
+                    + self._paint(label, label_color)
+                )
+                sys.stdout.write("\033[s")
+                sys.stdout.write(f"\033[2;1H\033[2K{header}")
+                sys.stdout.write("\033[u")
+                sys.stdout.flush()
+            return
+
         width = max(
             20,
             min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
         )
-        label = self._connection_label()
         vault_state = getattr(self.vault, "state", None)
         vault_unlocked = getattr(self.vault, "is_unlocked", False)
-        vault_value = getattr(vault_state, "value", "UNLOCKED" if vault_unlocked else "LOCKED")
-        vault_label = f"Vault: {'TERBUKA' if vault_value == 'UNLOCKED' else 'TERKUNCI'}"
+        vault_value = getattr(
+            vault_state,
+            "value",
+            "UNLOCKED" if vault_unlocked else "LOCKED",
+        )
+        vault_label = (
+            f"Vault: {'TERBUKA' if vault_value == 'UNLOCKED' else 'TERKUNCI'}"
+        )
 
         if self.connection_status == "ONLINE":
             status_lines = [
-                label,
                 f"Provider: {self.connected_provider}",
                 f"Model: {self.connected_model}",
                 vault_label,
@@ -192,7 +231,6 @@ class NexusApplication:
                 break_on_hyphens=False,
             )[:2]
             status_lines = [
-                label,
                 *(detail_lines + [""] * (2 - len(detail_lines))),
                 vault_label,
             ]
@@ -202,23 +240,52 @@ class NexusApplication:
             )
 
         if self.interactive_terminal and self._header_rendered:
+            label = self._connection_label()
+            label_color = (
+                MINT if self.connection_status == "ONLINE"
+                else CYAN if self.connection_status == "CHECKING"
+                else "\033[38;2;220;110;110m"
+            )
+            title = "CYHOEDDUSS NEXUS"
+            spaces = max(1, width - len(title) - len(label))
+            header = (
+                self._paint("\033[1m" + title + "\033[0m", MINT)
+                + " " * spaces
+                + self._paint(label, label_color)
+            )
             sys.stdout.write("\033[s")
+            sys.stdout.write(f"\033[2;1H\033[2K{header}")
             for row, line in enumerate(status_lines, start=3):
-                rendered = line.rjust(width) if row == 3 else line
                 sys.stdout.write(f"\033[{row};1H\033[2K")
-                sys.stdout.write(self._paint(rendered, color))
+                sys.stdout.write(self._paint(line, color))
             sys.stdout.write("\033[u")
             sys.stdout.flush()
         else:
-            for index, line in enumerate(status_lines):
-                rendered = line.rjust(width) if index == 0 else line
-                self.output(self._paint(rendered, color))
+            for line in status_lines:
+                self.output(self._paint(line, color))
 
     def render_header(self):
         self._header_rendered = False
         self._divider()
-        self.output(self._paint("CYHOEDDUSS NEXUS", MINT))
-        self._render_connection_status()
+        width = max(
+            20,
+            min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
+        )
+        title = "CYHOEDDUSS NEXUS"
+        label = self._connection_label()
+        label_color = (
+            MINT if self.connection_status == "ONLINE"
+            else CYAN if self.connection_status == "CHECKING"
+            else "\033[38;2;220;110;110m"
+        )
+        spaces = max(1, width - len(title) - len(label))
+        header = (
+            self._paint("\033[1m" + title + "\033[0m", MINT)
+            + " " * spaces
+            + self._paint(label, label_color)
+        )
+        self.output(header)
+        self.output("")
         self.output(self._paint(
             "Intelligent & Secure AI Provider Gateway", CYAN
         ))
@@ -366,6 +433,34 @@ class NexusApplication:
         if not self.selected_model:
             raise ValidationError("Pilih model terlebih dahulu.")
 
+        if self.interactive_terminal and self.input_fn is input:
+            from .terminal_ui import CursesConversationUI
+
+            ui = CursesConversationUI(status=self.connection_status)
+            previous_output = self.output
+            self._conversation_ui = ui
+            self.output = ui.write
+            self._conversation_active = True
+            self._header_rendered = True
+            ui.write("Percakapan dimulai. Ketik /back untuk kembali ke menu.")
+
+            def on_line(line):
+                try:
+                    self.handle_line(line)
+                except (CyhoeddussError, ValueError) as exc:
+                    self.output(f"Error: {exc}")
+
+            try:
+                ui.run(
+                    on_line,
+                    should_continue=lambda: self.running,
+                )
+            finally:
+                self.output = previous_output
+                self._conversation_ui = None
+                self._conversation_active = False
+            return
+
         self._clear_screen()
         self.render_header()
         self.output("Percakapan dimulai. Ketik /back untuk kembali ke menu.")
@@ -509,6 +604,12 @@ class NexusApplication:
             self.output(f"  {model_id}")
         self.output("Pilih dengan: /model select NAMA_MODEL")
 
+    def _secret_input(self, prompt):
+        ui = getattr(self, "_conversation_ui", None)
+        if ui is not None:
+            return ui.suspend_call(self.secret_fn, prompt)
+        return self.secret_fn(prompt)
+
     def _vault_command(self, action, provider_id=None):
         if action == "status":
             self.output(f"Vault: {self.vault.state.value}")
@@ -519,8 +620,8 @@ class NexusApplication:
                 raise ValidationError(
                     "Vault sudah ada. Gunakan /vault unlock."
                 )
-            first = self.secret_fn("Buat passphrase Vault: ")
-            second = self.secret_fn("Ulangi passphrase: ")
+            first = self._secret_input("Buat passphrase Vault: ")
+            second = self._secret_input("Ulangi passphrase: ")
             self.vault.initialize(first, second)
             self.output("Vault berhasil dibuat dan dibuka.")
             if self.interactive_terminal and self._header_rendered:
@@ -531,7 +632,7 @@ class NexusApplication:
             if self.vault.is_unlocked:
                 self.output("Vault sudah terbuka.")
                 return
-            phrase = self.secret_fn("Passphrase Vault: ")
+            phrase = self._secret_input("Passphrase Vault: ")
             self.vault.unlock(phrase)
             self.output("Vault berhasil dibuka.")
             if self.interactive_terminal and self._header_rendered:
@@ -561,13 +662,13 @@ class NexusApplication:
         if action == "add":
             self.engine.provider_registry.get(provider_id)
             if not self.vault.is_unlocked:
-                phrase = self.secret_fn("Passphrase Vault: ")
+                phrase = self._secret_input("Passphrase Vault: ")
                 self.vault.unlock(phrase)
-            phrase = self.secret_fn(
+            phrase = self._secret_input(
                 "Verifikasi passphrase Vault: "
             )
             self.vault.verify_passphrase(phrase)
-            credential = self.secret_fn(
+            credential = self._secret_input(
                 f"API key untuk {provider_id}: "
             )
             self.vault.set(provider_id, credential)
@@ -577,7 +678,7 @@ class NexusApplication:
 
         if action == "remove":
             self.engine.provider_registry.get(provider_id)
-            phrase = self.secret_fn(
+            phrase = self._secret_input(
                 "Verifikasi passphrase Vault: "
             )
             self.vault.verify_passphrase(phrase)
@@ -672,9 +773,25 @@ class NexusApplication:
 
         live_stream = self.interactive_terminal
         stream_started = False
+        ui = getattr(self, "_conversation_ui", None)
 
         try:
-            if live_stream:
+            if live_stream and ui is not None:
+                ui.begin_stream(
+                    self._paint(f"{self.selected_provider} >", CYAN) + " "
+                )
+                stream_started = True
+                try:
+                    response = asyncio.run(
+                        self.engine.send_stream(
+                            self.selected_provider,
+                            request,
+                            ui.write_stream,
+                        )
+                    )
+                finally:
+                    ui.finish_stream()
+            elif live_stream:
                 width = max(
                     20,
                     min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64) - 2,
@@ -749,8 +866,11 @@ class NexusApplication:
                 )
         except Exception:
             if stream_started:
-                sys.stdout.write("\n")
-                sys.stdout.flush()
+                if ui is not None:
+                    ui.finish_stream()
+                else:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
             if created_session:
                 self.session_manager.delete(session_id)
             self.connection_status = "OFFLINE"
@@ -799,14 +919,13 @@ class NexusApplication:
             self.output(self._paint(self._wrap_response(response.content), CYAN))
         if history_warning:
             self.output(history_warning)
-        self.output(f"Waktu respons: {elapsed:.2f} detik")
+        metrics = [f"Waktu respons: {elapsed:.2f} detik"]
 
         usage = getattr(response, "usage", None)
         if usage is not None:
             token_fields = (
                 ("input", usage.prompt_tokens),
                 ("output", usage.completion_tokens),
-                ("thoughts", usage.thoughts_tokens),
                 ("total", usage.total_tokens),
             )
             details = [
@@ -815,7 +934,14 @@ class NexusApplication:
                 if value is not None
             ]
             if details:
-                self.output("Penggunaan token: " + " | ".join(details))
+                metrics.append("Token: " + " | ".join(details))
+
+        metrics_text = "\n".join(metrics)
+        conversation_ui = getattr(self, "_conversation_ui", None)
+        if conversation_ui is not None:
+            conversation_ui.write(metrics_text, compact=True)
+        else:
+            self.output(metrics_text)
 
     def _history_command(self, action, session_id=None):
         if self.session_manager is None or self.history_manager is None:
@@ -959,7 +1085,13 @@ class NexusApplication:
                 self.render_header()
                 self._show_main_menu()
                 try:
-                    choice = self.input_fn("Pilihan > ").strip()
+                    prompt = f"{MINT}Pilihan > " if self.color else "Pilihan > "
+                    try:
+                        choice = self.input_fn(prompt).strip()
+                    finally:
+                        if self.color and self.interactive_terminal:
+                            sys.stdout.write(RESET)
+                            sys.stdout.flush()
                 except (EOFError, KeyboardInterrupt, StopIteration):
                     self.output("")
                     break
@@ -988,9 +1120,7 @@ class NexusApplication:
                     elif choice.startswith("/"):
                         self.handle_line(choice)
                     elif choice:
-                        self.output(
-                            "Pilihan tidak dikenal. Masukkan angka 0 sampai 5."
-                        )
+                        self.output("Tidak ada pilihan.")
                 except (CyhoeddussError, ValueError, StopIteration) as exc:
                     self.output(f"Error: {exc}")
         finally:

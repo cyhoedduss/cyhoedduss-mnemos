@@ -240,7 +240,7 @@ def test_chat_displays_provider_token_usage(tmp_path):
     assert "Measured response" in output
     assert any("input=12" in line for line in output)
     assert any("output=8" in line for line in output)
-    assert any("thoughts=2" in line for line in output)
+    assert not any("thoughts=2" in line for line in output)
     assert any("total=20" in line for line in output)
 
 
