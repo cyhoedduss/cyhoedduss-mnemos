@@ -4,7 +4,6 @@ from .errors import (
     ProviderError,
     ValidationError,
 )
-from .memory.manager import MemoryManager
 from .models import ProviderRequest, ProviderResponse, TokenUsage
 from .persona.manager import PersonaManager
 from .providers.permissions import ProviderPermissionManager
@@ -18,7 +17,6 @@ class CoreEngine:
     def __init__(
         self,
         persona_manager=None,
-        memory_manager=None,
         provider_registry=None,
         provider_router=None,
         permission_manager=None,
@@ -26,7 +24,6 @@ class CoreEngine:
     ):
         self.vault_session_manager = vault_session_manager
         self.persona_manager = persona_manager or PersonaManager()
-        self.memory_manager = memory_manager or MemoryManager()
         self.provider_registry = provider_registry or ProviderRegistry()
         self.permission_manager = (
             permission_manager or ProviderPermissionManager()
@@ -105,20 +102,9 @@ class CoreEngine:
         ):
             persona_instruction = active_persona.to_instruction()
 
-        memory_context = ()
-        if (
-            self.memory_manager.enabled
-            and self.permission_manager.is_allowed(resolved_id, "memory")
-        ):
-            memory_context = tuple(
-                item.content
-                for item in self.memory_manager.retrieve(request.message)
-            )
-
         prepared_request = replace(
             request,
             persona_instruction=persona_instruction,
-            memory_context=memory_context,
         )
 
         try:

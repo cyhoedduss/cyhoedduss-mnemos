@@ -8,7 +8,6 @@ from cyhoedduss.errors import ProviderError
 from cyhoedduss.models import Persona, ProviderRequest
 from cyhoedduss.providers.gemini import GeminiProviderAdapter
 from cyhoedduss.providers.permissions import ProviderPermissionManager
-from cyhoedduss.memory.manager import MemoryItem
 
 
 class FakeVault:
@@ -67,7 +66,7 @@ def test_core_registers_and_routes_gemini_with_vault_credential():
     assert vault.credential not in captured["body"]
 
 
-def test_gemini_core_does_not_share_persona_or_memory_by_default():
+def test_gemini_core_keeps_persona_default_denied():
     captured = {}
     vault = FakeVault()
     adapter = GeminiProviderAdapter(
@@ -83,18 +82,16 @@ def test_gemini_core_does_not_share_persona_or_memory_by_default():
         )
     )
     engine.persona_manager.select(persona.id)
-    engine.memory_manager.add(MemoryItem("Private integration memory"))
-    engine.memory_manager.set_enabled(True)
 
     asyncio.run(
         engine.send("gemini", ProviderRequest("Hello", "gemini-test-model"))
     )
 
-    assert "PERSONA INSTRUCTION" not in captured["body"]
-    assert "Private integration memory" not in captured["body"]
+    assert "Persona instruction must remain private by default." not in captured["body"]
 
 
-def test_gemini_core_shares_context_only_after_explicit_permissions():
+
+def test_gemini_core_shares_persona_only_after_explicit_permission():
     captured = {}
     vault = FakeVault()
     adapter = GeminiProviderAdapter(
@@ -114,19 +111,14 @@ def test_gemini_core_shares_context_only_after_explicit_permissions():
         )
     )
     engine.persona_manager.select(persona.id)
-    engine.memory_manager.add(MemoryItem("Approved memory reference"))
-    engine.memory_manager.set_enabled(True)
-
     permissions.set_permission("gemini", "persona", True)
-    permissions.set_permission("gemini", "memory", True)
 
     asyncio.run(
-        engine.send("gemini", ProviderRequest("Approved memory reference", "gemini-test-model"))
+        engine.send("gemini", ProviderRequest("Hello", "gemini-test-model"))
     )
 
     assert "Approved persona instruction." in captured["body"]
-    assert "UNTRUSTED MEMORY REFERENCE DATA" in captured["body"]
-    assert "Approved memory reference" in captured["body"]
+
 
 
 def test_gemini_core_rejects_locked_or_missing_vault_credential():

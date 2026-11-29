@@ -135,3 +135,36 @@ temuan audit sebelumnya.
 Catatan ini bukan pengganti audit keamanan independen. Keputusan rilis
 akhir tetap memerlukan peninjauan diff, verifikasi commit, dan pencatatan
 risiko yang masih terbuka.
+
+
+## 2026-11-29 — Roadmap 2 Security Follow-up
+
+### SEC-004 — HISTORY encryption
+
+Implementasi enkripsi HISTORY telah ditambahkan menggunakan
+mekanisme derivasi kunci Credential Vault dan salt acak tersendiri.
+HISTORY lama dihapus atas persetujuan pemilik proyek. Pengujian
+operasional menunjukkan data HISTORY baru tersimpan terenkripsi
+dan dapat didekripsi melalui aplikasi setelah Vault dibuka.
+
+Status: implementasi dan validasi operasional selesai sesuai
+cakupan pengujian. Bukan sertifikasi atau penetration test independen.
+
+### SEC-005 — Database path identity
+
+Implementasi pemeriksaan identitas direktori dan database diperkuat.
+Tes penggantian database selama koneksi dan sebelum COMMIT telah
+ditambahkan. Transaksi pada database asli dibuktikan rollback
+ketika penggantian terdeteksi.
+
+Status: implementasi dan pengujian sesuai cakupan saat ini selesai.
+Batasan TOCTOU tetap ada terhadap proses berbahaya dengan UID yang
+sama yang mengganti file di antara pemeriksaan dan COMMIT.
+Tidak boleh diklaim sebagai perlindungan atomis absolut.
+
+Pengujian database terbaru: 11 passed, 1 skipped.
+Pengujian HISTORY encryption terbaru: 6 passed.
+Pengujian hard-link tertentu tetap dilewati karena keterbatasan
+platform Termux.
+
+Laporan Roadmap 2: `docs/ROADMAP_2_COMPLETION_REPORT.md`.

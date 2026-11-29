@@ -10,7 +10,6 @@ def test_default_configuration(tmp_path):
     settings = manager.load()
 
     assert settings["request_timeout"] == 30
-    assert settings["smart_memory_enabled"] is False
     assert settings["log_level"] == "INFO"
 
 
@@ -21,7 +20,6 @@ def test_configuration_save_and_reload(tmp_path):
     manager.update(
         default_provider="example",
         request_timeout=45,
-        smart_memory_enabled=True,
     )
 
     reloaded = ConfigManager(path)
@@ -29,7 +27,6 @@ def test_configuration_save_and_reload(tmp_path):
 
     assert settings["default_provider"] == "example"
     assert settings["request_timeout"] == 45
-    assert settings["smart_memory_enabled"] is True
 
 
 def test_unknown_setting_rejected(tmp_path):
@@ -210,3 +207,30 @@ def test_directory_fsync_failure_keeps_memory_consistent_with_disk(
 
     assert json.loads(path.read_text())["request_timeout"] == 60
     assert manager.get("request_timeout") == 60
+
+
+def test_legacy_smart_memory_setting_is_ignored_and_not_resaved(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        '{"smart_memory_enabled": "obsolete", "request_timeout": 45}',
+        encoding="utf-8",
+    )
+
+    manager = ConfigManager(path)
+    settings = manager.load()
+
+    assert "smart_memory_enabled" not in settings
+    assert settings["request_timeout"] == 45
+
+    manager.update(log_level="DEBUG")
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "smart_memory_enabled" not in saved
+    assert saved["request_timeout"] == 45
+
+
+def test_smart_memory_setting_cannot_be_updated(tmp_path):
+    manager = ConfigManager(tmp_path / "config.json")
+
+    with pytest.raises(ConfigError):
+        manager.update(smart_memory_enabled=True)

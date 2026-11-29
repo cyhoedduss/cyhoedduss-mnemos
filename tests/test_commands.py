@@ -41,10 +41,10 @@ def test_parse_persona_select(processor):
     )
 
 
-def test_parse_memory_enable(processor):
-    assert processor.parse("/memory enable") == Command(
-        "memory", ("enable",)
-    )
+def test_removed_memory_command_rejected(processor):
+    with pytest.raises(ValidationError):
+        processor.parse("/memory enable")
+
 
 
 def test_parse_history_show(processor):
@@ -65,7 +65,7 @@ def test_missing_slash_rejected(processor):
 
 def test_invalid_subcommand_rejected(processor):
     with pytest.raises(ValidationError):
-        processor.parse("/memory execute")
+        processor.parse("/persona execute")
 
 
 def test_invalid_argument_count_rejected(processor):

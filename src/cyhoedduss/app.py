@@ -17,6 +17,7 @@ from .errors import CyhoeddussError, ProviderError, ValidationError
 from .models import ProviderRequest
 from .persona.manager import PersonaManager
 from .history.manager import HistoryManager, SessionManager
+from .history.encryption import HistoryCipher
 from .storage.database import SQLiteDatabase
 from .providers.gemini import GeminiProviderAdapter
 from .providers.groq import GroqProviderAdapter
@@ -77,11 +78,21 @@ class NexusApplication:
             self.engine = engine
 
         self.database = database
+        self.history_cipher = (
+            HistoryCipher(database, self.vault)
+            if database is not None else None
+        )
+        self.history_status = (
+            self.history_cipher.prepare()
+            if self.history_cipher is not None else None
+        )
         self.session_manager = (
-            SessionManager(database) if database is not None else None
+            SessionManager(database, self.vault, self.history_cipher)
+            if database is not None else None
         )
         self.history_manager = (
-            HistoryManager(database) if database is not None else None
+            HistoryManager(database, self.vault, self.history_cipher)
+            if database is not None else None
         )
         self._active_conversation_id = None
         self._active_conversation_provider = None
@@ -714,7 +725,17 @@ class NexusApplication:
         created_session = False
         prompt = message
 
-        if self.history_manager is not None:
+        history_enabled = (
+            self.history_manager is not None
+            and self.vault.is_unlocked
+            and self.history_status == "active"
+        )
+        if not history_enabled:
+            self._active_conversation_id = None
+            self._active_conversation_provider = None
+            session_id = None
+
+        if history_enabled:
             if self._active_conversation_provider != self.selected_provider:
                 session_id = None
 
@@ -881,7 +902,17 @@ class NexusApplication:
             raise
 
         history_warning = None
-        if self.history_manager is not None:
+        if self.history_manager is not None and not history_enabled:
+            if not self.vault.is_unlocked:
+                history_warning = (
+                    "Vault terkunci; percakapan ini tidak disimpan ke History."
+                )
+            else:
+                history_warning = (
+                    "Migrasi HISTORY diperlukan; percakapan ini tidak "
+                    "disimpan ke History."
+                )
+        if history_enabled:
             try:
                 self.history_manager.add_exchange(
                     session_id,
@@ -948,6 +979,12 @@ class NexusApplication:
             raise ValidationError(
                 "History belum tersedia pada engine yang diinjeksi. "
                 "Sediakan SQLiteDatabase saat membuat NexusApplication."
+            )
+        if not self.vault.is_unlocked:
+            raise ValidationError("Buka Vault terlebih dahulu untuk mengakses History.")
+        if self.history_status != "active":
+            raise ValidationError(
+                "Migrasi HISTORY diperlukan sebelum riwayat dapat diakses."
             )
 
         if action == "list":

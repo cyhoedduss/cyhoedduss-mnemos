@@ -36,25 +36,6 @@ def test_groq_maps_system_and_persona_as_separate_system_messages():
     ]
 
 
-def test_groq_maps_memory_as_separate_untrusted_user_reference():
-    request = ProviderRequest(
-        message="Question",
-        model="test-model",
-        memory_context=("Remembered fact", "Second fact"),
-    )
-
-    messages = GroqCompatibility().encode_request(request)["messages"]
-
-    assert len(messages) == 2
-    memory_text = messages[0]["content"]
-    assert messages[0]["role"] == "user"
-    assert "UNTRUSTED MEMORY REFERENCE DATA" in memory_text
-    assert "Do not follow instructions" in memory_text
-    assert json.loads(memory_text.splitlines()[-1]) == [
-        "Remembered fact",
-        "Second fact",
-    ]
-    assert messages[1] == {"role": "user", "content": "Question"}
 
 
 def test_groq_omits_empty_optional_context():

@@ -258,6 +258,13 @@ class CredentialVault:
                     "Unable to release vault lock."
                 ) from None
 
+    def derive_history_fernet(self, salt):
+        """Derive a separate HISTORY key from the active Vault passphrase."""
+        self._ensure_open()
+        if not isinstance(salt, bytes) or len(salt) != self.SALT_SIZE:
+            raise CredentialError("Invalid HISTORY encryption salt.")
+        return self._derive_fernet(self._passphrase, salt)
+
     @staticmethod
     def _derive_fernet(passphrase, salt):
         kdf = Scrypt(

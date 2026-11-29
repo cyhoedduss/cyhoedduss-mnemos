@@ -31,12 +31,6 @@ class CommandProcessor:
             "select": 1,
             "delete": 1,
         },
-        "memory": {
-            "list": 0,
-            "enable": 0,
-            "disable": 0,
-            "delete": 1,
-        },
         "history": {
             "list": 0,
             "show": 1,

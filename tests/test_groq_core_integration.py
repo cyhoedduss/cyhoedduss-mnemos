@@ -8,7 +8,6 @@ from cyhoedduss.core import CoreEngine
 from cyhoedduss.app import NexusApplication
 from cyhoedduss.config import ConfigManager
 from cyhoedduss.errors import ProviderError
-from cyhoedduss.memory.manager import MemoryItem
 from cyhoedduss.models import Persona, ProviderRequest
 from cyhoedduss.models import TokenUsage
 from cyhoedduss.providers.groq import GroqProviderAdapter
@@ -74,7 +73,7 @@ def test_core_routes_groq_using_vault_credential():
     assert vault.credential not in json.dumps(captured["payload"])
 
 
-def test_groq_core_keeps_persona_and_memory_default_denied():
+def test_groq_core_keeps_persona_default_denied():
     captured = {}
     vault = FakeVault()
     engine = CoreEngine(vault_session_manager=vault)
@@ -87,8 +86,6 @@ def test_groq_core_keeps_persona_and_memory_default_denied():
         )
     )
     engine.persona_manager.select(persona.id)
-    engine.memory_manager.add(MemoryItem("Private memory reference"))
-    engine.memory_manager.set_enabled(True)
 
     asyncio.run(
         engine.send("groq", ProviderRequest("Hello", "test-model"))
@@ -96,10 +93,10 @@ def test_groq_core_keeps_persona_and_memory_default_denied():
 
     serialized = json.dumps(captured["payload"])
     assert "Private persona instruction." not in serialized
-    assert "Private memory reference" not in serialized
 
 
-def test_groq_core_applies_persona_and_memory_permissions_independently():
+
+def test_groq_core_applies_persona_permission_explicitly():
     captured = {}
     vault = FakeVault()
     permissions = ProviderPermissionManager()
@@ -116,9 +113,6 @@ def test_groq_core_applies_persona_and_memory_permissions_independently():
         )
     )
     engine.persona_manager.select(persona.id)
-    engine.memory_manager.add(MemoryItem("Approved memory reference"))
-    engine.memory_manager.set_enabled(True)
-
     permissions.set_permission("groq", "persona", True)
 
     asyncio.run(
@@ -126,10 +120,8 @@ def test_groq_core_applies_persona_and_memory_permissions_independently():
     )
 
     messages = captured["payload"]["messages"]
-    serialized = json.dumps(messages)
+    assert "Approved persona instruction." in json.dumps(messages)
 
-    assert "Approved persona instruction." in serialized
-    assert "Approved memory reference" not in serialized
 
 
 def test_groq_core_rejects_missing_vault_credential_before_transport():
@@ -272,14 +264,14 @@ def test_core_streams_groq_using_vault_and_persona_permission():
     assert "stream_options" in captured["payload"]
 
 
-def test_core_streaming_keeps_memory_permission_default_denied():
+def test_core_streaming_without_smart_memory():
     captured = {}
     vault = FakeVault()
 
     async def handler(request):
         captured["payload"] = json.loads(request.content)
         event = {
-            "choices": [{"delta": {"content": "No memory leaked"}}]
+            "choices": [{"delta": {"content": "Streaming response"}}]
         }
         return httpx.Response(
             200,
@@ -292,8 +284,6 @@ def test_core_streaming_keeps_memory_permission_default_denied():
             httpx_transport=httpx.MockTransport(handler)
         )
     )
-    engine.memory_manager.add(MemoryItem("Private memory must stay private"))
-    engine.memory_manager.set_enabled(True)
 
     response = asyncio.run(
         engine.send_stream(
@@ -303,7 +293,5 @@ def test_core_streaming_keeps_memory_permission_default_denied():
         )
     )
 
-    assert response.content == "No memory leaked"
-    assert "Private memory must stay private" not in json.dumps(
-        captured["payload"]
-    )
+    assert response.content == "Streaming response"
+    assert captured["payload"]["stream"] is True

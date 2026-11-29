@@ -1,10 +1,10 @@
-"""Local conversation session and history management."""
+"""Local conversation session and encrypted history management."""
 
-from datetime import datetime
 from uuid import uuid4
 
 from ..errors import StorageError, ValidationError
 from ..models import utc_now
+from .encryption import HistoryCipher
 
 
 def _required_text(value, field, maximum):
@@ -23,17 +23,21 @@ def _row_dict(row):
 
 
 class SessionManager:
-    """Create, retrieve, list, and delete provider-bound conversations."""
+    """Create, retrieve, list, and delete encrypted provider-bound sessions."""
 
-    def __init__(self, database):
-        if database is None:
-            raise ValidationError("Database diperlukan untuk SessionManager.")
+    def __init__(self, database, vault, cipher=None):
+        if database is None or vault is None:
+            raise ValidationError(
+                "Database dan Vault diperlukan untuk SessionManager."
+            )
         self._database = database
-        self._database.initialize()
+        self._cipher = cipher or HistoryCipher(database, vault)
+        self._cipher.prepare()
 
     def create(self, provider, title):
         provider = _required_text(provider, "Provider", 64)
         title = _required_text(title, "Judul sesi", 200)
+        encrypted_title = self._cipher.encrypt(title)
         session_id = str(uuid4())
         now = utc_now().isoformat()
 
@@ -43,7 +47,7 @@ class SessionManager:
                     INSERT INTO conversations
                     (id, provider, title, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?)
-                """, (session_id, provider, title, now, now))
+                """, (session_id, provider, encrypted_title, now, now))
         except Exception as exc:
             raise StorageError("Gagal membuat sesi percakapan.") from exc
 
@@ -57,13 +61,18 @@ class SessionManager:
                 "SELECT * FROM conversations WHERE id = ?",
                 (session_id,),
             ).fetchone()
-        return _row_dict(row)
+
+        result = _row_dict(row)
+        if result is not None:
+            result["title"] = self._cipher.decrypt(result["title"])
+        return result
 
     def list_sessions(self, limit=50):
         if not isinstance(limit, int) or isinstance(limit, bool):
             raise ValidationError("Batas riwayat harus berupa bilangan bulat.")
         if not 1 <= limit <= 100:
             raise ValidationError("Batas riwayat harus antara 1 dan 100.")
+
         with self._database.connection() as db:
             db.row_factory = __import__("sqlite3").Row
             rows = db.execute("""
@@ -74,7 +83,11 @@ class SessionManager:
                 ORDER BY c.updated_at DESC, c.id DESC
                 LIMIT ?
             """, (limit,)).fetchall()
-        return [_row_dict(row) for row in rows]
+
+        results = [_row_dict(row) for row in rows]
+        for item in results:
+            item["title"] = self._cipher.decrypt(item["title"])
+        return results
 
     def delete(self, session_id):
         session_id = _required_text(session_id, "ID sesi", 64)
@@ -90,13 +103,16 @@ class SessionManager:
 
 
 class HistoryManager:
-    """Persist and retrieve user/assistant messages for local sessions."""
+    """Persist and retrieve encrypted user/assistant messages."""
 
-    def __init__(self, database):
-        if database is None:
-            raise ValidationError("Database diperlukan untuk HistoryManager.")
+    def __init__(self, database, vault, cipher=None):
+        if database is None or vault is None:
+            raise ValidationError(
+                "Database dan Vault diperlukan untuk HistoryManager."
+            )
         self._database = database
-        self._database.initialize()
+        self._cipher = cipher or HistoryCipher(database, vault)
+        self._cipher.prepare()
 
     def add_exchange(
         self, conversation_id, user_content, assistant_content, provider, model
@@ -110,6 +126,9 @@ class HistoryManager:
         )
         provider = _required_text(provider, "Provider", 64)
         model = _required_text(model, "Model", 128)
+
+        encrypted_user = self._cipher.encrypt(user_content)
+        encrypted_assistant = self._cipher.encrypt(assistant_content)
         now = utc_now().isoformat()
 
         try:
@@ -129,13 +148,13 @@ class HistoryManager:
                     INSERT INTO messages
                     (id, conversation_id, role, content, provider, model, created_at)
                     VALUES (?, ?, 'user', ?, ?, ?, ?)
-                """, (str(uuid4()), conversation_id, user_content,
+                """, (str(uuid4()), conversation_id, encrypted_user,
                       provider, model, now))
                 db.execute("""
                     INSERT INTO messages
                     (id, conversation_id, role, content, provider, model, created_at)
                     VALUES (?, ?, 'assistant', ?, ?, ?, ?)
-                """, (str(uuid4()), conversation_id, assistant_content,
+                """, (str(uuid4()), conversation_id, encrypted_assistant,
                       provider, model, now))
                 db.execute("""
                     UPDATE conversations SET updated_at = ?
@@ -161,10 +180,14 @@ class HistoryManager:
                 WHERE conversation_id = ?
                 ORDER BY created_at, rowid
             """, (conversation_id,)).fetchall()
-        return [_row_dict(row) for row in rows]
+
+        results = [_row_dict(row) for row in rows]
+        for item in results:
+            item["content"] = self._cipher.decrypt(item["content"])
+        return results
 
     def get_context(self, conversation_id, limit=20):
-        """Return recent role/content pairs for prompt reconstruction."""
+        """Return recent decrypted role/content pairs for prompt reconstruction."""
         if not isinstance(limit, int) or isinstance(limit, bool):
             raise ValidationError("Batas konteks harus berupa bilangan bulat.")
         if not 1 <= limit <= 100:

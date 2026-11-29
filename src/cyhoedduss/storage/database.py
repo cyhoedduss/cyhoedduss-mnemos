@@ -68,25 +68,78 @@ class SQLiteDatabase:
 
             os.fchmod(file_fd, 0o600)
 
+            result = (directory_fd, file_fd)
+            directory_fd = None
+            file_fd = None
+            return result
+
         except (OSError, ConfigError):
-            raise StorageError("Unable to prepare secure database storage.") from None
+            raise StorageError(
+                "Unable to prepare secure database storage."
+            ) from None
         finally:
             if file_fd is not None:
                 os.close(file_fd)
             if directory_fd is not None:
                 os.close(directory_fd)
 
+    def _verify_path_identity(self, file_fd, directory_fd):
+        current_directory_fd = None
+
+        try:
+            opened_directory = os.fstat(directory_fd)
+            current_directory_fd = _open_config_directory(
+                self.path.parent,
+                create=False,
+            )
+            current_directory = os.fstat(current_directory_fd)
+
+            if (
+                not stat.S_ISDIR(current_directory.st_mode)
+                or current_directory.st_dev != opened_directory.st_dev
+                or current_directory.st_ino != opened_directory.st_ino
+            ):
+                raise StorageError("Database directory identity changed.")
+
+            opened = os.fstat(file_fd)
+            current = os.stat(
+                self.path.name,
+                dir_fd=directory_fd,
+                follow_symlinks=False,
+            )
+
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or current.st_dev != opened.st_dev
+                or current.st_ino != opened.st_ino
+            ):
+                raise StorageError("Database file identity changed.")
+
+        except StorageError:
+            raise
+        except (OSError, ConfigError):
+            raise StorageError(
+                "Database file or directory identity could not be verified."
+            ) from None
+        finally:
+            if current_directory_fd is not None:
+                os.close(current_directory_fd)
+
     @contextmanager
-    def connection(self):
-        self._prepare()
+    def _connection(self):
+        directory_fd, file_fd = self._prepare()
         connection = None
 
         try:
+            self._verify_path_identity(file_fd, directory_fd)
+
             connection = sqlite3.connect(
-                str(self.path),
+                f"/proc/self/fd/{file_fd}",
                 timeout=5,
                 isolation_level=None,
             )
+
+            self._verify_path_identity(file_fd, directory_fd)
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA synchronous = FULL")
             connection.execute("PRAGMA trusted_schema = OFF")
@@ -95,23 +148,41 @@ class SQLiteDatabase:
                 "PRAGMA foreign_keys"
             ).fetchone()[0]
             if enabled != 1:
-                raise StorageError("SQLite foreign keys could not be enabled.")
+                raise StorageError(
+                    "SQLite foreign keys could not be enabled."
+                )
 
-            yield connection
+            yield connection, file_fd, directory_fd
+
+            self._verify_path_identity(file_fd, directory_fd)
 
         except sqlite3.Error:
             raise StorageError("Database operation failed.") from None
         finally:
             if connection is not None:
                 connection.close()
+            os.close(file_fd)
+            os.close(directory_fd)
+
+    @contextmanager
+    def connection(self):
+        with self._connection() as (connection, _, _):
+            yield connection
 
     @contextmanager
     def transaction(self):
-        with self.connection() as connection:
+        with self._connection() as (
+            connection,
+            file_fd,
+            directory_fd,
+        ):
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 yield connection
+
+                self._verify_path_identity(file_fd, directory_fd)
                 connection.execute("COMMIT")
+
             except Exception:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")

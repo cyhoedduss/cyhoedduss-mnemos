@@ -12,7 +12,6 @@ DEFAULTS = {
     "default_provider": None,
     "default_model": None,
     "request_timeout": 30,
-    "smart_memory_enabled": False,
     "log_level": "INFO",
 }
 
@@ -146,9 +145,6 @@ class ConfigManager:
         ):
             raise ConfigError("Request timeout must be between 1 and 180.")
 
-        if type(result["smart_memory_enabled"]) is not bool:
-            raise ConfigError("Invalid Smart Memory setting.")
-
         if (
             not isinstance(result["log_level"], str)
             or result["log_level"] not in ALLOWED_LOG_LEVELS
@@ -196,6 +192,11 @@ class ConfigManager:
                 object_pairs_hook=_reject_duplicate_keys,
                 parse_constant=_reject_json_constant,
             )
+            if isinstance(data, dict):
+                data = {
+                    key: value for key, value in data.items()
+                    if key != "smart_memory_enabled"
+                }
             candidate = self._validate(data)
 
         except FileNotFoundError:

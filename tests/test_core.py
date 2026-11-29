@@ -3,7 +3,7 @@ import pytest
 
 from cyhoedduss.core import CoreEngine
 from cyhoedduss.errors import ProviderError, ProviderNotFoundError
-from cyhoedduss.models import ProviderRequest, ProviderResponse, Persona, MemoryItem
+from cyhoedduss.models import ProviderRequest, ProviderResponse, Persona
 
 
 class FakeProvider:
@@ -79,18 +79,8 @@ def test_persona_integration():
     assert captured["persona_instruction"] == "Be precise."
 
 
-def test_memory_disabled_by_default():
-    engine = CoreEngine()
-    engine.memory_manager.add(MemoryItem("Python project"))
-    assert engine.memory_manager.enabled is False
-    assert engine.memory_manager.retrieve("Python") == []
 
 
-def test_memory_enabled():
-    engine = CoreEngine()
-    engine.memory_manager.add(MemoryItem("Python project"))
-    engine.memory_manager.set_enabled(True)
-    assert len(engine.memory_manager.retrieve("Python")) == 1
 
 
 def test_provider_errors_are_sanitized():
@@ -215,62 +205,18 @@ def test_persona_is_not_sent_without_provider_permission():
     assert captured["persona_instruction"] is None
 
 
-def test_memory_requires_global_and_provider_permission():
-    engine = CoreEngine()
-    engine.memory_manager.add(MemoryItem("Private Python context"))
-    engine.memory_manager.set_enabled(True)
-    captured = {}
-
-    class InspectProvider:
-        provider_id = "inspect"
-
-        async def send(self, request):
-            captured["memory_context"] = request.memory_context
-            return ProviderResponse("inspect", request.model, "OK")
-
-    engine.register_provider(InspectProvider())
-
-    asyncio.run(engine.send("inspect", ProviderRequest("Python", "model")))
-    assert captured["memory_context"] == ()
-
-    engine.permission_manager.set_permission("inspect", "memory", True)
-    asyncio.run(engine.send("inspect", ProviderRequest("Python", "model")))
-    assert captured["memory_context"] == ("Private Python context",)
 
 
 def test_unregister_provider_removes_provider_permissions():
     engine = CoreEngine()
     engine.register_provider(FakeProvider())
     engine.permission_manager.set_permission("test", "persona", True)
-    engine.permission_manager.set_permission("test", "memory", True)
 
     engine.unregister_provider("test")
 
     assert engine.permission_manager.is_allowed("test", "persona") is False
-    assert engine.permission_manager.is_allowed("test", "memory") is False
 
 
-def test_request_memory_context_cannot_bypass_provider_permission():
-    engine = CoreEngine()
-    captured = {}
-
-    class InspectProvider:
-        provider_id = "inspect"
-
-        async def send(self, request):
-            captured["memory_context"] = request.memory_context
-            return ProviderResponse("inspect", request.model, "OK")
-
-    engine.register_provider(InspectProvider())
-
-    request = ProviderRequest(
-        "Hello",
-        "model",
-        memory_context=("Injected private context",),
-    )
-    asyncio.run(engine.send("inspect", request))
-
-    assert captured["memory_context"] == ()
 
 def test_core_authentication_rejects_locked_vault(tmp_path):
     from cyhoedduss.vault_session import VaultSessionManager

@@ -34,23 +34,34 @@ Rincian implementasi dan hasil verifikasi UI tercatat dalam
 
 Model yang ditawarkan harus dibatasi pada katalog yang memiliki bukti pengujian. Keberhasilan API langsung tidak otomatis membuktikan kualifikasi live melalui NEXUS.
 
-## Status verifikasi 2026-11-28
-- Checkpoint clean-test sebelumnya: **470 passed, 3 skipped**.
-- Regresi terbaru setelah UI Refinement: **481 passed, 3 skipped**.
-- Tes UI: **11 passed**; tes aplikasi: **34 passed**.
-- Uji visual dan interaksi UI percakapan dinyatakan benar oleh pemilik proyek.
-- Uji instalasi bersih: dinyatakan lulus oleh pemilik proyek, termasuk uji percakapan dengan provider.
-- Perbaikan menu Help dan menu Credential Vault telah diuji.
-- Tiga tes dilewati karena keterbatasan dukungan hard-link pada lingkungan Termux.
+## Status verifikasi 2026-11-29
 
-Rincian, batas kualifikasi, risiko, dan pekerjaan tersisa tercatat dalam [Status Rilis NEXUS v1.0](docs/NEXUS_V1_RELEASE_STATUS.md).
+- Roadmap 2 — evaluasi dan peningkatan NEXUS v1.0 telah menyelesaikan
+  pemeriksaan teknis utama berdasarkan cakupan pengujian yang tersedia.
+- Pengujian terkelompok: **458 passed, 3 skipped, 0 failed**.
+- Pengujian ulang database: **11 passed, 1 skipped**.
+- Pengujian ulang HISTORY encryption: **6 passed**.
+- Tiga tes dilewati karena keterbatasan dukungan hard-link di Termux.
+- Smart Memory tidak aktif dalam runtime NEXT; modul historis tetap
+  dipertahankan.
+- HISTORY baru dienkripsi menggunakan mekanisme Credential Vault.
+- SEC-005 telah diperkuat dan diuji, dengan batasan terhadap proses
+  berbahaya yang berjalan menggunakan UID sama.
+- Gemini dan Groq tetap menjadi prioritas provider. OpenRouter ditunda
+  dan AI Horde tetap eksperimental.
+- Tidak ada klaim penetration test independen, sertifikasi keamanan,
+  atau kualifikasi live untuk seluruh model provider.
+
+Laporan lengkap: [Roadmap 2 Completion Report](docs/ROADMAP_2_COMPLETION_REPORT.md).
 
 ## Batasan v1.0
 - Backup/restore bukan fitur v1.0.
 - SMART MEMORY bukan fitur v1.0.
 - OpenRouter tidak aktif dan tidak menjalani pengujian operasional.
-- SEC-005 masih merupakan risiko yang ditunda.
-- HISTORY SQLite tidak dienkripsi saat tersimpan; perlindungan saat ini mengandalkan izin filesystem.
+- Pengujian hard-link tertentu tidak dapat dijalankan pada platform Termux.
+- SEC-005 mendeteksi penggantian identitas pada titik pemeriksaan,
+  tetapi bukan jaminan atomis terhadap proses berbahaya dengan UID sama.
+- Tidak ada sertifikasi keamanan atau penetration test independen.
 
 ## Target
 CYHOEDDUSS NEXUS v1.0 hanya dapat dinyatakan siap rilis setelah seluruh pemeriksaan akhir, risiko, dokumentasi, dan kriteria penerimaan yang tersisa ditinjau.

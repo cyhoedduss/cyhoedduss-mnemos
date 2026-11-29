@@ -75,33 +75,12 @@ def test_conversation_id_validation():
         ProviderRequest("Hello", "model", conversation_id=" ")
 
 
-def test_memory_context_must_be_tuple():
-    with pytest.raises(ValidationError):
-        ProviderRequest("Hello", "model", memory_context=["memory"])
 
 
-def test_memory_item_count_limit():
-    ProviderRequest("Hello", "model", memory_context=("x",) * 100)
-
-    with pytest.raises(ValidationError):
-        ProviderRequest("Hello", "model", memory_context=("x",) * 101)
 
 
-def test_memory_item_length_limit():
-    ProviderRequest("Hello", "model", memory_context=("x" * 2_000,))
-
-    with pytest.raises(ValidationError):
-        ProviderRequest("Hello", "model", memory_context=("x" * 2_001,))
 
 
-def test_memory_total_length_limit():
-    context = ("x" * 2_000,) * 50
-    ProviderRequest("Hello", "model", memory_context=context)
-
-    oversized = ("x" * 2_000,) * 50 + ("x",)
-
-    with pytest.raises(ValidationError):
-        ProviderRequest("Hello", "model", memory_context=oversized)
 
 
 @pytest.mark.parametrize(
@@ -112,7 +91,6 @@ def test_memory_total_length_limit():
         {"system_instruction": "instruction\x00"},
         {"persona_instruction": "persona\x00"},
         {"conversation_id": "session\x00"},
-        {"memory_context": ("memory\x00",)},
     ],
 )
 def test_null_character_rejected(kwargs):
@@ -150,3 +128,12 @@ def test_request_is_revalidated_before_provider_routing():
 
     with pytest.raises(ValidationError):
         asyncio.run(engine.send("test", request))
+
+
+def test_memory_context_field_is_not_supported():
+    with pytest.raises(TypeError):
+        ProviderRequest(
+            "Hello",
+            "model",
+            memory_context=("obsolete context",),
+        )

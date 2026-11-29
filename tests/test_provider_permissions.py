@@ -6,9 +6,7 @@ from cyhoedduss.providers.permissions import ProviderPermissionManager
 
 def test_permissions_are_disabled_by_default():
     manager = ProviderPermissionManager()
-
     assert manager.is_allowed("provider-a", "persona") is False
-    assert manager.is_allowed("provider-a", "memory") is False
 
 
 def test_permissions_are_isolated_by_provider():
@@ -17,38 +15,30 @@ def test_permissions_are_isolated_by_provider():
     manager.set_permission("provider-a", "persona", True)
 
     assert manager.is_allowed("provider-a", "persona") is True
-    assert manager.is_allowed("provider-a", "memory") is False
+    with pytest.raises(ValidationError):
+        manager.is_allowed("provider-a", "memory")
     assert manager.is_allowed("provider-b", "persona") is False
 
 
-def test_persona_and_memory_permissions_are_independent():
+def test_only_persona_permission_is_supported():
     manager = ProviderPermissionManager()
-
-    manager.set_permission("provider-a", "persona", True)
-    manager.set_permission("provider-a", "memory", False)
-
-    assert manager.is_allowed("provider-a", "persona") is True
-    assert manager.is_allowed("provider-a", "memory") is False
+    assert manager.ALLOWED_PERMISSIONS == frozenset({"persona"})
+    with pytest.raises(ValidationError):
+        manager.set_permission("provider-a", "memory", True)
 
 
 def test_permission_can_be_revoked():
     manager = ProviderPermissionManager()
-
-    manager.set_permission("provider-a", "memory", True)
-    manager.set_permission("provider-a", "memory", False)
-
-    assert manager.is_allowed("provider-a", "memory") is False
+    manager.set_permission("provider-a", "persona", True)
+    manager.set_permission("provider-a", "persona", False)
+    assert manager.is_allowed("provider-a", "persona") is False
 
 
 def test_provider_removal_clears_all_permissions():
     manager = ProviderPermissionManager()
-
     manager.set_permission("provider-a", "persona", True)
-    manager.set_permission("provider-a", "memory", True)
     manager.remove_provider("provider-a")
-
     assert manager.is_allowed("provider-a", "persona") is False
-    assert manager.is_allowed("provider-a", "memory") is False
 
 
 @pytest.mark.parametrize("provider_id", ["", "bad id", "../provider", None])

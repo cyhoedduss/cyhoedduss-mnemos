@@ -6,6 +6,8 @@ from cyhoedduss.config import ConfigManager
 from cyhoedduss.core import CoreEngine
 from cyhoedduss.errors import ValidationError
 from cyhoedduss.vault_session import VaultSessionManager
+from cyhoedduss.history.encryption import HistoryCipher
+from cyhoedduss.storage.database import SQLiteDatabase
 from cyhoedduss.providers.gemini import GeminiProviderAdapter
 
 
@@ -244,6 +246,75 @@ def test_chat_displays_provider_token_usage(tmp_path):
     assert any("total=20" in line for line in output)
 
 
+def test_chat_continues_without_history_when_vault_is_locked(tmp_path):
+    vault = FakeVault()
+    engine = CoreEngine(vault_session_manager=vault)
+    engine.register_provider(EchoAdapter())
+    database = SQLiteDatabase(tmp_path / "private" / "nexus.db")
+    output = []
+
+    app = NexusApplication(
+        input_fn=lambda prompt: "",
+        secret_fn=lambda prompt: "",
+        output=output.append,
+        engine=engine,
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        database=database,
+        color=False,
+    )
+    app._active_conversation_id = "stale-session"
+    app._active_conversation_provider = "echo"
+    app.handle_line("/provider select echo")
+    app.handle_line("/model select echo-model")
+    app.handle_line("message while locked")
+
+    assert "echo: message while locked" in output
+    assert any("Vault terkunci" in line for line in output)
+    assert app._active_conversation_id is None
+    assert app._active_conversation_provider is None
+    with database.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 0
+
+
+def test_chat_continues_without_history_when_migration_is_required(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        HistoryCipher, "prepare", lambda self: "migration_required"
+    )
+    vault = FakeVault()
+    vault.is_unlocked = True
+    engine = CoreEngine(vault_session_manager=vault)
+    engine.register_provider(EchoAdapter())
+    database = SQLiteDatabase(tmp_path / "private" / "nexus.db")
+    database.initialize()
+    output = []
+
+    app = NexusApplication(
+        input_fn=lambda prompt: "",
+        secret_fn=lambda prompt: "",
+        output=output.append,
+        engine=engine,
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        database=database,
+        color=False,
+    )
+    app._active_conversation_id = "stale-session"
+    app._active_conversation_provider = "echo"
+    app.handle_line("/provider select echo")
+    app.handle_line("/model select echo-model")
+    app.handle_line("message before migration")
+
+    assert "echo: message before migration" in output
+    assert any("Migrasi HISTORY diperlukan" in line for line in output)
+    assert app._active_conversation_id is None
+    assert app._active_conversation_provider is None
+    with database.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 0
+
+
 def test_vault_init_add_list_and_remove_with_real_session(tmp_path):
     phrase = "correct horse battery staple"
     secret_values = iter([
@@ -424,8 +495,6 @@ def test_default_registration_excludes_deferred_openrouter(tmp_path):
     assert "openrouter" not in providers
     assert app.engine.permission_manager.is_allowed("gemini", "persona")
     assert app.engine.permission_manager.is_allowed("groq", "persona")
-    assert not app.engine.permission_manager.is_allowed("gemini", "memory")
-    assert not app.engine.permission_manager.is_allowed("groq", "memory")
 
 
 

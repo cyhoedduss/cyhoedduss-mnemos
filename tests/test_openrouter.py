@@ -13,23 +13,20 @@ from cyhoedduss.providers.openrouter import (
 from cyhoedduss.providers.transport import OpenRouterHTTPTransport
 
 
-def test_openrouter_keeps_context_fields_separate():
+def test_openrouter_keeps_system_persona_and_user_separate():
     request = ProviderRequest(
         message="Hello",
         model="openai/gpt-oss-120b",
         system_instruction="System text",
         persona_instruction="Persona text",
-        memory_context=("Memory item",),
     )
     messages = OpenRouterCompatibility().encode_request(request)["messages"]
 
-    assert messages[0]["role"] == "system"
-    assert "SYSTEM INSTRUCTION" in messages[0]["content"]
-    assert messages[1]["role"] == "system"
-    assert "PERSONA INSTRUCTION" in messages[1]["content"]
-    assert messages[2]["role"] == "user"
-    assert "UNTRUSTED MEMORY REFERENCE DATA" in messages[2]["content"]
-    assert messages[3] == {"role": "user", "content": "Hello"}
+    assert messages == [
+        {"role": "system", "content": "[CYHOEDDUSS SYSTEM INSTRUCTION]\nSystem text"},
+        {"role": "system", "content": "[CYHOEDDUSS PERSONA INSTRUCTION]\nPersona text"},
+        {"role": "user", "content": "Hello"},
+    ]
 
 
 def test_openrouter_decodes_chat_completion():

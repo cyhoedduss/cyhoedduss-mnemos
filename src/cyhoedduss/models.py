@@ -20,15 +20,11 @@ class ProviderRequest:
     MAX_MODEL_LENGTH: ClassVar[int] = 128
     MAX_SYSTEM_INSTRUCTION_LENGTH: ClassVar[int] = 16_000
     MAX_CONVERSATION_ID_LENGTH: ClassVar[int] = 128
-    MAX_MEMORY_ITEMS: ClassVar[int] = 100
-    MAX_MEMORY_ITEM_LENGTH: ClassVar[int] = 2_000
-    MAX_MEMORY_TOTAL_LENGTH: ClassVar[int] = 100_000
 
     message: str
     model: str
     conversation_id: str | None = None
     system_instruction: str | None = None
-    memory_context: tuple[str, ...] = ()
     persona_instruction: str | None = None
 
     def __post_init__(self):
@@ -90,24 +86,6 @@ class ProviderRequest:
                 allow_empty=True,
             )
 
-        if not isinstance(self.memory_context, tuple):
-            raise ValidationError("Memory context must be a tuple.")
-
-        if len(self.memory_context) > self.MAX_MEMORY_ITEMS:
-            raise ValidationError("Too many memory context items.")
-
-        total_length = 0
-
-        for item in self.memory_context:
-            self._validate_text(
-                item,
-                "Memory context item",
-                self.MAX_MEMORY_ITEM_LENGTH,
-            )
-            total_length += len(item)
-
-        if total_length > self.MAX_MEMORY_TOTAL_LENGTH:
-            raise ValidationError("Memory context exceeds allowed limits.")
 
 
 @dataclass(frozen=True)

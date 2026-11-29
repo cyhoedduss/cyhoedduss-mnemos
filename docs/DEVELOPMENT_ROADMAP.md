@@ -118,3 +118,34 @@ Checkpoint clean-test dinyatakan lulus oleh pemilik proyek pada 2026-11-28: 470 
 Pekerjaan berikutnya adalah verifikasi regresi dari repository utama, review diff, commit, dan pembersihan yang mempertahankan arsip audit. SEC-005 tetap ditunda. Kelulusan clean-install tidak berarti seluruh release gate atau risiko keamanan telah ditutup.
 
 Rincian bukti, batas kualifikasi, dan risiko terdapat pada `NEXUS_V1_RELEASE_STATUS.md`.
+
+
+## Addendum — Roadmap 2 Completion Status — 2026-11-29
+
+Roadmap 2 — NEXUS v1.0 Evaluation & Improvement telah menyelesaikan
+pemeriksaan teknis utama berdasarkan cakupan dan bukti pengujian
+yang tersedia.
+
+Pekerjaan meliputi evaluasi source dan arsitektur, penghapusan
+integrasi Smart Memory aktif, enkripsi HISTORY, penguatan identitas
+database SEC-005, pemeriksaan provider, serta pengujian regresi
+secara berkelompok.
+
+Rekap pengujian terkelompok: 458 passed, 3 skipped, 0 failed.
+Pengujian ulang database: 11 passed, 1 skipped. Pengujian ulang
+HISTORY encryption: 6 passed. Pengujian ulang tidak dihitung
+kembali dalam total kelompok.
+
+Tiga tes hard-link dilewati karena keterbatasan platform Termux.
+`tests/test_memory.py` tidak dijalankan karena merupakan tes
+modul historis yang tidak aktif di NEXT.
+
+SEC-004 dan SEC-005 dinilai berdasarkan implementasi dan pengujian
+yang telah dilakukan. Batasan SEC-005 terhadap proses berbahaya
+dengan UID yang sama tetap berlaku dan harus dijelaskan secara
+transparan.
+
+Laporan: `docs/ROADMAP_2_COMPLETION_REPORT.md`.
+
+Roadmap berikutnya tidak berubah dan tidak dimulai otomatis oleh
+addendum ini. Tidak ada commit atau rilis yang dilakukan.

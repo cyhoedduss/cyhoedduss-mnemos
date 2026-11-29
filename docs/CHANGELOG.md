@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-29 — Roadmap 2 Evaluation & Improvement Completed
+
+- Menyelesaikan pemeriksaan teknis utama Roadmap 2 berdasarkan
+  cakupan dan bukti pengujian yang tersedia.
+- Mengeluarkan integrasi Smart Memory dari runtime NEXT; modul
+  historis tetap dipertahankan.
+- Menambahkan enkripsi HISTORY berbasis Credential Vault.
+- Menghapus HISTORY lama atas persetujuan pemilik proyek; HISTORY
+  baru dimulai terenkripsi.
+- Memperkuat pemeriksaan identitas path database dan validasi
+  transaksi SEC-005.
+- Rekap pengujian terkelompok: 458 passed, 3 skipped, 0 failed.
+- Pengujian ulang database: 11 passed, 1 skipped; HISTORY encryption:
+  6 passed. Hasil pengujian ulang tidak dihitung ganda.
+- Mencatat keterbatasan hard-link Termux dan batasan SEC-005
+  terhadap proses berbahaya dengan UID yang sama.
+- Laporan: `docs/ROADMAP_2_COMPLETION_REPORT.md`.
+- Tidak ada commit atau rilis yang dilakukan.
+
+
 ## 2026-11-28 — Roadmap 1 UI Refinement Completed
 
 - Menambahkan TUI tiga zona berbasis curses khusus mode percakapan interaktif.

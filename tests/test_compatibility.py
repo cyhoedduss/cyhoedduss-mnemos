@@ -183,7 +183,7 @@ def test_transport_error_is_sanitized():
 
     assert "Sensitive API credentials" not in str(error.value)
 
-def test_translator_receives_contexts_separately():
+def test_translator_receives_system_and_persona_contexts_separately():
     import asyncio
 
     class RecordingCompatibility(FakeCompatibility):
@@ -193,7 +193,6 @@ def test_translator_receives_contexts_separately():
             self.received_contexts = (
                 request.system_instruction,
                 request.persona_instruction,
-                request.memory_context,
             )
             return super().encode_request(request)
 
@@ -204,7 +203,6 @@ def test_translator_receives_contexts_separately():
         model="test-model",
         system_instruction="User system instruction",
         persona_instruction="Persona instruction",
-        memory_context=("Memory context item",),
     )
 
     asyncio.run(adapter.send(request))
@@ -212,8 +210,8 @@ def test_translator_receives_contexts_separately():
     assert compatibility.received_contexts == (
         "User system instruction",
         "Persona instruction",
-        ("Memory context item",),
     )
+
 
 
 class AuthenticatedFakeAdapter(FakeAdapter):

@@ -7,8 +7,12 @@ from cyhoedduss.storage.database import SQLiteDatabase
 
 @pytest.fixture
 def managers(tmp_path):
+    from cyhoedduss.vault_session import VaultSessionManager
+
     database = SQLiteDatabase(tmp_path / "private" / "nexus.db")
-    return SessionManager(database), HistoryManager(database)
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    vault.initialize("test-history-passphrase", "test-history-passphrase")
+    return SessionManager(database, vault), HistoryManager(database, vault)
 
 
 def test_session_create_and_list(managers):
@@ -71,3 +75,29 @@ def test_session_and_message_validation(managers):
         history.add_exchange(
             session["id"], "", "Jawaban", "gemini", "model-x"
         )
+
+def test_history_is_encrypted_at_rest(managers):
+    sessions, history = managers
+    session = sessions.create("gemini", "Judul rahasia")
+    history.add_exchange(
+        session["id"], "Pesan rahasia", "Jawaban rahasia", "gemini", "model-x"
+    )
+
+    with history._database.connection() as db:
+        stored_title = db.execute(
+            "SELECT title FROM conversations WHERE id = ?",
+            (session["id"],),
+        ).fetchone()[0]
+        stored_contents = db.execute(
+            "SELECT content FROM messages WHERE conversation_id = ?",
+            (session["id"],),
+        ).fetchall()
+
+    assert stored_title.startswith("fernet:v1:")
+    assert "Judul rahasia" not in stored_title
+    assert all(row[0].startswith("fernet:v1:") for row in stored_contents)
+    assert all(
+        secret not in row[0]
+        for row in stored_contents
+        for secret in ("Pesan rahasia", "Jawaban rahasia")
+    )

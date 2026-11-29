@@ -117,6 +117,10 @@ class VaultSessionManager:
         """Return session state without exposing vault filesystem details."""
         return {"state": self._state.value}
 
+    def derive_history_fernet(self, salt):
+        """Derive the HISTORY key only while the Vault is unlocked."""
+        return self.vault.derive_history_fernet(salt)
+
     def set(self, provider_id, credential):
         return self.vault.set(provider_id, credential)
 

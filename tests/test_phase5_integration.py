@@ -7,6 +7,7 @@ from cyhoedduss.models import ProviderResponse
 from cyhoedduss.persona.manager import PersonaManager, SYSTEM_PERSONA_ID
 from cyhoedduss.providers.permissions import ProviderPermissionManager
 from cyhoedduss.storage.database import SQLiteDatabase
+from cyhoedduss.vault_session import VaultSessionManager
 
 
 class CaptureAdapter:
@@ -27,6 +28,13 @@ class CaptureAdapter:
 
 def build_integration_app(tmp_path):
     database = SQLiteDatabase(tmp_path / "nexus.db")
+
+    # HISTORY memerlukan Vault yang sudah terbuka.
+    # Gunakan Vault sementara khusus untuk setiap tes.
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    test_passphrase = "integration-test-passphrase"
+    vault.initialize(test_passphrase, test_passphrase)
+
     persona_manager = PersonaManager(database=database)
     permissions = ProviderPermissionManager()
     engine = CoreEngine(
@@ -47,6 +55,7 @@ def build_integration_app(tmp_path):
         config=ConfigManager(tmp_path / "config.json"),
         color=False,
         database=database,
+        vault=vault,
     )
     return app, database, persona_manager, permissions, echo, alternate
 
@@ -90,8 +99,20 @@ def test_history_resume_restores_context_and_same_session(tmp_path):
     assert [row[0] for row in rows] == [
         "user", "assistant", "user", "assistant"
     ]
-    assert rows[0][1] == "pesan pertama"
-    assert rows[2][1] == "pesan lanjutan"
+
+    # Database harus menyimpan ciphertext, bukan plaintext.
+    assert all(row[1].startswith("fernet:v1:") for row in rows)
+    assert "pesan pertama" not in [row[1] for row in rows]
+    assert "pesan lanjutan" not in [row[1] for row in rows]
+
+    # API HISTORY harus mengembalikan isi yang sudah didekripsi.
+    decrypted = app.history_manager.get_messages(session_id)
+    assert [item["content"] for item in decrypted] == [
+        "pesan pertama",
+        "reply-echo-1",
+        "pesan lanjutan",
+        "reply-echo-2",
+    ]
 
 
 def test_persona_permission_is_checked_again_after_provider_switch(tmp_path):
