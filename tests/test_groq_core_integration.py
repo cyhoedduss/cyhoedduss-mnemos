@@ -175,7 +175,11 @@ def test_nexus_groq_menu_chat_and_token_usage(tmp_path, model):
     )
 
     assert "groq" in engine.list_providers()
-    selections.extend((str(engine.list_providers().index("groq") + 1), model))
+    selections.extend((
+        str(engine.list_providers().index("groq") + 1),
+        str(app.VERIFIED_GROQ_MODELS.index(model) + 1),
+        "",  # Enter untuk menutup hasil pemilihan model
+    ))
     app._menu_provider()
     app.handle_line("NEXUS Groq integration test")
 

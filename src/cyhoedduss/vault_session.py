@@ -124,6 +124,14 @@ class VaultSessionManager:
     def set(self, provider_id, credential):
         return self.vault.set(provider_id, credential)
 
+    def set_cloudflare_credentials(self, account_id, api_token):
+        return self.vault.set_cloudflare_credentials(
+            account_id, api_token
+        )
+
+    def get_cloudflare_credentials(self):
+        return self.vault.get_cloudflare_credentials()
+
     def get(self, provider_id):
         return self.vault.get(provider_id)
 

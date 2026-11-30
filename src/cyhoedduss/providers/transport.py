@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ..errors import ProviderError
+from ..errors import ProviderError, ProviderHTTPError
 
 
 def create_secure_ssl_context() -> ssl.SSLContext:
@@ -144,8 +144,9 @@ class GeminiHTTPTransport:
                     "POST", url, headers=headers, json=dict(payload)
                 ) as response:
                     if not 200 <= response.status_code < 300:
-                        raise ProviderError(
-                            "Gemini returned an unsuccessful HTTP status."
+                        raise ProviderHTTPError(
+                            "Gemini returned an unsuccessful HTTP status.",
+                            response.status_code,
                         )
 
                     chunks = []
@@ -629,8 +630,9 @@ class GroqHTTPTransport:
                     json=dict(payload),
                 ) as response:
                     if not 200 <= response.status_code < 300:
-                        raise ProviderError(
-                            "Groq returned an unsuccessful HTTP status."
+                        raise ProviderHTTPError(
+                            "Groq returned an unsuccessful HTTP status.",
+                            response.status_code,
                         )
 
                     chunks = []
@@ -660,6 +662,245 @@ class GroqHTTPTransport:
             raise
         except Exception:
             raise ProviderError("Groq transport request failed.") from None
+
+
+class ZaiHTTPTransport:
+    """Verified HTTPS transport for Z.ai Chat Completions."""
+
+    BASE_URL = "https://api.z.ai/api/paas/v4/chat/completions"
+    MAX_RESPONSE_BYTES = 1_000_000
+
+    def __init__(
+        self,
+        *,
+        timeout: float = 30,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not 1 <= timeout <= 180
+        ):
+            raise ProviderError("Invalid provider timeout.")
+
+        if (
+            isinstance(max_response_bytes, bool)
+            or not isinstance(max_response_bytes, int)
+            or not 1 <= max_response_bytes <= 10_000_000
+        ):
+            raise ProviderError("Invalid provider response limit.")
+
+        if httpx_transport is not None and not isinstance(
+            httpx_transport, httpx.AsyncBaseTransport
+        ):
+            raise ProviderError("Invalid HTTP transport.")
+
+        self.timeout = float(timeout)
+        self.max_response_bytes = max_response_bytes
+        self._httpx_transport = httpx_transport
+
+    async def stream_chat_completion(
+        self,
+        payload: Mapping[str, Any],
+        credential: str,
+        on_chunk,
+    ) -> Mapping[str, Any]:
+        """Stream Z.ai SSE deltas and return a normalized full response."""
+        if not isinstance(payload, Mapping) or not callable(on_chunk):
+            raise ProviderError("Invalid Z.ai streaming request.")
+
+        model = payload.get("model")
+        if (
+            not isinstance(model, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", model)
+            or ".." in model
+        ):
+            raise ProviderError("Invalid Z.ai model identifier.")
+        if (
+            not isinstance(credential, str)
+            or not credential
+            or len(credential) > 4096
+            or "\r" in credential
+            or "\n" in credential
+        ):
+            raise ProviderError("Z.ai credentials are unavailable.")
+
+        request_payload = dict(payload)
+        request_payload["stream"] = True
+        request_payload["stream_options"] = {"include_usage": True}
+        headers = {
+            "Authorization": f"Bearer {credential}",
+            "content-type": "application/json",
+            "accept": "text/event-stream",
+        }
+        text_parts = []
+        request_id = None
+        usage = None
+        received_done = False
+
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream(
+                    "POST", self.BASE_URL, headers=headers, json=request_payload
+                ) as response:
+                    if not 200 <= response.status_code < 300:
+                        raise ProviderError(
+                            "Z.ai returned an unsuccessful HTTP status."
+                        )
+                    async for data in _iter_sse_data(
+                        response, self.max_response_bytes, "Z.ai"
+                    ):
+                        if data == "[DONE]":
+                            received_done = True
+                            break
+                        try:
+                            event = json.loads(data)
+                        except (ValueError, UnicodeError):
+                            raise ProviderError("Z.ai returned invalid stream JSON.") from None
+                        if not isinstance(event, Mapping):
+                            raise ProviderError("Z.ai returned an invalid stream event.")
+                        if event.get("error") is not None:
+                            raise ProviderError("Z.ai returned a streaming error.")
+
+                        event_id = event.get("id")
+                        if isinstance(event_id, str):
+                            request_id = event_id
+                        event_usage = event.get("usage")
+                        if isinstance(event_usage, Mapping):
+                            usage = event_usage
+
+                        choices = event.get("choices", [])
+                        if not isinstance(choices, list):
+                            raise ProviderError("Z.ai returned invalid stream choices.")
+                        for choice in choices:
+                            if not isinstance(choice, Mapping):
+                                raise ProviderError("Z.ai returned an invalid stream choice.")
+                            delta = choice.get("delta", {})
+                            if not isinstance(delta, Mapping):
+                                raise ProviderError("Z.ai returned invalid stream delta.")
+                            content = delta.get("content")
+                            if content is None:
+                                continue
+                            if not isinstance(content, str):
+                                raise ProviderError("Z.ai returned invalid stream text.")
+                            if content:
+                                text_parts.append(content)
+                                on_chunk(content)
+
+            answer = "".join(text_parts)
+            if not received_done or not answer.strip():
+                raise ProviderError("Z.ai returned an incomplete or empty stream.")
+
+            result = {
+                "id": request_id,
+                "choices": [{"message": {"role": "assistant", "content": answer}}],
+            }
+            if usage is not None:
+                result["usage"] = usage
+            return result
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("Z.ai transport request failed.") from None
+
+    async def create_chat_completion(
+        self,
+        payload: Mapping[str, Any],
+        credential: str,
+        *,
+        timeout: float | None = None,
+    ) -> Mapping[str, Any]:
+        if not isinstance(payload, Mapping):
+            raise ProviderError("Invalid Z.ai request payload.")
+
+        model = payload.get("model")
+        if (
+            not isinstance(model, str)
+            or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}",
+                model,
+            )
+            or ".." in model
+        ):
+            raise ProviderError("Invalid Z.ai model identifier.")
+
+        if (
+            not isinstance(credential, str)
+            or not credential
+            or len(credential) > 4096
+            or "\r" in credential
+            or "\n" in credential
+        ):
+            raise ProviderError("Z.ai credentials are unavailable.")
+
+        headers = {
+            "Authorization": f"Bearer {credential}",
+            "content-type": "application/json",
+            "accept": "application/json",
+        }
+
+        request_timeout = self.timeout if timeout is None else timeout
+        if (
+            isinstance(request_timeout, bool)
+            or not isinstance(request_timeout, (int, float))
+            or not 1 <= request_timeout <= 180
+        ):
+            raise ProviderError("Invalid provider timeout.")
+
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=float(request_timeout),
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    self.BASE_URL,
+                    headers=headers,
+                    json=dict(payload),
+                ) as response:
+                    if not 200 <= response.status_code < 300:
+                        raise ProviderHTTPError(
+                            "Z.ai returned an unsuccessful HTTP status.",
+                            response.status_code,
+                        )
+
+                    chunks = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > self.max_response_bytes:
+                            raise ProviderError(
+                                "Z.ai response exceeds the size limit."
+                            )
+                        chunks.append(chunk)
+
+                    try:
+                        decoded = json.loads(b"".join(chunks))
+                    except (ValueError, UnicodeError):
+                        raise ProviderError(
+                            "Z.ai returned invalid JSON."
+                        ) from None
+
+                    if not isinstance(decoded, Mapping):
+                        raise ProviderError(
+                            "Z.ai returned an invalid response."
+                        )
+                    return decoded
+
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("Z.ai transport request failed.") from None
 
 
 class OpenRouterHTTPTransport:
@@ -710,7 +951,7 @@ class OpenRouterHTTPTransport:
         if (
             not isinstance(model, str)
             or not re.fullmatch(
-                r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}",
+                r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}",
                 model,
             )
             or ".." in model
@@ -756,7 +997,8 @@ class OpenRouterHTTPTransport:
                 ) as response:
                     if not 200 <= response.status_code < 300:
                         raise ProviderError(
-                            "OpenRouter returned an unsuccessful HTTP status."
+                            "OpenRouter returned HTTP status "
+                            f"{response.status_code}."
                         )
 
                     chunks = []

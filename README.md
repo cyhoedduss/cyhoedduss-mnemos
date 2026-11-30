@@ -28,9 +28,14 @@ Rincian implementasi dan hasil verifikasi UI tercatat dalam
 [laporan penyelesaian Roadmap 1](docs/ROADMAP_1_UI_REFINEMENT_COMPLETION.md).
 
 ## Provider
-- Google Gemini dan Groq: provider aktif yang diprioritaskan.
-- OpenRouter: ditunda, tidak didaftarkan otomatis sebagai provider aktif.
-- AI Horde: kandidat eksperimental, bukan provider aktif v1.0.
+- Google Gemini dan Groq: provider aktif.
+- Z.ai: terintegrasi; `glm-4.5-flash` terkonfirmasi tersedia pada pengujian refresh, sedangkan `glm-4.7-flash` belum tersedia pada pemeriksaan tersebut.
+- Cloudflare Workers AI: terintegrasi; `@cf/zai-org/glm-4.7-flash` dan `@cf/google/gemma-4-26b-a4b-it` lulus evaluasi model dan integrasi.
+- AI Horde: dipertahankan sebagai provider eksperimental.
+- OpenRouter: ditunda ke proyek berikutnya; kode dan konfigurasi dipertahankan.
+
+Status ketersediaan model dapat berubah. Hasil pengujian bukan jaminan
+ketersediaan layanan, kuota, atau status gratis di masa mendatang.
 
 Model yang ditawarkan harus dibatasi pada katalog yang memiliki bukti pengujian. Keberhasilan API langsung tidak otomatis membuktikan kualifikasi live melalui NEXUS.
 

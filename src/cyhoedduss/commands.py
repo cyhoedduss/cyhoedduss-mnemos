@@ -15,16 +15,19 @@ class CommandProcessor:
 
     COMMANDS = {
         "help": None,
+        "copy": None,
         "status": None,
         "providers": None,
         "exit": None,
         "provider": {
             "list": 0,
             "select": 1,
+            "auth": 1,
         },
         "model": {
             "list": 0,
             "select": 1,
+            "refresh": 0,
         },
         "persona": {
             "list": 0,

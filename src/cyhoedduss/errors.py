@@ -10,6 +10,21 @@ class ProviderError(CyhoeddussError):
     """Provider integration failure."""
 
 
+class ProviderHTTPError(ProviderError):
+    """Sanitized HTTP failure with its numeric status code."""
+
+    def __init__(self, message: str, status_code: int):
+        if (
+            isinstance(status_code, bool)
+            or not isinstance(status_code, int)
+            or not 100 <= status_code <= 599
+        ):
+            raise ValueError("Invalid HTTP status code.")
+        super().__init__(message)
+        self.status_code = status_code
+
+
+
 class ProviderNotFoundError(ProviderError):
     """Requested provider is not registered."""
 

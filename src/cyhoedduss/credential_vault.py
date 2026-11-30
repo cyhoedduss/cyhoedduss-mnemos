@@ -411,17 +411,22 @@ class CredentialVault:
                         "Duplicate provider identifier."
                     )
 
-                if (
-                    not isinstance(credential, str)
-                    or not credential
-                    or len(credential) > self.MAX_CREDENTIAL_SIZE
-                    or "\x00" in credential
-                ):
-                    raise CredentialError(
-                        "Invalid stored credential."
+                if normalized == "cloudflare":
+                    validated[normalized] = (
+                        self._validate_cloudflare_credentials(credential)
                     )
+                else:
+                    if (
+                        not isinstance(credential, str)
+                        or not credential
+                        or len(credential) > self.MAX_CREDENTIAL_SIZE
+                        or "\x00" in credential
+                    ):
+                        raise CredentialError(
+                            "Invalid stored credential."
+                        )
 
-                validated[normalized] = credential
+                    validated[normalized] = credential
 
             self._salt = salt
             self._fernet = fernet
@@ -536,9 +541,46 @@ class CredentialVault:
                 except OSError:
                     pass
 
+    @classmethod
+    def _validate_cloudflare_credentials(cls, credentials):
+        if (
+            not isinstance(credentials, dict)
+            or set(credentials) != {"account_id", "api_token"}
+        ):
+            raise CredentialError(
+                "Invalid Cloudflare credential structure."
+            )
+
+        account_id = credentials["account_id"]
+        api_token = credentials["api_token"]
+
+        if (
+            not isinstance(account_id, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{32}", account_id)
+        ):
+            raise CredentialError("Invalid Cloudflare Account ID.")
+
+        if (
+            not isinstance(api_token, str)
+            or not api_token.strip()
+            or len(api_token) > cls.MAX_CREDENTIAL_SIZE
+            or "\x00" in api_token
+        ):
+            raise CredentialError("Invalid Cloudflare API Token.")
+
+        return {
+            "account_id": account_id.lower(),
+            "api_token": api_token,
+        }
+
     def set(self, provider_id, credential):
         self._ensure_open()
         provider = self._normalize_provider(provider_id)
+
+        if provider == "cloudflare":
+            raise CredentialError(
+                "Use set_cloudflare_credentials for Cloudflare."
+            )
 
         if (
             not isinstance(credential, str)
@@ -567,13 +609,47 @@ class CredentialVault:
 
         return provider
 
+    def set_cloudflare_credentials(self, account_id, api_token):
+        self._ensure_open()
+        credentials = self._validate_cloudflare_credentials({
+            "account_id": account_id,
+            "api_token": api_token,
+        })
+
+        with self._locked() as directory_fd:
+            self._load(self._passphrase, directory_fd)
+
+            if (
+                "cloudflare" not in self._credentials
+                and len(self._credentials) >= self.MAX_PROVIDERS
+            ):
+                raise CredentialError(
+                    "Maximum number of providers reached."
+                )
+
+            updated = self._credentials.copy()
+            updated["cloudflare"] = credentials
+            self._save(updated, directory_fd)
+            self._credentials = updated
+
+        return "cloudflare"
+
+    def get_cloudflare_credentials(self):
+        credentials = self.get("cloudflare")
+        if credentials is None:
+            return None
+        return dict(credentials)
+
     def get(self, provider_id):
         self._ensure_open()
         provider = self._normalize_provider(provider_id)
 
         with self._locked() as directory_fd:
             self._load(self._passphrase, directory_fd)
-            return self._credentials.get(provider)
+            credential = self._credentials.get(provider)
+            if provider == "cloudflare" and credential is not None:
+                return dict(credential)
+            return credential
 
     def delete(self, provider_id):
         self._ensure_open()

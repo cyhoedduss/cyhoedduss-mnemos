@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from cyhoedduss.errors import ProviderError
+from cyhoedduss.errors import ProviderError, ProviderHTTPError
 from cyhoedduss.models import ProviderRequest
 from cyhoedduss.providers.gemini import (
     GeminiCompatibility,
@@ -105,6 +105,58 @@ def test_gemini_rejects_invalid_response(payload):
     request = ProviderRequest("Hello", "gemini-test")
     with pytest.raises(ProviderError):
         GeminiCompatibility().decode_response(payload, request)
+
+
+def test_gemini_probe_uses_authenticated_adapter_and_small_output():
+    observed = {}
+
+    async def handler(request):
+        observed["headers"] = dict(request.headers)
+        observed["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [{
+                    "content": {"parts": [{"text": "OK"}]}
+                }]
+            },
+        )
+
+    adapter = GeminiProviderAdapter(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+
+    response = asyncio.run(
+        adapter.probe_authenticated(
+            ProviderRequest("Reply with OK.", "gemini-test"),
+            "test-secret",
+        )
+    )
+
+    assert response.content == "OK"
+    assert response.provider == "gemini"
+    assert response.model == "gemini-test"
+    assert observed["headers"]["x-goog-api-key"] == "test-secret"
+    assert observed["payload"]["generationConfig"]["maxOutputTokens"] == 64
+
+
+def test_gemini_probe_preserves_http_status():
+    async def handler(request):
+        return httpx.Response(404, text="model unavailable")
+
+    adapter = GeminiProviderAdapter(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+
+    with pytest.raises(ProviderHTTPError) as error:
+        asyncio.run(
+            adapter.probe_authenticated(
+                ProviderRequest("Reply with OK.", "gemini-missing"),
+                "test-secret",
+            )
+        )
+
+    assert error.value.status_code == 404
 
 
 def test_gemini_adapter_requires_authentication():

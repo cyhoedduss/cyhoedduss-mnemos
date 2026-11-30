@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-30 — Integrasi Provider Z.ai
+
+- Menambahkan adapter dan transport resmi Z.ai.
+- Menambahkan `glm-4.5-flash` dan `glm-4.7-flash` ke katalog pilihan.
+- Menggunakan Credential Vault untuk API key.
+- Mengizinkan Persona untuk provider Z.ai.
+- Smart Memory tetap tidak diaktifkan.
+- `glm-4.7-flash` tetap berstatus menunggu retest karena HTTP 429.
+- Menambahkan tes offline dan catatan audit integrasi.
+
+# Changelog
+
 ## 2026-11-29 — Roadmap 2 Evaluation & Improvement Completed
 
 - Menyelesaikan pemeriksaan teknis utama Roadmap 2 berdasarkan

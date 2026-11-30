@@ -1,4 +1,5 @@
 from dataclasses import replace
+from collections.abc import Mapping
 
 from .errors import (
     ProviderError,
@@ -49,7 +50,7 @@ class CoreEngine:
             self.provider_router.clear_default()
 
     def list_providers(self) -> list[str]:
-        return sorted(self.provider_registry.list_all())
+        return list(self.provider_registry.list_all())
 
     def set_default_provider(self, provider_id: str) -> str:
         return self.provider_router.set_default(provider_id)
@@ -119,9 +120,41 @@ class CoreEngine:
                 if self.vault_session_manager is None:
                     raise ProviderError("Provider credentials are unavailable.")
 
-                credential = self.vault_session_manager.get(resolved_id)
-                if not isinstance(credential, str) or not credential:
-                    raise ProviderError("Provider credentials are unavailable.")
+                credential_type = getattr(adapter, "credential_type", "string")
+
+                if credential_type == "cloudflare":
+                    getter = getattr(
+                        self.vault_session_manager,
+                        "get_cloudflare_credentials",
+                        None,
+                    )
+                    if not callable(getter):
+                        raise ProviderError(
+                            "Cloudflare credentials are unavailable."
+                        )
+
+                    credential = getter()
+                    if (
+                        not isinstance(credential, Mapping)
+                        or set(credential.keys()) != {"account_id", "api_token"}
+                        or not isinstance(credential.get("account_id"), str)
+                        or not isinstance(credential.get("api_token"), str)
+                        or not credential.get("account_id")
+                        or not credential.get("api_token")
+                    ):
+                        raise ProviderError(
+                            "Cloudflare credentials are unavailable."
+                        )
+                elif credential_type == "string":
+                    credential = self.vault_session_manager.get(resolved_id)
+                    if not isinstance(credential, str) or not credential:
+                        raise ProviderError(
+                            "Provider credentials are unavailable."
+                        )
+                else:
+                    raise ProviderError(
+                        "Invalid provider credential type."
+                    )
 
                 if on_chunk is None:
                     response = await adapter.send_authenticated(

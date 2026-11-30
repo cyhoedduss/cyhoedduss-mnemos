@@ -134,3 +134,74 @@ Provider integration must respect the centralized CoreEngine permission gate:
 SMART MEMORY tidak termasuk ruang lingkup v1.0 dan tidak boleh diaktifkan. Izin Memory provider tetap default-deny. Referensi Memory pada bagian spesifikasi di atas adalah catatan batas arsitektur/riwayat desain, bukan kewajiban integrasi provider untuk rilis ini.
 
 Uji percakapan provider pada instalasi bersih dinyatakan lulus oleh pemilik proyek. Karena provider/model yang diuji pada sesi tersebut tidak dicatat secara rinci di bukti proyek, catatan ini tidak memperluas klaim kualifikasi Gemini/Groq atau seluruh model yang tersedia. OpenRouter tetap ditunda dan AI Horde tetap eksperimental.
+
+
+## Z.ai Provider Integration — 2026-11-30
+
+- Provider ID: `zai`
+- API resmi: `https://api.z.ai/api/paas/v4/chat/completions`
+- Autentikasi: Bearer API key melalui Credential Vault.
+- Persona: diizinkan melalui permission per-provider.
+- Smart Memory: tidak diaktifkan.
+- Model terdaftar: `glm-4.5-flash`, `glm-4.7-flash`.
+- `glm-4.5-flash`: lulus evaluasi awal yang tercatat; belum merupakan sertifikasi menyeluruh.
+- `glm-4.7-flash`: menunggu retest karena respons API sebelumnya HTTP 429.
+- Transport mengikuti pola keamanan HTTPS, validasi TLS, batas respons, larangan redirect, dan streaming SSE yang digunakan provider lain.
+- Pendaftaran model tidak menyatakan ketersediaan, kuota, atau status gratis.
+
+## Addendum — Status Integrasi Provider 2026-11-30
+
+Bagian ini mencatat kondisi integrasi setelah evaluasi Roadmap 2. Status
+ketersediaan model merupakan hasil pengujian pada waktu pemeriksaan dan
+dapat berubah.
+
+### Gemini dan Groq
+- Tetap terintegrasi sebagai provider aktif.
+- Katalog model dan hasil kualifikasi tetap dibatasi oleh bukti pengujian
+  yang tersedia.
+
+### Z.ai
+- Provider ID: `zai`.
+- Endpoint: `https://api.z.ai/api/paas/v4/chat/completions`.
+- Kredensial API key dikelola melalui Credential Vault.
+- Persona diizinkan melalui permission provider.
+- `glm-4.5-flash` terkonfirmasi tersedia pada pemeriksaan refresh terakhir.
+- `glm-4.7-flash` belum tersedia pada pemeriksaan refresh terakhir.
+- Status tersebut bukan jaminan ketersediaan berikutnya.
+
+### Cloudflare Workers AI
+- Provider ID: `cloudflare`.
+- Endpoint OpenAI-compatible:
+  `/accounts/{account_id}/ai/v1/chat/completions`.
+- Account ID dan API Token disimpan melalui struktur kredensial khusus
+  Cloudflare di Credential Vault.
+- Persona diizinkan melalui permission provider.
+- Allowlist model:
+  - `@cf/zai-org/glm-4.7-flash`
+  - `@cf/google/gemma-4-26b-a4b-it`
+- Kedua model lulus empat pengujian evaluasi awal dan pengujian integrasi
+  offline yang tercatat.
+- Refresh ketersediaan melakukan probe chat terautentikasi. Status
+  `TERSEDIA` hanya diberikan jika probe memperoleh respons chat valid.
+- Uji langsung menunjukkan latensi dapat berubah; tidak ada retry otomatis.
+- Keberhasilan pengujian tidak menjamin kuota, harga, atau ketersediaan
+  layanan di masa mendatang.
+
+### AI Horde
+- Dipertahankan sebagai provider eksperimental.
+- Keberadaan adapter dan pengujian tidak menyatakan kualifikasi sebagai
+  provider utama release.
+
+### OpenRouter
+- Ditunda ke proyek berikutnya karena belum ada model terpilih untuk
+  release ini.
+- Kode, konfigurasi, dan pengujian yang ada dipertahankan.
+- Tidak ada pekerjaan integrasi atau evaluasi tambahan untuk release ini.
+
+### Batas ruang lingkup
+- Smart Memory tidak diaktifkan dan bukan bagian dari runtime release ini.
+- Persona tidak memberikan izin untuk mengirim Smart Memory atau data
+  internal sensitif.
+- Status provider dan model harus dibedakan dari kualifikasi live.
+- Tidak ada klaim bahwa seluruh provider/model telah menjalani penetration
+  test independen atau sertifikasi keamanan.

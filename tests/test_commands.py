@@ -128,3 +128,8 @@ def test_parse_history_continue(processor):
     assert processor.parse("/history continue session-01") == Command(
         "history", ("continue", "session-01")
     )
+
+
+
+def test_copy_command_is_registered():
+    assert CommandProcessor().parse("/copy") == Command("copy")

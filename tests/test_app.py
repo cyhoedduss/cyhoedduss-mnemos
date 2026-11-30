@@ -1,10 +1,11 @@
 import httpx
 import pytest
+from types import SimpleNamespace
 
 from cyhoedduss.app import NexusApplication
 from cyhoedduss.config import ConfigManager
 from cyhoedduss.core import CoreEngine
-from cyhoedduss.errors import ValidationError
+from cyhoedduss.errors import ProviderError, ProviderHTTPError, ValidationError
 from cyhoedduss.vault_session import VaultSessionManager
 from cyhoedduss.history.encryption import HistoryCipher
 from cyhoedduss.storage.database import SQLiteDatabase
@@ -65,6 +66,7 @@ def test_help_advertises_history_but_not_memory_or_persona(tmp_path):
     assert "/history list" in rendered
     assert "/history continue" in rendered
     assert "/provider select" in rendered
+    assert "/copy" in rendered
 
 
 def test_model_list_shows_only_verified_models_without_unlocking_vault(tmp_path):
@@ -159,6 +161,17 @@ def test_exit_stops_loop(tmp_path):
     app, _ = make_app(tmp_path)
     app.handle_line("/exit")
     assert app.running is False
+
+
+
+def test_vault_menu_pauses_after_action_result(tmp_path):
+    app, output = make_app(tmp_path, lines=("1", "", "0"))
+
+    app._menu_vault()
+
+    assert "Vault: LOCKED" in output
+    assert "Pengelolaan Credential Vault" in output
+    assert app.running is True
 
 
 def test_vault_status_uses_session_state(tmp_path):
@@ -482,19 +495,20 @@ def test_groq_menu_model_selection_uses_verified_model_list(
     app._menu_model()
     rendered = "\\n".join(output)
     assert app.selected_model == expected
-    assert "Model Groq terverifikasi" in rendered
+    assert "Pilih model Groq:" in rendered
     for model in app.VERIFIED_GROQ_MODELS:
         assert model in rendered
 
-def test_default_registration_excludes_deferred_openrouter(tmp_path):
+def test_default_registration_includes_openrouter_with_persona_denied(tmp_path):
     app, _ = make_app(tmp_path)
     providers = app.engine.list_providers()
 
     assert "gemini" in providers
     assert "groq" in providers
-    assert "openrouter" not in providers
+    assert "openrouter" in providers
     assert app.engine.permission_manager.is_allowed("gemini", "persona")
     assert app.engine.permission_manager.is_allowed("groq", "persona")
+    assert not app.engine.permission_manager.is_allowed("openrouter", "persona")
 
 
 
@@ -571,7 +585,7 @@ def test_help_menu_exit_command_stops_application(tmp_path):
 def test_vault_menu_stays_open_until_back_selection(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("2", "1", "7", "0", "0"),
+        lines=("2", "1", "", "7", "", "0", "0"),
     )
     app.vault.is_unlocked = True
     app.vault.state.value = "UNLOCKED"
@@ -583,3 +597,436 @@ def test_vault_menu_stays_open_until_back_selection(tmp_path):
     assert "Provider berkredensial: Kosong" in rendered
     assert app.running is False
     assert app.vault.closed is True
+
+
+def test_aihorde_model_refresh_filters_catalog_and_records_metadata(
+    tmp_path, monkeypatch
+):
+    app, output = make_app(tmp_path)
+    app.handle_line("/provider select aihorde")
+    adapter = app.engine.provider_registry.get("aihorde")
+    allowed = app.VERIFIED_AIHORDE_MODELS[0]
+
+    async def fake_list_models(credential=None):
+        return [
+            {
+                "id": allowed,
+                "workers": 4,
+                "context_length": 8192,
+                "top_provider": {"max_completion_tokens": 2048},
+            },
+            {"id": "unlisted/private-model", "workers": 99},
+        ]
+
+    async def fake_list_model_status():
+        return [{"name": allowed, "count": 4}]
+
+    monkeypatch.setattr(adapter, "list_models", fake_list_models)
+    monkeypatch.setattr(
+        adapter.transport, "list_model_status", fake_list_model_status
+    )
+    app.handle_line("/model refresh")
+
+    assert app.aihorde_refresh_status == "Berhasil"
+    assert app.aihorde_refresh_success_at is not None
+    assert app.aihorde_model_metadata == {
+        allowed: {
+            "workers": 4,
+            "context_length": 8192,
+            "max_completion_tokens": 2048,
+        }
+    }
+    assert any("berhasil" in line.lower() for line in output)
+
+
+def test_aihorde_failed_refresh_preserves_previous_snapshot(
+    tmp_path, monkeypatch
+):
+    app, output = make_app(tmp_path)
+    app.handle_line("/provider select aihorde")
+    adapter = app.engine.provider_registry.get("aihorde")
+
+    previous = {app.VERIFIED_AIHORDE_MODELS[0]: {"workers": 3}}
+    app.aihorde_model_metadata = previous.copy()
+
+    async def failed_list_models(credential=None):
+        raise RuntimeError("simulated network failure")
+
+    monkeypatch.setattr(adapter, "list_models", failed_list_models)
+    app.handle_line("/model refresh")
+
+    assert app.aihorde_refresh_status == "Gagal"
+    assert app.aihorde_model_metadata == previous
+    assert app.aihorde_refresh_attempted_at is not None
+    assert any("gagal" in line.lower() for line in output)
+
+
+def test_aihorde_api_key_refresh_rejects_locked_vault(
+    tmp_path, monkeypatch
+):
+    app, output = make_app(tmp_path)
+    app.handle_line("/provider select aihorde")
+    adapter = app.engine.provider_registry.get("aihorde")
+    adapter.auth_mode = "api_key"
+    called = []
+
+    async def should_not_be_called(credential=None):
+        called.append(credential)
+        return []
+
+    monkeypatch.setattr(adapter, "list_models", should_not_be_called)
+    app.handle_line("/model refresh")
+
+    assert app.vault.is_unlocked is False
+    assert called == []
+    assert app.aihorde_refresh_status == "Gagal"
+    assert any("gagal" in line.lower() for line in output)
+
+
+def test_aihorde_model_list_always_shows_all_13_models(tmp_path):
+    app, output = make_app(tmp_path)
+    app.handle_line("/provider select aihorde")
+    app.aihorde_model_metadata = {
+        app.VERIFIED_AIHORDE_MODELS[0]: {"workers": 2},
+        app.VERIFIED_AIHORDE_MODELS[1]: {"workers": 0},
+    }
+
+    app.handle_line("/model list")
+    rendered = "\n".join(output)
+
+    for model in app.VERIFIED_AIHORDE_MODELS:
+        assert model in rendered
+
+    assert "Available (2)" in rendered
+    assert "No Worker (0)" in rendered
+    assert "Unknown" in rendered
+    assert len(app.VERIFIED_AIHORDE_MODELS) == 13
+    assert app.vault.is_unlocked is False
+
+
+def test_aihorde_refresh_does_not_expose_raw_exception(tmp_path, monkeypatch):
+    app, output = make_app(tmp_path)
+    app.handle_line("/provider select aihorde")
+    adapter = app.engine.provider_registry.get("aihorde")
+
+    async def failed_list_models(credential=None):
+        raise RuntimeError("SECRET_TOKEN_DO_NOT_DISPLAY")
+
+    monkeypatch.setattr(adapter, "list_models", failed_list_models)
+    app.handle_line("/model refresh")
+
+    rendered = "\n".join(output)
+    assert "SECRET_TOKEN_DO_NOT_DISPLAY" not in rendered
+    assert "Gangguan jaringan atau respons provider." in rendered
+    assert app.aihorde_refresh_status == "Gagal"
+
+
+def test_copy_without_previous_response_reports_no_answer(tmp_path):
+    app, output = make_app(tmp_path)
+
+    app.handle_line("/copy")
+
+    assert output == ["Belum ada jawaban AI untuk disalin."]
+
+
+def test_copy_sends_only_last_response_to_clipboard(tmp_path, monkeypatch):
+    app, output = make_app(tmp_path)
+    copied = {}
+
+    def fake_run(args, **kwargs):
+        copied["args"] = args
+        copied["input"] = kwargs["input"]
+        return type("Result", (), {"returncode": 0})()
+
+    monkeypatch.setattr("cyhoedduss.app.subprocess.run", fake_run)
+    app._last_response_content = "Paragraf satu.\\n\\nParagraf dua."
+
+    app.handle_line("/copy")
+
+    assert copied["args"] == ["termux-clipboard-set"]
+    assert copied["input"] == "Paragraf satu.\\n\\nParagraf dua."
+    assert output == ["Jawaban AI terakhir berhasil disalin."]
+
+
+def test_copy_reports_missing_clipboard_command(tmp_path, monkeypatch):
+    app, output = make_app(tmp_path)
+
+    def missing_command(*args, **kwargs):
+        raise FileNotFoundError()
+
+    monkeypatch.setattr("cyhoedduss.app.subprocess.run", missing_command)
+    app._last_response_content = "Jawaban uji"
+
+    app.handle_line("/copy")
+
+    assert len(output) == 1
+    assert "termux-api" in output[0]
+
+
+def test_zai_is_registered_with_persona_and_verified_catalog(tmp_path):
+    app, _ = make_app(tmp_path)
+    providers = app.engine.list_providers()
+
+    assert "zai" in providers
+    assert app.engine.permission_manager.is_allowed("zai", "persona")
+    assert app.VERIFIED_ZAI_MODELS == (
+        "glm-4.5-flash",
+        "glm-4.7-flash",
+    )
+
+
+def test_zai_model_menu_hides_evaluation_status(tmp_path):
+    app, output = make_app(tmp_path, lines=("1",))
+    app._select_provider("zai")
+    app._menu_model()
+
+    rendered = "\\n".join(output)
+    assert app.selected_model == "glm-4.5-flash"
+    assert "Pilih model Z.ai:" in rendered
+    assert "glm-4.5-flash" in rendered
+    assert "glm-4.7-flash" in rendered
+    assert "EVALUASI AWAL LULUS" not in rendered
+    assert "MENUNGGU RETEST API" not in rendered
+
+
+def test_zai_rejects_unregistered_model(tmp_path):
+    app, _ = make_app(tmp_path)
+    app._select_provider("zai")
+
+    with pytest.raises(ValidationError, match="belum diverifikasi"):
+        app._select_model("glm-model-not-registered")
+
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "model"),
+    [
+        ("groq", "openai/gpt-oss-20b"),
+        ("zai", "glm-4.5-flash"),
+    ],
+)
+def test_groq_zai_availability_probe_uses_authenticated_chat(
+    tmp_path, monkeypatch, provider_id, model
+):
+    app, _ = make_app(tmp_path)
+    app.vault.is_unlocked = True
+    monkeypatch.setattr(
+        app.vault, "get", lambda requested_provider: "test-credential"
+    )
+
+    from types import SimpleNamespace
+
+    adapter = app.engine.provider_registry.get(provider_id)
+    captured = {}
+
+    if provider_id == "zai":
+        async def fake_send_authenticated(request, credential):
+            captured["request"] = request
+            captured["credential"] = credential
+            return SimpleNamespace(
+                provider="zai",
+                model=request.model,
+                content="OK",
+            )
+
+        monkeypatch.setattr(
+            adapter, "send_authenticated", fake_send_authenticated
+        )
+    else:
+        async def fake_create_chat_completion(
+            payload, credential, *, timeout=None
+        ):
+            captured["payload"] = payload
+            captured["credential"] = credential
+            captured["timeout"] = timeout
+            return {
+                "id": "availability-probe",
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "OK",
+                    }
+                }],
+            }
+
+        monkeypatch.setattr(
+            adapter.transport,
+            "create_chat_completion",
+            fake_create_chat_completion,
+        )
+
+    available, diagnostic = app._probe_model_availability(provider_id, model)
+
+    assert available is True
+    assert diagnostic == "confirmed"
+    assert captured["credential"] == "test-credential"
+
+    if provider_id == "zai":
+        assert captured["request"].model == model
+        assert captured["request"].message == "Reply with OK."
+    else:
+        assert captured["payload"]["model"] == model
+        assert captured["payload"]["max_tokens"] == 64
+        assert captured["timeout"] is None
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "model"),
+    [
+        ("groq", "openai/gpt-oss-20b"),
+        ("zai", "glm-4.5-flash"),
+    ],
+)
+def test_groq_zai_availability_probe_classifies_model_rejection(
+    tmp_path, monkeypatch, provider_id, model
+):
+    app, _ = make_app(tmp_path)
+    app.vault.is_unlocked = True
+    monkeypatch.setattr(
+        app.vault, "get", lambda requested_provider: "test-credential"
+    )
+
+    adapter = app.engine.provider_registry.get(provider_id)
+
+    if provider_id == "zai":
+        async def reject_model(request, credential):
+            raise ProviderError("Z.ai chat request failed.")
+
+        monkeypatch.setattr(
+            adapter, "send_authenticated", reject_model
+        )
+        expected_diagnostic = "provider_error"
+    else:
+        async def reject_model(payload, credential, *, timeout=None):
+            raise ProviderHTTPError("Model rejected", 404)
+
+        monkeypatch.setattr(
+            adapter.transport,
+            "create_chat_completion",
+            reject_model,
+        )
+        expected_diagnostic = "provider_rejected"
+
+    available, diagnostic = app._probe_model_availability(provider_id, model)
+
+    assert available is False
+    assert diagnostic == expected_diagnostic
+
+
+def test_vault_add_remove_cloudflare_without_provider_registration(
+    tmp_path,
+):
+    phrase = "correct horse battery staple"
+    account_id = "d" * 32
+    api_token = "fake-cloudflare-app-token"
+    secret_values = iter([
+        phrase,
+        account_id,
+        api_token,
+        phrase,
+    ])
+
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    vault.initialize(phrase, phrase)
+    engine = CoreEngine(vault_session_manager=vault)
+    output = []
+
+    app = NexusApplication(
+        input_fn=lambda prompt: "",
+        secret_fn=lambda prompt: next(secret_values),
+        output=output.append,
+        engine=engine,
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        color=False,
+    )
+
+    app.handle_line("/vault add cloudflare")
+    assert vault.get_cloudflare_credentials() == {
+        "account_id": account_id,
+        "api_token": api_token,
+    }
+
+    rendered = "\n".join(output)
+    assert account_id not in rendered
+    assert api_token not in rendered
+
+    app.handle_line("/vault remove cloudflare")
+    assert vault.get_cloudflare_credentials() is None
+
+
+def test_cloudflare_availability_probe_uses_dedicated_vault_credentials(
+    tmp_path, monkeypatch
+):
+    app, _ = make_app(tmp_path)
+    app.vault.is_unlocked = True
+
+    credentials = {
+        "account_id": "a" * 32,
+        "api_token": "test-cloudflare-token",
+    }
+    monkeypatch.setattr(
+        app.vault,
+        "get_cloudflare_credentials",
+        lambda: credentials,
+        raising=False,
+    )
+
+    adapter = app.engine.provider_registry.get("cloudflare")
+    model = app.VERIFIED_CLOUDFLARE_MODELS[0]
+    captured = {}
+
+    async def fake_send_authenticated(request, supplied_credentials):
+        captured["request"] = request
+        captured["credentials"] = supplied_credentials
+        return SimpleNamespace(
+            content="OK",
+            provider="cloudflare",
+            model=model,
+        )
+
+    monkeypatch.setattr(
+        adapter, "send_authenticated", fake_send_authenticated
+    )
+
+    available, diagnostic = app._probe_model_availability(
+        "cloudflare", model
+    )
+
+    assert captured, (
+        f"send_authenticated tidak terpanggil; diagnostic={diagnostic}"
+    )
+    assert available is True, f"Probe diagnostic: {diagnostic}"
+    assert diagnostic == "confirmed"
+    assert captured["request"].model == model
+    assert captured["request"].message == "Reply with OK."
+    assert captured["credentials"] == credentials
+
+
+def test_cloudflare_model_menu_refreshes_and_renders_statuses(
+    tmp_path, monkeypatch
+):
+    app, output = make_app(tmp_path, lines=("r", "0"))
+    app.selected_provider = "cloudflare"
+
+    probed = []
+
+    def fake_probe(provider_id, model):
+        probed.append((provider_id, model))
+        return True, "confirmed"
+
+    monkeypatch.setattr(
+        app, "_probe_model_availability", fake_probe
+    )
+
+    app._menu_model()
+
+    assert probed == [
+        ("cloudflare", model)
+        for model in app.VERIFIED_CLOUDFLARE_MODELS
+    ]
+
+    rendered = "\\n".join(output)
+    assert "BELUM DIUJI" in rendered
+    assert "TERSEDIA" in rendered
+    assert "Refresh ketersediaan model" in rendered

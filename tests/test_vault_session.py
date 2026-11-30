@@ -143,3 +143,27 @@ def test_locked_session_rejects_credential_access(tmp_path):
 
     with pytest.raises(CredentialError):
         manager.set("example", "fake-key")
+
+
+def test_cloudflare_credentials_session_round_trip(tmp_path):
+    path = tmp_path / "vault.json"
+    manager = VaultSessionManager(path)
+    manager.initialize(PASSPHRASE, PASSPHRASE)
+
+    account_id = "c" * 32
+    api_token = "fake-cloudflare-session-token"
+    manager.set_cloudflare_credentials(account_id, api_token)
+
+    assert manager.get_cloudflare_credentials() == {
+        "account_id": account_id,
+        "api_token": api_token,
+    }
+
+    manager.close()
+
+    reopened = VaultSessionManager(path)
+    reopened.unlock(PASSPHRASE)
+    assert reopened.get_cloudflare_credentials() == {
+        "account_id": account_id,
+        "api_token": api_token,
+    }

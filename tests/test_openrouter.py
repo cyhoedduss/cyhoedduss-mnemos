@@ -269,6 +269,7 @@ def test_openrouter_transport_sanitizes_http_error():
                 "private-secret",
             )
         )
+    assert "HTTP status 401" in str(error.value)
     assert "private-secret" not in str(error.value)
 
 

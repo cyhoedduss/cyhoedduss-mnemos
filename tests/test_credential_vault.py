@@ -612,3 +612,68 @@ def test_operations_rejected_after_close(tmp_path, operation):
 
     with pytest.raises(CredentialError, match="closed"):
         operation(vault)
+
+
+def test_cloudflare_credentials_are_encrypted_and_persist(tmp_path):
+    path = tmp_path / "vault.json"
+    account_id = "a" * 32
+    api_token = "fake-cloudflare-token-for-test"
+
+    vault = CredentialVault(path, PASSPHRASE)
+    vault.set_cloudflare_credentials(account_id, api_token)
+
+    raw_file = path.read_text(encoding="utf-8")
+    assert account_id not in raw_file
+    assert api_token not in raw_file
+
+    reopened = CredentialVault(path, PASSPHRASE)
+    assert reopened.get_cloudflare_credentials() == {
+        "account_id": account_id,
+        "api_token": api_token,
+    }
+    assert reopened.list_providers() == ["cloudflare"]
+
+
+def test_cloudflare_credentials_reject_invalid_account_id(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+
+    with pytest.raises(CredentialError):
+        vault.set_cloudflare_credentials(
+            "not-an-account-id", "fake-token"
+        )
+
+    assert vault.get_cloudflare_credentials() is None
+
+
+def test_cloudflare_credentials_reject_invalid_token(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+
+    with pytest.raises(CredentialError):
+        vault.set_cloudflare_credentials("a" * 32, "")
+
+    assert vault.get_cloudflare_credentials() is None
+
+
+def test_cloudflare_invalid_update_preserves_existing_credentials(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+    original = {
+        "account_id": "b" * 32,
+        "api_token": "original-fake-token",
+    }
+    vault.set_cloudflare_credentials(
+        original["account_id"], original["api_token"]
+    )
+
+    with pytest.raises(CredentialError):
+        vault.set_cloudflare_credentials("invalid", "replacement-token")
+
+    assert vault.get_cloudflare_credentials() == original
+
+
+def test_cloudflare_generic_set_is_rejected(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+
+    with pytest.raises(CredentialError):
+        vault.set("cloudflare", "single-api-key")
+
+    assert vault.get_cloudflare_credentials() is None

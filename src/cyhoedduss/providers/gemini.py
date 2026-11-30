@@ -159,6 +159,48 @@ class GeminiProviderAdapter(CompatibleProviderAdapter):
         finally:
             _ACTIVE_MODEL.reset(token)
 
+    async def probe_authenticated(
+        self,
+        request: ProviderRequest,
+        credential: str,
+    ) -> ProviderResponse:
+        """Probe Gemini chat while preserving native transport errors."""
+        if not isinstance(request, ProviderRequest):
+            raise ProviderError("Invalid provider request.")
+        request.validate()
+
+        if not isinstance(credential, str) or not credential:
+            raise ProviderError("Gemini credentials are unavailable.")
+
+        token = _ACTIVE_MODEL.set(request.model)
+        try:
+            translated = self.compatibility.encode_request(request)
+            if not isinstance(translated, Mapping):
+                raise ProviderError("Invalid translated request.")
+
+            payload = dict(translated)
+            payload["generationConfig"] = {"maxOutputTokens": 64}
+
+            raw = await self._send_authenticated_payload(
+                payload, credential
+            )
+            if not isinstance(raw, Mapping):
+                raise ProviderError("Invalid Gemini response payload.")
+
+            response = self.compatibility.decode_response(raw, request)
+            if not isinstance(response, ProviderResponse):
+                raise ProviderError("Invalid Gemini normalized response.")
+
+            if response.provider.strip().lower() != "gemini":
+                raise ProviderError("Gemini provider identity mismatch.")
+
+            if response.model != request.model:
+                raise ProviderError("Gemini model identity mismatch.")
+
+            return response
+        finally:
+            _ACTIVE_MODEL.reset(token)
+
     async def stream_authenticated(
         self,
         request: ProviderRequest,

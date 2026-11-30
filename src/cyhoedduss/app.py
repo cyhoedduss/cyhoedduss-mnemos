@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from .commands import CommandProcessor
 from .config import ConfigManager
 from .core import CoreEngine
-from .errors import CyhoeddussError, ProviderError, ValidationError
+from .errors import CyhoeddussError, ProviderError, ProviderHTTPError, ValidationError
 from .models import ProviderRequest
 from .persona.manager import PersonaManager
 from .history.manager import HistoryManager, SessionManager
@@ -21,6 +21,10 @@ from .history.encryption import HistoryCipher
 from .storage.database import SQLiteDatabase
 from .providers.gemini import GeminiProviderAdapter
 from .providers.groq import GroqProviderAdapter
+from .providers.zai import ZaiProviderAdapter
+from .providers.openrouter import OpenRouterProviderAdapter
+from .providers.aihorde import AIHordeProviderAdapter
+from .providers.cloudflare import CloudflareProviderAdapter
 from .vault_session import VaultSessionManager
 
 
@@ -42,12 +46,39 @@ class NexusApplication:
         "openai/gpt-oss-120b",
         "qwen/qwen3.8-27b",
     )
+    VERIFIED_ZAI_MODELS = (
+        "glm-4.5-flash",
+        "glm-4.7-flash",
+    )
+    VERIFIED_AIHORDE_MODELS = (
+        "koboldcpp/Inkling-2-Mini",
+        "koboldcpp/debug-Vesper-26B-A4B-Nocturne.i1-Q4_K_M_hb16",
+        "Qwen/Qwen3.8-Flash-Next",
+        "koboldcpp/debug-gemma-4-E2B-Queen-it-qat-q4_0-unquantized.i1-Q4_K_M",
+        "llamacpp/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive",
+        "koboldcpp/Qwen3-14B",
+        "koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic",
+        "Qwen/Qwen3.8-27B",
+        "koboldcpp/L3-8B-Stheno-v3.2-Q5_K_M",
+        "koboldcpp/Pantheon-Proto-RP-1.8-30B-A3B",
+        "koboldcpp/Qwen3.6-35B-A3B",
+        "koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic",
+        "koboldcpp/Llama-3.2-3B-Instruct",
+    )
+
+    VERIFIED_CLOUDFLARE_MODELS = (
+        "@cf/zai-org/glm-4.7-flash",
+        "@cf/google/gemma-4-26b-a4b-it",
+    )
 
     @classmethod
     def _verified_models_for(cls, provider_id):
         return {
             "gemini": cls.VERIFIED_GEMINI_MODELS,
             "groq": cls.VERIFIED_GROQ_MODELS,
+            "zai": cls.VERIFIED_ZAI_MODELS,
+            "aihorde": cls.VERIFIED_AIHORDE_MODELS,
+            "cloudflare": cls.VERIFIED_CLOUDFLARE_MODELS,
         }.get(provider_id)
 
     def __init__(
@@ -96,12 +127,17 @@ class NexusApplication:
         )
         self._active_conversation_id = None
         self._active_conversation_provider = None
+        self._last_response_content = None
         self.commands = CommandProcessor()
         self.selected_provider = None
         self.selected_model = self.config.get("default_model")
         self.running = True
         self.connection_status = "OFFLINE"
         self.connection_detail = "Belum terhubung"
+        self.aihorde_model_metadata = {}
+        self.aihorde_refresh_status = "Belum diperiksa"
+        self.aihorde_refresh_attempted_at = None
+        self.aihorde_refresh_success_at = None
         self.connected_provider = None
         self.connected_model = None
         self.color = (
@@ -120,9 +156,17 @@ class NexusApplication:
             self.engine.register_provider(GeminiProviderAdapter())
         if "groq" not in self.engine.list_providers():
             self.engine.register_provider(GroqProviderAdapter())
+        if "zai" not in self.engine.list_providers():
+            self.engine.register_provider(ZaiProviderAdapter())
+        if "openrouter" not in self.engine.list_providers():
+            self.engine.register_provider(OpenRouterProviderAdapter())
+        if "aihorde" not in self.engine.list_providers():
+            self.engine.register_provider(AIHordeProviderAdapter())
+        if "cloudflare" not in self.engine.list_providers():
+            self.engine.register_provider(CloudflareProviderAdapter())
 
         # Aktifkan System Persona hanya untuk provider aktif NEXUS.
-        for provider_id in ("gemini", "groq"):
+        for provider_id in ("gemini", "groq", "aihorde", "zai", "cloudflare"):
             self.engine.permission_manager.set_permission(
                 provider_id, "persona", True
             )
@@ -312,6 +356,16 @@ class NexusApplication:
             sys.stdout.write("\033[2J\033[H")
             sys.stdout.flush()
 
+    def _refresh_menu_screen(self):
+        self._clear_screen()
+        self.render_header()
+
+    def _pause_menu_result(self):
+        try:
+            self.input_fn("Tekan Enter untuk kembali ke menu...")
+        except (EOFError, KeyboardInterrupt, StopIteration):
+            pass
+
     def _show_main_menu(self):
         self.output("")
         self.output("Selamat datang!")
@@ -337,6 +391,7 @@ class NexusApplication:
         self.output("0. Keluar")
 
     def _menu_provider(self):
+        self._refresh_menu_screen()
         providers = self.engine.list_providers()
         self.output("Pilih provider:")
         for index, provider in enumerate(providers, 1):
@@ -347,30 +402,295 @@ class NexusApplication:
             return
         if not choice.isdigit() or not 1 <= int(choice) <= len(providers):
             raise ValidationError("Nomor provider tidak valid.")
+        self._refresh_menu_screen()
         self._select_provider(providers[int(choice) - 1])
-        self._menu_model()
+
+        if self.selected_provider == "aihorde":
+            self._menu_aihorde()
+        else:
+            self._menu_model()
+
+    def _menu_aihorde(self):
+        while self.running:
+            self._refresh_menu_screen()
+            adapter = self.engine.provider_registry.get("aihorde")
+            auth_mode = getattr(adapter, "auth_mode", "anonymous")
+
+            self.output("")
+            self.output("Pengaturan Provider AI Horde")
+            self.output(
+                "Mode autentikasi: "
+                + ("API Key (Vault)" if auth_mode == "api_key" else "Anonymous")
+            )
+            self.output(f"Status katalog: {self.aihorde_refresh_status}")
+            self.output(
+                "Percobaan terakhir: "
+                f"{self.aihorde_refresh_attempted_at or 'Belum ada'}"
+            )
+            self.output(
+                "Refresh berhasil terakhir: "
+                f"{self.aihorde_refresh_success_at or 'Belum ada'}"
+            )
+
+            if auth_mode == "api_key" and not self.vault.is_unlocked:
+                self.output("Vault terkunci. Buka Vault sebelum refresh.")
+
+            self.output("1. Gunakan Anonymous")
+            self.output("2. Gunakan API Key dari Vault")
+            self.output("3. Refresh katalog model")
+            self.output("4. Pilih model terverifikasi")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("AI Horde > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return
+
+            if choice == "0":
+                return
+            elif choice == "4":
+                self._menu_model()
+                continue
+            else:
+                self._refresh_menu_screen()
+                if choice == "1":
+                    self.handle_line("/provider auth anonymous")
+                elif choice == "2":
+                    self.handle_line("/provider auth api_key")
+                elif choice == "3":
+                    self.handle_line("/model refresh")
+                else:
+                    self.output("Pilihan tidak valid.")
+                self._pause_menu_result()
+
+    def _probe_model_availability(self, provider_id, model):
+        """Probe one model through its authenticated chat endpoint."""
+        if not self.vault.is_unlocked:
+            return False, "credentials"
+
+        try:
+            if provider_id == "cloudflare":
+                getter = getattr(
+                    self.vault, "get_cloudflare_credentials", None
+                )
+                if not callable(getter):
+                    return False, "credentials"
+                credential = getter()
+                if (
+                    not isinstance(credential, dict)
+                    or set(credential) != {"account_id", "api_token"}
+                    or not isinstance(credential.get("account_id"), str)
+                    or not credential["account_id"]
+                    or not isinstance(credential.get("api_token"), str)
+                    or not credential["api_token"]
+                ):
+                    return False, "credentials"
+            else:
+                credential = self.vault.get(provider_id)
+        except Exception:
+            return False, "credentials"
+
+        if provider_id != "cloudflare":
+            if not isinstance(credential, str) or not credential:
+                return False, "credentials"
+
+        try:
+            adapter = self.engine.provider_registry.get(provider_id)
+            if adapter is None:
+                return False, "provider_error"
+
+            request = ProviderRequest(
+                message="Reply with OK.",
+                model=model,
+            )
+
+            async def perform_probe():
+                if provider_id == "gemini":
+                    response = await adapter.probe_authenticated(
+                        request, credential
+                    )
+                elif provider_id in ("zai", "cloudflare"):
+                    response = await adapter.send_authenticated(
+                        request, credential
+                    )
+                else:
+                    payload = dict(
+                        adapter.compatibility.encode_request(request)
+                    )
+                    payload["max_tokens"] = 64
+                    raw = await adapter.transport.create_chat_completion(
+                        payload, credential
+                    )
+                    response = adapter.compatibility.decode_response(
+                        raw, request
+                    )
+
+                if not isinstance(response.content, str):
+                    return False
+                if not response.content.strip():
+                    return False
+                if response.provider.strip().lower() != provider_id:
+                    return False
+                if response.model.strip() != model:
+                    return False
+                return True
+
+            probe_timeout = (
+                45 if provider_id in ("zai", "cloudflare") else 12
+            )
+            confirmed = asyncio.run(
+                asyncio.wait_for(
+                    perform_probe(),
+                    timeout=probe_timeout,
+                )
+            )
+            return (True, "confirmed") if confirmed else (False, "invalid_response")
+
+        except ProviderHTTPError as exc:
+            if exc.status_code == 404:
+                return False, "provider_rejected"
+            if exc.status_code in (401, 403):
+                return False, "credentials"
+            if exc.status_code == 429:
+                return False, "rate_limited"
+            if 500 <= exc.status_code <= 599:
+                return False, "server_error"
+            return False, "provider_error"
+        except asyncio.TimeoutError:
+            return False, "network_or_timeout"
+        except ProviderError:
+            return False, "provider_error"
+        except Exception:
+            return False, "network_or_timeout"
 
     def _menu_model(self):
+        self._refresh_menu_screen()
         if not self.selected_provider:
             raise ValidationError("Pilih provider terlebih dahulu.")
 
-        if self.selected_provider in ("gemini", "groq"):
-            if self.selected_provider == "gemini":
+        provider_id = self.selected_provider
+
+        if provider_id in ("gemini", "groq", "zai"):
+            if provider_id == "gemini":
                 models = self.VERIFIED_GEMINI_MODELS
                 provider_label = "Gemini"
-            else:
+            elif provider_id == "groq":
                 models = self.VERIFIED_GROQ_MODELS
                 provider_label = "Groq"
-            self.output(f"Model {provider_label} terverifikasi:")
+            else:
+                models = self.VERIFIED_ZAI_MODELS
+                provider_label = "Z.ai"
+
+            statuses = {model: "BELUM DIUJI" for model in models}
+            diagnostics = {model: "not_tested" for model in models}
+
+            while True:
+                self._refresh_menu_screen()
+                self.output(f"Pilih model {provider_label}:")
+
+                for index, model in enumerate(models, 1):
+                    self.output(f"{index}. {model} — {statuses[model]}")
+
+                self.output("R. Refresh ketersediaan model")
+                self.output("0. Kembali")
+                choice = self.input_fn("Model > ").strip()
+
+                if choice == "0":
+                    return
+
+                if choice.lower() == "r":
+                    for model in models:
+                        available, diagnostic = self._probe_model_availability(
+                            provider_id, model
+                        )
+                        diagnostics[model] = diagnostic
+                        statuses[model] = (
+                            "TERSEDIA" if available else "BELUM TERSEDIA"
+                        )
+                    continue
+
+                if choice.isdigit() and 1 <= int(choice) <= len(models):
+                    selected = models[int(choice) - 1]
+                    self._refresh_menu_screen()
+                    self._select_model(selected)
+                    self._pause_menu_result()
+                    return
+
+                continue
+
+        if provider_id == "cloudflare":
+            models = self.VERIFIED_CLOUDFLARE_MODELS
+            statuses = {model: "BELUM DIUJI" for model in models}
+            diagnostics = {model: "not_tested" for model in models}
+
+            while True:
+                self._refresh_menu_screen()
+                self.output("Pilih model Cloudflare Workers AI:")
+
+                for index, model in enumerate(models, 1):
+                    self.output(f"{index}. {model} — {statuses[model]}")
+
+                self.output("R. Refresh ketersediaan model")
+                self.output("0. Kembali")
+                choice = self.input_fn("Model > ").strip()
+
+                if choice == "0":
+                    return
+
+                if choice.lower() == "r":
+                    for model in models:
+                        available, diagnostic = (
+                            self._probe_model_availability(
+                                provider_id, model
+                            )
+                        )
+                        diagnostics[model] = diagnostic
+                        statuses[model] = (
+                            "TERSEDIA" if available else "BELUM TERSEDIA"
+                        )
+                    continue
+
+                if choice.isdigit() and 1 <= int(choice) <= len(models):
+                    selected = models[int(choice) - 1]
+                    self._refresh_menu_screen()
+                    self._select_model(selected)
+                    self._pause_menu_result()
+                    return
+
+                continue
+
+        if provider_id == "aihorde":
+            models = self.VERIFIED_AIHORDE_MODELS
+            provider_label = "AI Horde"
+            self.output(f"Pilih model {provider_label}:")
+
             for index, model in enumerate(models, 1):
-                self.output(f"{index}. {model}")
+                info = self.aihorde_model_metadata.get(model, {})
+                workers = info.get("workers")
+
+                if (
+                    isinstance(workers, int)
+                    and not isinstance(workers, bool)
+                ):
+                    status = (
+                        f"ADA WORKER ({workers})"
+                        if workers > 0
+                        else "TIDAK ADA WORKER (0)"
+                    )
+                else:
+                    status = "STATUS TIDAK DIKETAHUI"
+                self.output(f"{index}. {model} — {status}")
+
             self.output("0. Kembali")
             choice = self.input_fn("Model > ").strip()
             if choice == "0":
                 return
             if choice.isdigit() and 1 <= int(choice) <= len(models):
                 choice = models[int(choice) - 1]
+            self._refresh_menu_screen()
             self._select_model(choice)
+            self._pause_menu_result()
             return
 
         self.output(
@@ -379,18 +699,22 @@ class NexusApplication:
         )
         model = self.input_fn("ID model (0 untuk kembali) > ").strip()
         if model and model != "0":
+            self._refresh_menu_screen()
             self._select_model(model)
+            self._pause_menu_result()
+
 
     def _menu_vault(self):
         while self.running:
+            self._refresh_menu_screen()
             self.output("")
             self.output("Pengelolaan Credential Vault")
             self.output("1. Status Vault")
             self.output("2. Buat Vault")
             self.output("3. Buka Vault")
             self.output("4. Kunci Vault")
-            self.output("5. Simpan API key")
-            self.output("6. Hapus API key")
+            self.output("5. Simpan kredensial provider")
+            self.output("6. Hapus kredensial provider")
             self.output("7. Daftar credential")
             self.output("0. Kembali")
 
@@ -402,6 +726,8 @@ class NexusApplication:
 
             if choice == "0":
                 return
+
+            self._refresh_menu_screen()
 
             actions = {
                 "1": ("status",),
@@ -415,7 +741,10 @@ class NexusApplication:
                 if choice in actions:
                     self._vault_command(*actions[choice])
                 elif choice in ("5", "6"):
+                    self._refresh_menu_screen()
                     providers = self.engine.list_providers()
+                    if "cloudflare" not in providers:
+                        providers.append("cloudflare")
                     self.output("Pilih provider:")
                     for index, provider in enumerate(providers, 1):
                         self.output(f"{index}. {provider}")
@@ -437,6 +766,8 @@ class NexusApplication:
                     self.output("Pilihan tidak dikenal. Masukkan angka 0 sampai 7.")
             except (CyhoeddussError, ValueError) as exc:
                 self.output(f"Error: {exc}")
+
+            self._pause_menu_result()
 
     def _conversation(self):
         if not self.selected_provider:
@@ -515,10 +846,14 @@ class NexusApplication:
     def _help(self):
         self.output("Perintah NEXUS Testing:")
         self.output("  /help                 Tampilkan bantuan")
+        self.output("  /copy                 Salin jawaban AI terakhir")
         self.output("  /status               Periksa status aktual")
         self.output("  /provider list        Daftar provider tersedia")
         self.output("  /provider select ID   Pilih provider")
+        self.output("  /provider auth anonymous  Gunakan AI Horde anonim")
+        self.output("  /provider auth api_key    Gunakan API key dari Vault")
         self.output("  /model list           Daftar model provider terverifikasi")
+        self.output("  /model refresh        Perbarui status katalog AI Horde")
         self.output("  /model select NAMA    Pilih model")
         self.output("  /history list         Daftar sesi lokal")
         self.output("  /history show ID      Lihat isi sesi")
@@ -553,12 +888,21 @@ class NexusApplication:
                 self.selected_provider
             )
             needs_key = getattr(adapter, "requires_credentials", False)
+            if self.selected_provider == "aihorde":
+                auth_mode = getattr(adapter, "auth_mode", "anonymous")
+                self.output(
+                    "  Mode autentikasi  : "
+                    + ("API key" if auth_mode == "api_key" else "Anonim")
+                )
             self.output(
                 "  Autentikasi        : "
                 + ("Diperlukan" if needs_key else "Tidak diperlukan")
             )
             if needs_key and self.vault.is_unlocked:
-                present = bool(self.vault.get(self.selected_provider))
+                if self.selected_provider == "cloudflare":
+                    present = bool(self.vault.get_cloudflare_credentials())
+                else:
+                    present = bool(self.vault.get(self.selected_provider))
                 self.output(
                     "  Kredensial         : "
                     + ("Tersedia" if present else "Belum tersedia")
@@ -609,11 +953,166 @@ class NexusApplication:
             )
 
         self.output(
-            f"Model {self.selected_provider.upper()} terverifikasi:"
+            "Model ZAI terdaftar (status evaluasi):"
+            if self.selected_provider == "zai"
+            else f"Model {self.selected_provider.upper()} terverifikasi:"
         )
         for model_id in models:
             self.output(f"  {model_id}")
+
+            if self.selected_provider == "aihorde":
+                info = self.aihorde_model_metadata.get(model_id, {})
+                workers = info.get("workers")
+                if workers is None:
+                    worker_status = "Unknown"
+                elif workers > 0:
+                    worker_status = "Available"
+                else:
+                    worker_status = "No Worker"
+
+                self.output(
+                    f"    Worker: {worker_status}"
+                    + (f" ({workers})" if workers is not None else "")
+                )
+
+                if "context_length" in info:
+                    self.output(
+                        f"    Context length: {info['context_length']}"
+                    )
+                if "max_completion_tokens" in info:
+                    self.output(
+                        "    Max output: "
+                        f"{info['max_completion_tokens']}"
+                    )
+
+        if self.selected_provider == "aihorde":
+            self.output(
+                f"Status refresh: {self.aihorde_refresh_status}"
+            )
+            self.output(
+                "Pemeriksaan terakhir: "
+                f"{self.aihorde_refresh_attempted_at or 'Belum ada'}"
+            )
+            self.output(
+                "Refresh berhasil terakhir: "
+                f"{self.aihorde_refresh_success_at or 'Belum ada'}"
+            )
+
         self.output("Pilih dengan: /model select NAMA_MODEL")
+
+    def _refresh_aihorde_models(self):
+        if self.selected_provider != "aihorde":
+            raise ValidationError(
+                "Perintah ini hanya tersedia untuk provider AI Horde."
+            )
+
+        timestamp = time.strftime(
+            "%Y-%m-%d %H:%M:%S UTC", time.gmtime()
+        )
+        self.aihorde_refresh_attempted_at = timestamp
+
+        try:
+            adapter = self.engine.provider_registry.get("aihorde")
+            credential = None
+
+            if getattr(adapter, "auth_mode", "anonymous") == "api_key":
+                if not self.vault.is_unlocked:
+                    raise ProviderError("Vault terkunci.")
+                credential = self.vault.get("aihorde")
+                if not isinstance(credential, str) or not credential:
+                    raise ProviderError(
+                        "API key AI Horde tidak tersedia di Vault."
+                    )
+
+            data = asyncio.run(adapter.list_models(credential))
+
+            if not isinstance(data, list):
+                raise ProviderError("Katalog AI Horde tidak valid.")
+
+            metadata = {}
+            for item in data:
+                if not isinstance(item, Mapping):
+                    continue
+
+                model_id = item.get("id")
+                if model_id not in self.VERIFIED_AIHORDE_MODELS:
+                    continue
+
+                entry = {}
+
+                context_length = item.get("context_length")
+                if (
+                    isinstance(context_length, int)
+                    and not isinstance(context_length, bool)
+                    and context_length >= 0
+                ):
+                    entry["context_length"] = context_length
+
+                top_provider = item.get("top_provider")
+                if isinstance(top_provider, Mapping):
+                    max_output = top_provider.get(
+                        "max_completion_tokens"
+                    )
+                    if (
+                        isinstance(max_output, int)
+                        and not isinstance(max_output, bool)
+                        and max_output >= 0
+                    ):
+                        entry["max_completion_tokens"] = max_output
+
+                metadata[model_id] = entry
+
+            # Worker counts come from the official AI Horde status API.
+            try:
+                status_data = asyncio.run(adapter.transport.list_model_status())
+            except ProviderError:
+                status_data = []
+
+            for item in status_data:
+                if not isinstance(item, Mapping):
+                    continue
+
+                model_name = item.get("name")
+                if model_name not in self.VERIFIED_AIHORDE_MODELS:
+                    continue
+
+                workers = item.get("count")
+                if (
+                    isinstance(workers, int)
+                    and not isinstance(workers, bool)
+                    and workers >= 0
+                ):
+                    status_entry = metadata.setdefault(model_name, {})
+                    status_entry["workers"] = workers
+
+                    queued = item.get("queued")
+                    if (
+                        isinstance(queued, (int, float))
+                        and not isinstance(queued, bool)
+                        and queued >= 0
+                    ):
+                        status_entry["queued"] = queued
+
+            self.aihorde_model_metadata = metadata
+            self.aihorde_refresh_success_at = timestamp
+            self.aihorde_refresh_status = "Berhasil"
+            self.output("Refresh katalog AI Horde berhasil.")
+            self.output(f"Waktu pemeriksaan: {timestamp}")
+
+        except Exception as exc:
+            self.aihorde_refresh_status = "Gagal"
+            if isinstance(exc, ValidationError):
+                reason = str(exc)
+            elif isinstance(exc, ProviderError):
+                reason = str(exc)
+            else:
+                reason = "Gangguan jaringan atau respons provider."
+
+            self.output("Refresh AI Horde gagal.")
+            self.output(f"Alasan: {reason}")
+            self.output(
+                "Snapshot sebelumnya dipertahankan jika tersedia."
+            )
 
     def _secret_input(self, prompt):
         ui = getattr(self, "_conversation_ui", None)
@@ -671,14 +1170,34 @@ class NexusApplication:
             return
 
         if action == "add":
-            self.engine.provider_registry.get(provider_id)
+            if provider_id != "cloudflare":
+                self.engine.provider_registry.get(provider_id)
+
             if not self.vault.is_unlocked:
                 phrase = self._secret_input("Passphrase Vault: ")
                 self.vault.unlock(phrase)
+
             phrase = self._secret_input(
                 "Verifikasi passphrase Vault: "
             )
             self.vault.verify_passphrase(phrase)
+
+            if provider_id == "cloudflare":
+                account_id = self._secret_input(
+                    "Cloudflare Account ID: "
+                )
+                api_token = self._secret_input(
+                    "Cloudflare API Token: "
+                )
+                self.vault.set_cloudflare_credentials(
+                    account_id, api_token
+                )
+                del account_id, api_token
+                self.output(
+                    "Kredensial Cloudflare tersimpan di Vault."
+                )
+                return
+
             credential = self._secret_input(
                 f"API key untuk {provider_id}: "
             )
@@ -688,7 +1207,8 @@ class NexusApplication:
             return
 
         if action == "remove":
-            self.engine.provider_registry.get(provider_id)
+            if provider_id != "cloudflare":
+                self.engine.provider_registry.get(provider_id)
             phrase = self._secret_input(
                 "Verifikasi passphrase Vault: "
             )
@@ -901,6 +1421,8 @@ class NexusApplication:
             self._render_connection_status()
             raise
 
+        self._last_response_content = response.content
+
         history_warning = None
         if self.history_manager is not None and not history_enabled:
             if not self.vault.is_unlocked:
@@ -1076,6 +1598,40 @@ class NexusApplication:
 
         raise ValidationError("Operasi History tidak dikenal.")
 
+    def _copy_last_response(self):
+        content = self._last_response_content
+        if not isinstance(content, str) or not content:
+            self.output("Belum ada jawaban AI untuk disalin.")
+            return
+
+        try:
+            result = subprocess.run(
+                ["termux-clipboard-set"],
+                input=content,
+                text=True,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except FileNotFoundError:
+            self.output(
+                "Clipboard belum tersedia. Pasang Termux:API "
+                "dan paket termux-api terlebih dahulu."
+            )
+            return
+        except subprocess.TimeoutExpired:
+            self.output("Penyalinan gagal: proses clipboard timeout.")
+            return
+        except OSError:
+            self.output("Penyalinan gagal: clipboard tidak dapat diakses.")
+            return
+
+        if result.returncode != 0:
+            self.output("Penyalinan gagal. Periksa layanan Termux:API.")
+            return
+
+        self.output("Jawaban AI terakhir berhasil disalin.")
+
     def handle_line(self, line):
         text = line.strip()
         if not text:
@@ -1088,7 +1644,9 @@ class NexusApplication:
         command = self.commands.parse(text)
         args = command.args
 
-        if command.name == "help":
+        if command.name == "copy":
+            self._copy_last_response()
+        elif command.name == "help":
             self._help()
         elif command.name == "status":
             self._status()
@@ -1097,11 +1655,41 @@ class NexusApplication:
         elif command.name == "provider":
             if args[0] == "list":
                 self.output(", ".join(self.engine.list_providers()))
-            else:
+            elif args[0] == "select":
                 self._select_provider(args[1])
+            elif args[0] == "auth":
+                if self.selected_provider != "aihorde":
+                    raise ValidationError(
+                        "Pengaturan autentikasi ini hanya untuk AI Horde."
+                    )
+
+                mode = args[1].lower()
+                if mode not in ("anonymous", "api_key"):
+                    raise ValidationError(
+                        "Gunakan anonymous atau api_key."
+                    )
+
+                adapter = self.engine.provider_registry.get("aihorde")
+                if adapter is None or not hasattr(adapter, "auth_mode"):
+                    raise ValidationError(
+                        "Adapter AI Horde tidak mendukung pengaturan autentikasi."
+                    )
+
+                adapter.auth_mode = mode
+                self.connection_status = "OFFLINE"
+                self.connection_detail = "Mode autentikasi AI Horde berubah"
+                self.connected_provider = None
+                self.connected_model = None
+                self.output(
+                    "Autentikasi AI Horde: "
+                    + ("API key dari Vault" if mode == "api_key"
+                       else "Anonim")
+                )
         elif command.name == "model":
             if args[0] == "list":
                 self._list_gemini_models()
+            elif args[0] == "refresh":
+                self._refresh_aihorde_models()
             else:
                 self._select_model(args[1])
         elif command.name == "vault":
@@ -1143,12 +1731,9 @@ class NexusApplication:
                         self._clear_screen()
                         self._menu_provider()
                     elif choice == "4":
-                        self._clear_screen()
+                        self._refresh_menu_screen()
                         self._status()
-                        try:
-                            self.input_fn("Tekan Enter untuk kembali ke menu...")
-                        except (EOFError, KeyboardInterrupt, StopIteration):
-                            pass
+                        self._pause_menu_result()
                     elif choice == "5":
                         self._clear_screen()
                         self._help_menu()
@@ -1159,7 +1744,9 @@ class NexusApplication:
                     elif choice:
                         self.output("Tidak ada pilihan.")
                 except (CyhoeddussError, ValueError, StopIteration) as exc:
+                    self._refresh_menu_screen()
                     self.output(f"Error: {exc}")
+                    self._pause_menu_result()
         finally:
             self.vault.close()
             self.output("CYHOEDDUSS NEXUS ditutup.")
