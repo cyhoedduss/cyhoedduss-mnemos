@@ -10,7 +10,20 @@
 - `glm-4.7-flash` tetap berstatus menunggu retest karena HTTP 429.
 - Menambahkan tes offline dan catatan audit integrasi.
 
-# Changelog
+## 2026-11-30 — Cloudflare Workers AI dan Refresh Ketersediaan Provider
+
+- Menambahkan integrasi Cloudflare Workers AI melalui Credential Vault
+  dengan kredensial khusus Account ID dan API Token.
+- Menyetujui dua model Cloudflare untuk rilis ini:
+  `@cf/zai-org/glm-4.7-flash` dan `@cf/google/gemma-4-26b-a4b-it`.
+- Mengizinkan Persona untuk provider Cloudflare; Smart Memory tetap
+  tidak diaktifkan dan tidak dikirim ke provider.
+- Menambahkan refresh ketersediaan berbasis probe chat terautentikasi
+  untuk Gemini, Groq, Z.ai, dan Cloudflare.
+- Status tersedia hanya diberikan setelah probe menghasilkan respons
+  chat yang valid; model yang belum diuji tetap berstatus belum diuji.
+- Mempertahankan OpenRouter sebagai integrasi tertunda untuk proyek
+  mendatang tanpa mengubah kode dan konfigurasinya.
 
 ## 2026-11-29 — Roadmap 2 Evaluation & Improvement Completed
 
