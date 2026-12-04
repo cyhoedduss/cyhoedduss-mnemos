@@ -49,6 +49,8 @@ class GeminiCompatibility(ProviderCompatibility):
         })
 
         payload["contents"] = contents
+        if request.web_search:
+            payload["tools"] = [{"googleSearch": {}}]
         return payload
 
     def decode_response(
@@ -118,12 +120,56 @@ class GeminiCompatibility(ProviderCompatibility):
             if any(value is not None for value in values.values()):
                 usage = TokenUsage(**values)
 
+        sources = ()
+        if request.web_search:
+            from urllib.parse import urlsplit
+
+            grounding = candidate.get('groundingMetadata')
+            chunks = (
+                grounding.get('groundingChunks', [])
+                if isinstance(grounding, Mapping) else []
+            )
+            collected = []
+            seen_urls = set()
+            if isinstance(chunks, list):
+                for chunk in chunks:
+                    if not isinstance(chunk, Mapping):
+                        continue
+                    web = chunk.get('web')
+                    if not isinstance(web, Mapping):
+                        continue
+                    uri = web.get('uri')
+                    title = web.get('title')
+                    if not isinstance(uri, str) or len(uri) > 2048:
+                        continue
+                    try:
+                        parsed = urlsplit(uri)
+                        valid = (
+                            parsed.scheme in ('http', 'https')
+                            and bool(parsed.hostname)
+                            and parsed.username is None
+                            and parsed.password is None
+                            and not any(ch.isspace() for ch in uri)
+                        )
+                    except ValueError:
+                        valid = False
+                    if not valid or uri in seen_urls:
+                        continue
+                    if not isinstance(title, str) or not title.strip():
+                        title = parsed.hostname
+                    collected.append((title.strip()[:160], uri))
+                    seen_urls.add(uri)
+                    if len(collected) >= 8:
+                        break
+            sources = tuple(collected)
+
         return ProviderResponse(
             provider="gemini",
             model=request.model,
             content=answer,
             request_id=request_id,
             usage=usage,
+            sources=sources,
         )
 
 

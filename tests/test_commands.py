@@ -133,3 +133,29 @@ def test_parse_history_continue(processor):
 
 def test_copy_command_is_registered():
     assert CommandProcessor().parse("/copy") == Command("copy")
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/search", Command("search")),
+        ("/search status", Command("search", ("status",))),
+        ("/search off", Command("search", ("off",))),
+    ],
+)
+def test_parse_search_commands(processor, text, expected):
+    assert processor.parse(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/search on",
+        "/search status extra",
+        "/search off extra",
+        "/search extra",
+    ],
+)
+def test_invalid_search_commands_rejected(processor, text):
+    with pytest.raises(ValidationError):
+        processor.parse(text)

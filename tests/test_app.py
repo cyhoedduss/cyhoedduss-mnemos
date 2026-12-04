@@ -1030,3 +1030,52 @@ def test_cloudflare_model_menu_refreshes_and_renders_statuses(
     assert "BELUM DIUJI" in rendered
     assert "TERSEDIA" in rendered
     assert "Refresh ketersediaan model" in rendered
+
+
+def test_web_search_is_consumed_after_one_message_and_displays_sources(
+    tmp_path, monkeypatch
+):
+    app, output = make_app(tmp_path)
+    app.selected_provider = "gemini"
+    app.selected_model = "gemini-3.1-flash-lite"
+    captured = []
+
+    async def fake_send(provider_id, request):
+        captured.append((provider_id, request))
+        return ProviderResponse(
+            provider=provider_id,
+            model=request.model,
+            content="Hasil pencarian",
+            sources=(("Dokumentasi Python", "https://docs.python.org/"),),
+        )
+
+    monkeypatch.setattr(app.engine, "send", fake_send)
+
+    app.handle_line("/search")
+    assert app._search_pending is True
+
+    app.handle_line("Cari perkembangan Python")
+    assert captured[0][1].web_search is True
+    assert app._search_pending is False
+    assert "Hasil pencarian" in output
+    assert any("Dokumentasi Python" in line for line in output)
+    assert any("https://docs.python.org/" in line for line in output)
+
+    app.handle_line("Pertanyaan biasa")
+    assert captured[1][1].web_search is False
+    assert app._search_pending is False
+
+
+def test_web_search_rejects_unsupported_model_and_consumes_activation(
+    tmp_path,
+):
+    app, _ = make_app(tmp_path)
+    app.selected_provider = "cloudflare"
+    app.selected_model = app.VERIFIED_CLOUDFLARE_MODELS[0]
+
+    app.handle_line("/search")
+
+    with pytest.raises(ValidationError, match="Web Search belum didukung"):
+        app.handle_line("Cari sesuatu")
+
+    assert app._search_pending is False

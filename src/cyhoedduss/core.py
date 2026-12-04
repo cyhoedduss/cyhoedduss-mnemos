@@ -3,6 +3,7 @@ from collections.abc import Mapping
 
 from .errors import (
     ProviderError,
+    ProviderHTTPError,
     ValidationError,
 )
 from .models import ProviderRequest, ProviderResponse, TokenUsage
@@ -172,6 +173,12 @@ class CoreEngine:
                         prepared_request, on_chunk
                     )
 
+        except ProviderHTTPError:
+            if resolved_id == "gemini":
+                raise
+            raise ProviderError(
+                f"Request to provider '{resolved_id}' failed."
+            ) from None
         except Exception:
             raise ProviderError(
                 f"Request to provider '{resolved_id}' failed."

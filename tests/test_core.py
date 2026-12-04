@@ -366,3 +366,60 @@ def test_core_rejects_non_string_response_identity(identity):
         asyncio.run(
             engine.send("malformed", ProviderRequest("Hello", "model"))
         )
+
+def test_core_preserves_gemini_http_diagnostic():
+    import asyncio
+    import pytest
+    from cyhoedduss.core import CoreEngine
+    from cyhoedduss.errors import ProviderHTTPError
+    from cyhoedduss.models import ProviderRequest
+
+    class GeminiProvider:
+        provider_id = "gemini"
+
+        async def send(self, request):
+            raise ProviderHTTPError(
+                "Gemini HTTP 403 (PERMISSION_DENIED).", 403
+            )
+
+    engine = CoreEngine()
+    engine.register_provider(GeminiProvider())
+
+    with pytest.raises(ProviderHTTPError) as captured:
+        asyncio.run(
+            engine.send(
+                "gemini",
+                ProviderRequest("Test", "gemini-test"),
+            )
+        )
+
+    assert captured.value.status_code == 403
+    assert "PERMISSION_DENIED" in str(captured.value)
+
+
+def test_core_keeps_other_provider_http_errors_generic():
+    import asyncio
+    import pytest
+    from cyhoedduss.core import CoreEngine
+    from cyhoedduss.errors import ProviderError, ProviderHTTPError
+    from cyhoedduss.models import ProviderRequest
+
+    class OtherProvider:
+        provider_id = "groq"
+
+        async def send(self, request):
+            raise ProviderHTTPError("Sensitive diagnostic", 403)
+
+    engine = CoreEngine()
+    engine.register_provider(OtherProvider())
+
+    with pytest.raises(ProviderError) as captured:
+        asyncio.run(
+            engine.send(
+                "groq",
+                ProviderRequest("Test", "groq-test"),
+            )
+        )
+
+    assert str(captured.value) == "Request to provider 'groq' failed."
+    assert "Sensitive diagnostic" not in str(captured.value)

@@ -418,3 +418,26 @@ def test_groq_native_streaming_rejects_incomplete_stream():
             )
         )
     assert chunks == ["Partial"]
+
+
+def test_groq_web_search_encodes_browser_search_tool():
+    request = ProviderRequest(
+        "Find current information",
+        "openai/gpt-oss-20b",
+        web_search=True,
+    )
+
+    payload = GroqCompatibility().encode_request(request)
+
+    assert payload["tools"] == [{"type": "browser_search"}]
+    assert payload["tool_choice"] == "required"
+    assert payload["stream"] is False
+
+
+def test_groq_normal_request_does_not_enable_browser_search():
+    request = ProviderRequest("Hello", "test-model")
+    payload = GroqCompatibility().encode_request(request)
+
+    assert "tools" not in payload
+    assert "tool_choice" not in payload
+    assert "stream" not in payload

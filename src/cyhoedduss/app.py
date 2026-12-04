@@ -36,6 +36,18 @@ RESET = "\033[0m"
 class NexusApplication:
     """Small provider-testing shell; not the final NEXUS interface."""
 
+    WEB_SEARCH_MODELS = {
+        'gemini': frozenset({
+            'gemini-3.1-flash-lite',
+            'gemini-3-flash-preview',
+            'gemini-3.5-flash-lite',
+        }),
+        'groq': frozenset({
+            'openai/gpt-oss-20b',
+            'openai/gpt-oss-120b',
+        }),
+    }
+
     VERIFIED_GEMINI_MODELS = (
         "gemini-3.1-flash-lite",
         "gemini-3-flash-preview",
@@ -128,6 +140,7 @@ class NexusApplication:
         self._active_conversation_id = None
         self._active_conversation_provider = None
         self._last_response_content = None
+        self._search_pending = False
         self.commands = CommandProcessor()
         self.selected_provider = None
         self.selected_model = self.config.get("default_model")
@@ -847,6 +860,9 @@ class NexusApplication:
         self.output("Perintah NEXUS Testing:")
         self.output("  /help                 Tampilkan bantuan")
         self.output("  /copy                 Salin jawaban AI terakhir")
+        self.output("  /search               Aktifkan Web Search untuk pesan berikutnya")
+        self.output("  /search status        Periksa aktivasi Web Search")
+        self.output("  /search off           Batalkan aktivasi Web Search")
         self.output("  /status               Periksa status aktual")
         self.output("  /provider list        Daftar provider tersedia")
         self.output("  /provider select ID   Pilih provider")
@@ -1223,6 +1239,8 @@ class NexusApplication:
         raise ValidationError("Operasi Vault tidak dikenal.")
 
     def _chat(self, message):
+        web_search_requested = self._search_pending
+        self._search_pending = False
         if not self.selected_provider:
             raise ValidationError(
                 "Pilih provider terlebih dahulu: /provider select gemini"
@@ -1240,6 +1258,16 @@ class NexusApplication:
                 f"Model {self.selected_provider} yang tersimpan belum "
                 "diverifikasi. Pilih model baru melalui /model list."
             )
+
+        if web_search_requested:
+            supported = self.WEB_SEARCH_MODELS.get(
+                self.selected_provider, frozenset()
+            )
+            if self.selected_model not in supported:
+                raise ValidationError(
+                    'Web Search belum didukung untuk provider/model ini. '
+                    'Pilih Gemini atau GPT-OSS Groq yang didukung.'
+                )
 
         session_id = self._active_conversation_id
         created_session = False
@@ -1305,6 +1333,7 @@ class NexusApplication:
             message=prompt,
             model=self.selected_model,
             conversation_id=session_id,
+            web_search=web_search_requested,
         )
 
         started = time.perf_counter()
@@ -1312,7 +1341,7 @@ class NexusApplication:
         self.connection_detail = "Permintaan provider sedang diproses"
         self._render_connection_status()
 
-        live_stream = self.interactive_terminal
+        live_stream = self.interactive_terminal and not web_search_requested
         stream_started = False
         ui = getattr(self, "_conversation_ui", None)
 
@@ -1470,6 +1499,10 @@ class NexusApplication:
         if not live_stream:
             self.output(self._paint(f"{response.provider} >", CYAN))
             self.output(self._paint(self._wrap_response(response.content), CYAN))
+            if response.sources:
+                self.output("Sumber:")
+                for index, (title, uri) in enumerate(response.sources, 1):
+                    self.output(f"  {index}. {title} — {uri}")
         if history_warning:
             self.output(history_warning)
         metrics = [f"Waktu respons: {elapsed:.2f} detik"]
@@ -1646,6 +1679,19 @@ class NexusApplication:
 
         if command.name == "copy":
             self._copy_last_response()
+        elif command.name == "search":
+            if not args:
+                self._search_pending = True
+                self.output('Web Search aktif untuk satu pesan berikutnya.')
+            elif args[0] == 'status':
+                self.output(
+                    'Web Search menunggu pesan berikutnya.'
+                    if self._search_pending
+                    else 'Web Search tidak sedang diaktifkan.'
+                )
+            else:
+                self._search_pending = False
+                self.output('Aktivasi Web Search dibatalkan.')
         elif command.name == "help":
             self._help()
         elif command.name == "status":

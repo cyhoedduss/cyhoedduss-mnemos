@@ -104,6 +104,26 @@
   live NEXUS Groq dengan batasan kualifikasi yang jelas.
 - Memperbarui dokumentasi keamanan, spesifikasi provider, dan roadmap.
 
+## 2026-12-04 — Web Search for Gemini and Groq
+
+- Menambahkan Web Search opsional untuk tiga model Gemini dan dua model
+  GPT-OSS Groq yang telah disetujui.
+- Menambahkan perintah `/search`, `/search status`, dan `/search off`;
+  aktivasi hanya berlaku untuk satu pesan berikutnya.
+- Gemini menggunakan Google Search Grounding dan mengekstrak sumber dari
+  grounding metadata dengan validasi URL.
+- Groq menggunakan `browser_search` pada jalur non-streaming.
+- Menampilkan sumber pencarian yang dikembalikan provider.
+- Menambahkan diagnostik HTTP Gemini yang disanitasi tanpa membocorkan
+  isi respons mentah atau kredensial.
+- Menambahkan tes regresi command, aplikasi, CoreEngine, Gemini, dan Groq.
+- Uji live Gemini Search menerima HTTP 429 `RESOURCE_EXHAUSTED`;
+  keberhasilan live Gemini Search tidak diklaim. Tier dan kuota proyek
+  belum diverifikasi secara independen.
+- OpenRouter tetap di luar cakupan. Tidak ada perubahan Smart Memory,
+  Credential Vault, HISTORY, Persona, atau kebijakan kredensial.
+- Laporan: `docs/WEB_SEARCH_COMPLETION_REPORT.md`.
+
 ## Unreleased
 - Identitas dan misi CYHOEDDUSS ditetapkan.
 - Termux, Python, Git, OpenSSL, HTTPX, dan Pytest disiapkan.

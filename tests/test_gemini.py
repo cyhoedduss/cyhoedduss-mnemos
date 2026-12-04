@@ -513,3 +513,134 @@ def test_gemini_native_streaming_rejects_non_stop_finish_reasons(finish_reason):
         )
 
     assert chunks == ["Partial"]
+
+
+def test_gemini_web_search_encodes_google_search_tool():
+    request = ProviderRequest(
+        "Find current information",
+        "gemini-test",
+        web_search=True,
+    )
+
+    payload = GeminiCompatibility().encode_request(request)
+
+    assert payload["tools"] == [{"googleSearch": {}}]
+
+
+def test_gemini_normal_request_does_not_enable_search():
+    request = ProviderRequest("Hello", "gemini-test")
+    payload = GeminiCompatibility().encode_request(request)
+
+    assert "tools" not in payload
+
+
+def test_gemini_extracts_safe_grounding_sources():
+    request = ProviderRequest(
+        "Find current information",
+        "gemini-test",
+        web_search=True,
+    )
+    payload = {
+        "candidates": [{
+            "content": {"parts": [{"text": "Search result"}]},
+            "groundingMetadata": {
+                "groundingChunks": [
+                    {
+                        "web": {
+                            "title": "Official Documentation",
+                            "uri": "https://example.com/docs",
+                        }
+                    },
+                    {
+                        "web": {
+                            "title": "Unsafe URL",
+                            "uri": "javascript:alert(1)",
+                        }
+                    },
+                    {
+                        "web": {
+                            "title": "Duplicate",
+                            "uri": "https://example.com/docs",
+                        }
+                    },
+                ]
+            },
+        }]
+    }
+
+    response = GeminiCompatibility().decode_response(payload, request)
+
+    assert response.content == "Search result"
+    assert response.sources == (
+        ("Official Documentation", "https://example.com/docs"),
+    )
+
+
+def test_gemini_web_search_without_grounding_metadata_has_no_sources():
+    request = ProviderRequest(
+        "Find current information",
+        "gemini-test",
+        web_search=True,
+    )
+    payload = {
+        "candidates": [{
+            "content": {"parts": [{"text": "Answer without sources"}]},
+        }]
+    }
+
+    response = GeminiCompatibility().decode_response(payload, request)
+
+    assert response.content == "Answer without sources"
+    assert response.sources == ()
+
+def test_gemini_adapter_preserves_sanitized_http_diagnostic():
+    async def handler(request):
+        return httpx.Response(
+            429,
+            json={
+                "error": {
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": "Private diagnostic containing test-secret",
+                }
+            },
+        )
+
+    adapter = GeminiProviderAdapter(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+
+    with pytest.raises(ProviderHTTPError) as captured:
+        asyncio.run(
+            adapter.send_authenticated(
+                ProviderRequest("Test request", "gemini-test"),
+                "test-secret",
+            )
+        )
+
+    message = str(captured.value)
+    assert captured.value.status_code == 429
+    assert "HTTP 429" in message
+    assert "RESOURCE_EXHAUSTED" in message
+    assert "test-secret" not in message
+    assert "Private diagnostic" not in message
+
+
+def test_gemini_adapter_keeps_http_status_when_error_body_is_invalid():
+    async def handler(request):
+        return httpx.Response(403, content=b"not-json test-secret")
+
+    adapter = GeminiProviderAdapter(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+
+    with pytest.raises(ProviderHTTPError) as captured:
+        asyncio.run(
+            adapter.send_authenticated(
+                ProviderRequest("Test request", "gemini-test"),
+                "test-secret",
+            )
+        )
+
+    assert captured.value.status_code == 403
+    assert "HTTP 403" in str(captured.value)
+    assert "test-secret" not in str(captured.value)

@@ -26,6 +26,7 @@ class ProviderRequest:
     conversation_id: str | None = None
     system_instruction: str | None = None
     persona_instruction: str | None = None
+    web_search: bool = False
 
     def __post_init__(self):
         self.validate()
@@ -52,6 +53,9 @@ class ProviderRequest:
             ) from None
 
     def validate(self):
+        if not isinstance(self.web_search, bool):
+            raise ValidationError('web_search must be a boolean.')
+
         self._validate_text(
             self.message,
             "Message",
@@ -118,6 +122,7 @@ class ProviderResponse:
     content: str
     request_id: str | None = None
     usage: TokenUsage | None = None
+    sources: tuple[tuple[str, str], ...] = ()
 
 
 

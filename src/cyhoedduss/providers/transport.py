@@ -144,8 +144,45 @@ class GeminiHTTPTransport:
                     "POST", url, headers=headers, json=dict(payload)
                 ) as response:
                     if not 200 <= response.status_code < 300:
+                        diagnostic = ""
+                        error_chunks = []
+                        total = 0
+
+                        try:
+                            async for chunk in response.aiter_bytes():
+                                remaining = 4096 - total
+                                if remaining <= 0:
+                                    break
+                                part = chunk[:remaining]
+                                error_chunks.append(part)
+                                total += len(part)
+                                if total >= 4096:
+                                    break
+
+                            decoded_error = json.loads(b"".join(error_chunks))
+                            error_data = (
+                                decoded_error.get("error")
+                                if isinstance(decoded_error, Mapping)
+                                else None
+                            )
+                            provider_status = (
+                                error_data.get("status")
+                                if isinstance(error_data, Mapping)
+                                else None
+                            )
+                            if (
+                                isinstance(provider_status, str)
+                                and re.fullmatch(
+                                    r"[A-Z][A-Z0-9_]{0,63}",
+                                    provider_status,
+                                )
+                            ):
+                                diagnostic = f" ({provider_status})"
+                        except Exception:
+                            diagnostic = ""
+
                         raise ProviderHTTPError(
-                            "Gemini returned an unsuccessful HTTP status.",
+                            f"Gemini HTTP {response.status_code}{diagnostic}.",
                             response.status_code,
                         )
 

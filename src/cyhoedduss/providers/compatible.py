@@ -3,7 +3,7 @@ from collections.abc import Callable, Mapping
 from abc import abstractmethod
 from typing import Any
 
-from ..errors import ProviderError, ValidationError
+from ..errors import ProviderError, ProviderHTTPError, ValidationError
 from ..models import ProviderRequest, ProviderResponse
 from .base import ProviderAdapter
 from .compatibility import ProviderCompatibility
@@ -188,6 +188,12 @@ class CompatibleProviderAdapter(ProviderAdapter):
 
             return response
 
+        except ProviderHTTPError:
+            if self.provider_id == "gemini":
+                raise
+            raise ProviderError(
+                f"Communication with provider '{self.provider_id}' failed."
+            ) from None
         except Exception:
             raise ProviderError(
                 f"Communication with provider '{self.provider_id}' failed."

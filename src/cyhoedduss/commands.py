@@ -16,6 +16,7 @@ class CommandProcessor:
     COMMANDS = {
         "help": None,
         "copy": None,
+        "search": None,
         "status": None,
         "providers": None,
         "exit": None,
@@ -86,7 +87,14 @@ class CommandProcessor:
         args = tuple(parts[1:])
         specification = self.COMMANDS[name]
 
-        if specification is None:
+        if name == 'search':
+            if len(args) > 1 or (
+                args and args[0] not in ('status', 'off')
+            ):
+                raise ValidationError(
+                    'Gunakan /search, /search status, atau /search off.'
+                )
+        elif specification is None:
             if args:
                 raise ValidationError("This command takes no arguments.")
 

@@ -78,10 +78,15 @@ class GroqCompatibility(ProviderCompatibility):
             "content": request.message,
         })
 
-        return {
+        payload = {
             "model": request.model,
             "messages": messages,
         }
+        if request.web_search:
+            payload["tools"] = [{"type": "browser_search"}]
+            payload["tool_choice"] = "required"
+            payload["stream"] = False
+        return payload
 
     def decode_response(
         self,
