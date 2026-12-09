@@ -46,3 +46,11 @@ SMART MEMORY bukan pilar maupun fitur aktif NEXUS v1.0. Fitur tersebut dikeluark
 Backup/restore bukan fitur v1.0. HISTORY tetap tersimpan lokal dan belum dienkripsi saat at-rest; lihat SEC-004. Risiko SEC-005 tetap ditunda.
 
 Clean-test dinyatakan lulus oleh pemilik proyek pada 2026-11-28, dengan 470 passed dan 3 skipped serta uji percakapan provider yang dikonfirmasi berhasil. Ini tidak sama dengan kualifikasi produksi seluruh provider/model.
+
+## Status CYHOEDDUSS-MNEMOS — 2026-12-09
+
+Working copy CYHOEDDUSS-MNEMOS menyelesaikan integrasi Smart Memory secara terbatas dengan PowerBrain. Smart Memory belum diintegrasikan ke provider lain. Penyimpanan memerlukan persetujuan eksplisit pengguna; izin Memory provider default-deny dan kembali OFF setelah restart. Kunci Smart Memory mengikuti lifecycle Vault.
+
+HISTORY tetap menyimpan arsip percakapan lengkap, sedangkan Smart Memory menyimpan konteks terpilih untuk kesinambungan. Peningkatan `/help`, autocomplete slash, dan bracketed paste telah diverifikasi. Peningkatan `/copy` tetap ditunda. Lihat `MNEMOS_INTEGRATION_COMPLETION_REPORT.md`.
+
+Catatan ruang lingkup NEXUS v1.0 pada 2026-11-28 tetap dipertahankan sebagai riwayat keputusan versi tersebut, bukan gambaran status MNEMOS saat ini.

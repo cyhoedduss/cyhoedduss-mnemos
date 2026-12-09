@@ -16,7 +16,7 @@ class CommandProcessor:
     COMMANDS = {
         "help": None,
         "copy": None,
-        "search": None,
+        "search": {"": 0, "status": 0, "off": 0},
         "status": None,
         "providers": None,
         "exit": None,
@@ -24,6 +24,7 @@ class CommandProcessor:
             "list": 0,
             "select": 1,
             "auth": 1,
+            "memory": {"status": 0, "on": 0, "off": 0},
         },
         "model": {
             "list": 0,
@@ -50,9 +51,38 @@ class CommandProcessor:
             "remove": 1,
             "list": 0,
         },
+        "ingat": {"": 0, "daftar": 0, "setujui": 1, "tolak": 1},
     }
 
     MAX_INPUT_LENGTH = 4096
+
+    @classmethod
+    def completion_commands(cls):
+        """Return executable command paths from the command registry."""
+        result = []
+
+        def add_subcommands(prefix, specification):
+            for subcommand, expected in specification.items():
+                if not subcommand:
+                    continue
+                path = f"{prefix} {subcommand}"
+                if isinstance(expected, dict):
+                    add_subcommands(path, expected)
+                else:
+                    result.append(path)
+
+        for name, specification in cls.COMMANDS.items():
+            root_command = f"/{name}"
+            if specification is None:
+                result.append(root_command)
+            elif isinstance(specification, dict):
+                if "" in specification:
+                    result.append(root_command)
+                add_subcommands(root_command, specification)
+            else:
+                result.append(root_command)
+
+        return tuple(result)
 
     def parse(self, text: str) -> Command:
         if not isinstance(text, str):
@@ -84,7 +114,46 @@ class CommandProcessor:
         if not name or name not in self.COMMANDS:
             raise ValidationError("Unknown command.")
 
+        if name == "ingat":
+            raw = text[len(command_token):].strip()
+            if not raw:
+                return Command(name)
+
+            try:
+                parsed = shlex.split(raw)
+            except ValueError:
+                raise ValidationError("Invalid command syntax.") from None
+
+            if not parsed:
+                return Command(name)
+
+            if raw[0] not in ("'", '"'):
+                subcommand = parsed[0].lower()
+
+                if subcommand == "daftar":
+                    if len(parsed) != 1:
+                        raise ValidationError("Gunakan /ingat daftar.")
+                    return Command(name, ("daftar",))
+
+                if subcommand in ("setujui", "tolak"):
+                    if len(parsed) != 2:
+                        raise ValidationError(
+                            f"Gunakan /ingat {subcommand} ID."
+                        )
+                    return Command(name, (subcommand, parsed[1]))
+
+            content = parsed[0] if raw[0] in ("'", '"') and len(parsed) == 1 else raw
+            if not content.strip():
+                raise ValidationError("Isi ingatan tidak boleh kosong.")
+            return Command(name, ("buat", content))
+
         args = tuple(parts[1:])
+        if name == "provider" and args and args[0] == "memory":
+            if len(args) != 2 or args[1] not in ("status", "on", "off"):
+                raise ValidationError(
+                    "Gunakan /provider memory status, on, atau off."
+                )
+            return Command(name, args)
         specification = self.COMMANDS[name]
 
         if name == 'search':

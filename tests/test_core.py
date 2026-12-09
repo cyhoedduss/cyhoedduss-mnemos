@@ -423,3 +423,45 @@ def test_core_keeps_other_provider_http_errors_generic():
 
     assert str(captured.value) == "Request to provider 'groq' failed."
     assert "Sensitive diagnostic" not in str(captured.value)
+
+
+def test_deepseek_web_authentication_uses_dedicated_vault_getter():
+    from cyhoedduss.providers.deepseek_web import DeepSeekWebProviderAdapter
+
+    token = "fake-deepseek-token-for-core-test"
+    captured = {}
+
+    class TestVault:
+        def get_deepseek_web_token(self):
+            return token
+
+    adapter = DeepSeekWebProviderAdapter()
+
+    async def fake_send_authenticated(request, credential):
+        captured["credential"] = credential
+        captured["request"] = request
+        return ProviderResponse(
+            "deepseek_web", request.model, "Authenticated"
+        )
+
+    adapter.send_authenticated = fake_send_authenticated
+    engine = CoreEngine(vault_session_manager=TestVault())
+    engine.register_provider(adapter)
+
+    response = asyncio.run(
+        engine.send(
+            "deepseek_web",
+            ProviderRequest(
+                "Hello",
+                "deepseek-web",
+                system_instruction="Private system instruction",
+                persona_instruction="Private Persona instruction",
+            ),
+        )
+    )
+
+    assert response.content == "Authenticated"
+    assert captured["credential"] == token
+    assert captured["request"].persona_instruction is None
+    assert token not in repr(captured["request"])
+    assert token not in repr(vars(engine))

@@ -1,6 +1,6 @@
-> **STATUS: DITUNDA — BUKAN BAGIAN CYHOEDDUSS NEXUS v1.0**
+> **STATUS: TERINTEGRASI TERBATAS DALAM CYHOEDDUSS-MNEMOS (2026-12-09)**
 >
-> Dokumen ini dipertahankan sebagai arsip spesifikasi terdahulu. SMART MEMORY tidak boleh dikembangkan atau diaktifkan pada versi sekarang. Pertimbangan implementasi di versi mendatang memerlukan persetujuan eksplisit baru. Izin Memory provider harus tetap default-deny.
+> Catatan ruang lingkup NEXUS v1.0 di bawah merupakan keputusan historis pada 2026-11-28. Implementasi MNEMOS setelahnya mengintegrasikan Smart Memory hanya dengan PowerBrain. Provider lain belum terintegrasi. Lihat `MNEMOS_INTEGRATION_COMPLETION_REPORT.md` untuk status terkini.
 
 # SMART MEMORY SPECIFICATION
 
@@ -61,3 +61,9 @@ menyeluruh pada Phase 8 dan release v1.0 pada Phase 9.
 
 Phase 7 dinyatakan selesai setelah seluruh kriteria diverifikasi.
 Phase 8 tetap melakukan pengujian sistem sebelum release v1.0.
+
+## Catatan Implementasi MNEMOS — 2026-12-09
+
+Spesifikasi fase lama di atas dipertahankan sebagai konteks historis. Implementasi MNEMOS menggunakan persetujuan eksplisit sebelum kandidat disimpan, izin Memory per-provider default-deny yang kembali OFF setelah restart, serta penyimpanan terenkripsi dengan lifecycle kunci yang terikat pada Vault.
+
+Integrasi saat ini terbatas pada PowerBrain. HISTORY tetap menjadi arsip percakapan lengkap; Smart Memory menyimpan konteks terpilih dan tidak menggandakan seluruh HISTORY. Kriteria lama dalam dokumen ini bukan bukti integrasi ke semua provider. Lihat `MNEMOS_INTEGRATION_COMPLETION_REPORT.md`.

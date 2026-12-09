@@ -159,3 +159,85 @@ def test_parse_search_commands(processor, text, expected):
 def test_invalid_search_commands_rejected(processor, text):
     with pytest.raises(ValidationError):
         processor.parse(text)
+
+
+def test_parse_ingat_free_text():
+    assert CommandProcessor().parse(
+        "/ingat saya lebih suka jawaban singkat"
+    ) == Command("ingat", ("buat", "saya lebih suka jawaban singkat"))
+
+
+def test_parse_ingat_quoted_text():
+    assert CommandProcessor().parse(
+        '/ingat "saya suka penjelasan sederhana"'
+    ) == Command("ingat", ("buat", "saya suka penjelasan sederhana"))
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/ingat", Command("ingat")),
+        ("/ingat daftar", Command("ingat", ("daftar",))),
+        ("/ingat setujui cand_123", Command("ingat", ("setujui", "cand_123"))),
+        ("/ingat tolak cand_123", Command("ingat", ("tolak", "cand_123"))),
+    ],
+)
+def test_parse_ingat_subcommands(text, expected):
+    assert CommandProcessor().parse(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/ingat daftar extra",
+        "/ingat setujui",
+        "/ingat setujui id extra",
+        "/ingat tolak",
+        "/ingat tolak id extra",
+    ],
+)
+def test_invalid_ingat_subcommands(text):
+    with pytest.raises(ValidationError):
+        CommandProcessor().parse(text)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/provider memory status", Command("provider", ("memory", "status"))),
+        ("/provider memory on", Command("provider", ("memory", "on"))),
+        ("/provider memory off", Command("provider", ("memory", "off"))),
+    ],
+)
+def test_parse_provider_memory_permission(processor, text, expected):
+    assert processor.parse(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/provider memory",
+        "/provider memory enable",
+        "/provider memory on extra",
+    ],
+)
+def test_invalid_provider_memory_command_rejected(processor, text):
+    with pytest.raises(ValidationError):
+        processor.parse(text)
+
+
+def test_completion_commands_come_from_registered_command_paths():
+    commands = CommandProcessor().completion_commands()
+    assert "/help" in commands
+    assert "/search" in commands
+    assert "/search status" in commands
+    assert "/search off" in commands
+    assert "/ingat" in commands
+    assert "/ingat daftar" in commands
+    assert "/ingat setujui" in commands
+    assert "/ingat tolak" in commands
+    assert "/ingat buat" not in commands
+    assert "/provider memory status" in commands
+    assert "/provider memory on" in commands
+    assert "/provider memory off" in commands
+    assert "/provider memory" not in commands

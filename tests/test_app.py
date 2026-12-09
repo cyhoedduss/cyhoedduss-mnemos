@@ -111,10 +111,11 @@ def test_gemini_chat_rejects_unverified_legacy_configured_model(tmp_path):
         vault=FakeVault(),
         color=False,
     )
+    app._select_provider("gemini")
+    app.selected_model = "gemini-old-model"
 
     with pytest.raises(ValidationError, match="belum diverifikasi"):
         app.handle_line("test message")
-
 
 def test_provider_selection_is_explicit_and_persisted(tmp_path):
     app, output = make_app(tmp_path)
@@ -129,11 +130,12 @@ def test_unknown_provider_is_rejected(tmp_path):
         app.handle_line("/provider select unknown")
 
 
-def test_chat_is_rejected_until_provider_selected(tmp_path):
+def test_powerbrain_is_default_provider_and_model_on_startup(tmp_path):
     app, _ = make_app(tmp_path)
-    with pytest.raises(ValidationError):
-        app.handle_line("Hello")
 
+    assert app.selected_provider == "powerbrain"
+    assert app.selected_model == "gpt-5"
+    assert "powerbrain" in app.engine.list_providers()
 
 def test_chat_is_rejected_until_model_selected(tmp_path):
     app, _ = make_app(tmp_path)
@@ -142,14 +144,15 @@ def test_chat_is_rejected_until_model_selected(tmp_path):
         app.handle_line("Hello")
 
 
-def test_status_reports_actual_selection_and_vault_state(tmp_path):
+def test_status_reports_powerbrain_default_and_vault_state(tmp_path):
     app, output = make_app(tmp_path)
     app.handle_line("/status")
-    rendered = "\n".join(output)
-    assert "gemini" in rendered
-    assert "Belum dipilih" in rendered
-    assert "LOCKED" not in rendered
+    rendered = "\n".join(output).lower()
 
+    assert "powerbrain" in rendered
+    assert "gpt-5" in rendered
+    assert "belum dipilih" not in rendered
+    assert "locked" not in rendered
 
 def test_memory_commands_are_not_exposed_by_testing_shell(tmp_path):
     app, _ = make_app(tmp_path)
@@ -467,6 +470,28 @@ def test_successful_response_records_provider_and_model(tmp_path):
     assert app.connected_model == "echo-model"
 
 
+def test_main_menu_history_list_pauses_before_redrawing(tmp_path):
+    app, output = make_app(
+        tmp_path,
+        lines=("/history list", "", "0"),
+    )
+    prompts = []
+    original_input = app.input_fn
+
+    def tracked_input(prompt):
+        prompts.append(prompt)
+        return original_input(prompt)
+
+    app.input_fn = tracked_input
+    app.handle_line = lambda line: output.append("HASIL HISTORY")
+
+    app.run()
+
+    assert "Tekan Enter untuk kembali ke menu..." in prompts
+    assert "HASIL HISTORY" in output
+    assert app.vault.closed is True
+
+
 def test_run_uses_numbered_menu_and_closes_vault(tmp_path):
     app, output = make_app(tmp_path, lines=("0",))
     app.run()
@@ -499,18 +524,87 @@ def test_groq_menu_model_selection_uses_verified_model_list(
     for model in app.VERIFIED_GROQ_MODELS:
         assert model in rendered
 
-def test_default_registration_includes_openrouter_with_persona_denied(tmp_path):
+def test_default_registration_includes_powerbrain_and_persona_permission(
+    tmp_path,
+):
     app, _ = make_app(tmp_path)
     providers = app.engine.list_providers()
+    permissions = app.engine.permission_manager
 
     assert "gemini" in providers
     assert "groq" in providers
     assert "openrouter" in providers
-    assert app.engine.permission_manager.is_allowed("gemini", "persona")
-    assert app.engine.permission_manager.is_allowed("groq", "persona")
-    assert not app.engine.permission_manager.is_allowed("openrouter", "persona")
+    assert "powerbrain" in providers
+    assert permissions.is_allowed("powerbrain", "persona")
+    assert permissions.is_allowed("gemini", "persona")
+    assert permissions.is_allowed("groq", "persona")
+    assert not permissions.is_allowed("openrouter", "persona")
+
+def test_deepseek_web_registration_keeps_persona_denied(tmp_path):
+    app, _ = make_app(tmp_path)
+
+    assert "deepseek_web" in app.engine.list_providers()
+    assert app.selected_provider == "powerbrain"
+    assert app.selected_model == "gpt-5"
+    assert not app.engine.permission_manager.is_allowed(
+        "deepseek_web", "persona"
+    )
 
 
+def test_deepseek_web_provider_selection_uses_fixed_model(tmp_path):
+    app, _ = make_app(tmp_path)
+
+    app.handle_line("/provider select deepseek_web")
+
+    assert app.selected_provider == "deepseek_web"
+    assert app.selected_model == "deepseek-web"
+    assert app.config.get("default_provider") == "deepseek_web"
+    assert app.config.get("default_model") == "deepseek-web"
+
+
+def test_deepseek_web_vault_add_list_and_remove_with_real_session(
+    tmp_path,
+):
+    phrase = "correct horse battery staple"
+    fake_token = "fake-deepseek-web-token-for-ui-test"
+    secret_values = iter([
+        phrase,
+        phrase,
+        phrase,
+        fake_token,
+        phrase,
+    ])
+
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    engine = CoreEngine(vault_session_manager=vault)
+    output = []
+
+    app = NexusApplication(
+        input_fn=lambda prompt: "",
+        secret_fn=lambda prompt: next(secret_values),
+        output=output.append,
+        engine=engine,
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        color=False,
+    )
+
+    try:
+        app.handle_line("/vault init")
+        app.handle_line("/vault add deepseek_web")
+
+        assert vault.get_deepseek_web_token() == fake_token
+
+        app.handle_line("/vault list")
+        rendered = "\\n".join(output)
+        assert "deepseek_web" in rendered
+        assert fake_token not in rendered
+
+        app.handle_line("/vault remove deepseek_web")
+        assert vault.get_deepseek_web_token() is None
+        assert fake_token not in "\\n".join(output)
+    finally:
+        vault.close()
 
 
 def test_provider_switch_clears_previous_provider_model(tmp_path):
@@ -550,7 +644,7 @@ def test_groq_chat_rejects_unverified_legacy_model(tmp_path):
 def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("5", "/status", "/back", "0"),
+        lines=("5", "6", "", "/back", "0"),
     )
     app.run()
     rendered = "\n".join(output)
@@ -565,7 +659,7 @@ def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
 def test_help_menu_executes_history_list_command(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("5", "/history list", "/back", "0"),
+        lines=("5", "17", "", "/back", "0"),
     )
 
     app.run()
@@ -575,7 +669,7 @@ def test_help_menu_executes_history_list_command(tmp_path):
 
 
 def test_help_menu_exit_command_stops_application(tmp_path):
-    app, output = make_app(tmp_path, lines=("/exit",))
+    app, output = make_app(tmp_path, lines=("33",))
 
     app._help_menu()
 
@@ -1079,3 +1173,15 @@ def test_web_search_rejects_unsupported_model_and_consumes_activation(
         app.handle_line("Cari sesuatu")
 
     assert app._search_pending is False
+
+
+def test_noninteractive_help_menu_keeps_text_help(tmp_path):
+    app, output = make_app(
+        tmp_path,
+        lines=("/back",),
+    )
+
+    app._help_menu()
+
+    rendered = "\n".join(output)
+    assert "Perintah NEXUS Testing:" in rendered

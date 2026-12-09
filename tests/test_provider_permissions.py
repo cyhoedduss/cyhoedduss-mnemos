@@ -13,18 +13,21 @@ def test_permissions_are_isolated_by_provider():
     manager = ProviderPermissionManager()
 
     manager.set_permission("provider-a", "persona", True)
+    manager.set_permission("provider-a", "memory", True)
 
     assert manager.is_allowed("provider-a", "persona") is True
-    with pytest.raises(ValidationError):
-        manager.is_allowed("provider-a", "memory")
+    assert manager.is_allowed("provider-a", "memory") is True
     assert manager.is_allowed("provider-b", "persona") is False
+    assert manager.is_allowed("provider-b", "memory") is False
 
-
-def test_only_persona_permission_is_supported():
+def test_persona_and_memory_permissions_are_supported_default_deny():
     manager = ProviderPermissionManager()
-    assert manager.ALLOWED_PERMISSIONS == frozenset({"persona"})
-    with pytest.raises(ValidationError):
-        manager.set_permission("provider-a", "memory", True)
+    assert manager.ALLOWED_PERMISSIONS == frozenset({"persona", "memory"})
+    assert manager.is_allowed("provider-a", "memory") is False
+    manager.set_permission("provider-a", "memory", True)
+    assert manager.is_allowed("provider-a", "memory") is True
+    manager.set_permission("provider-a", "memory", False)
+    assert manager.is_allowed("provider-a", "memory") is False
 
 
 def test_permission_can_be_revoked():

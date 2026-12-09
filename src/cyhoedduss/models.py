@@ -26,6 +26,7 @@ class ProviderRequest:
     conversation_id: str | None = None
     system_instruction: str | None = None
     persona_instruction: str | None = None
+    memory_context: str | None = None
     web_search: bool = False
 
     def __post_init__(self):
@@ -88,6 +89,13 @@ class ProviderRequest:
                 "Persona instruction",
                 8000,
                 allow_empty=True,
+            )
+
+        if self.memory_context is not None:
+            self._validate_text(
+                self.memory_context,
+                "Memory context",
+                8000,
             )
 
 
@@ -232,27 +240,3 @@ class Persona:
         _validate_model_timestamp(self.updated_at, "Persona updated_at")
         if len(self.to_instruction()) > 8000:
             raise ValidationError("Combined Persona instructions exceed allowed limits.")
-
-
-@dataclass
-class MemoryItem:
-    content: str
-    id: str = field(default_factory=new_id)
-    category: str = "general"
-    enabled: bool = True
-    created_at: datetime = field(default_factory=utc_now)
-    updated_at: datetime = field(default_factory=utc_now)
-
-    def __post_init__(self):
-        self.validate()
-        self.content = self.content.strip()
-        self.category = self.category.strip()
-
-    def validate(self):
-        _validate_model_text(self.content, "Memory content", 2000)
-        _validate_model_text(self.id, "Memory ID", 64)
-        _validate_model_text(self.category, "Memory category", 80)
-        if type(self.enabled) is not bool:
-            raise ValidationError("Memory enabled must be a boolean.")
-        _validate_model_timestamp(self.created_at, "Memory created_at")
-        _validate_model_timestamp(self.updated_at, "Memory updated_at")

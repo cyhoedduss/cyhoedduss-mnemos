@@ -110,3 +110,65 @@ def test_write_ignores_empty_output():
         "",
         "Pesan kedua",
     ]
+
+
+def test_wait_for_enter_removes_temporary_prompt():
+    ui = CursesConversationUI()
+    ui.lines = ["Hasil HISTORY"]
+    ui.line_colors = [0]
+
+    class FakeScreen:
+        def get_wch(self):
+            return "\n"
+
+    ui.screen = FakeScreen()
+    ui._draw = lambda: None
+
+    ui.wait_for_enter()
+
+    assert ui.lines == ["Hasil HISTORY"]
+    assert ui.line_colors == [0]
+
+
+def test_suggestions_filter_by_current_input():
+    ui = CursesConversationUI(
+        suggestions=("/help", "/provider list", "/provider select")
+    )
+    ui.input_buffer = "/pro"
+    assert ui._filtered_suggestions() == [
+        "/provider list", "/provider select"
+    ]
+
+
+def test_enter_completes_suggestion_before_returning_input():
+    import curses
+
+    class FakeScreen:
+        def __init__(self):
+            self.keys = iter(["/", "p", curses.KEY_DOWN, "\n", "\n"])
+
+        def get_wch(self):
+            return next(self.keys)
+
+    ui = CursesConversationUI(
+        suggestions=("/provider list", "/provider select")
+    )
+    ui.screen = FakeScreen()
+    ui.running = True
+    ui._draw = lambda: None
+    assert ui._read_input() == "/provider select"
+
+
+def test_escape_closes_suggestions_without_cancelling_input():
+    class FakeScreen:
+        def __init__(self):
+            self.keys = iter(["/", "\x1b", "\n"])
+
+        def get_wch(self):
+            return next(self.keys)
+
+    ui = CursesConversationUI(suggestions=("/help",))
+    ui.screen = FakeScreen()
+    ui.running = True
+    ui._draw = lambda: None
+    assert ui._read_input() == "/"

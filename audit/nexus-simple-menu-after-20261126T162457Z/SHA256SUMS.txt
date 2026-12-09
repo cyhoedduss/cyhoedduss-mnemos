@@ -1,3 +1,0 @@
-4c1f36721505dc17a25ed4e9611e6fdfd7f6af4af0c5d76e9119c6288fb438fc  audit/nexus-simple-menu-after-20261126T162457Z/app.py
-8d1e3513e697d43bd624fe7e32cf281a4126a8879d7a7d9d7858825cf668482c  audit/nexus-simple-menu-after-20261126T162457Z/test_app.py
-4b2cbe1c84ee875c2a703c4703ee081d4c54919ffdf5b294a5a9d9ba2a8d9623  audit/nexus-simple-menu-after-20261126T162457Z/INTERFACE_SPECIFICATION.md

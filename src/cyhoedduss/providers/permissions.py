@@ -6,7 +6,7 @@ from ..errors import ValidationError
 class ProviderPermissionManager:
     """Centralized, default-deny permissions for provider context sharing."""
 
-    ALLOWED_PERMISSIONS = frozenset({"persona"})
+    ALLOWED_PERMISSIONS = frozenset({"persona", "memory"})
 
     def __init__(self):
         self._permissions = {}

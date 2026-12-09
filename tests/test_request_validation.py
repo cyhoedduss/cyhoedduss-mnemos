@@ -130,8 +130,8 @@ def test_request_is_revalidated_before_provider_routing():
         asyncio.run(engine.send("test", request))
 
 
-def test_memory_context_field_is_not_supported():
-    with pytest.raises(TypeError):
+def test_memory_context_must_be_text():
+    with pytest.raises(ValidationError):
         ProviderRequest(
             "Hello",
             "model",

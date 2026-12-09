@@ -677,3 +677,38 @@ def test_cloudflare_generic_set_is_rejected(tmp_path):
         vault.set("cloudflare", "single-api-key")
 
     assert vault.get_cloudflare_credentials() is None
+
+
+def test_deepseek_web_token_is_encrypted_and_persists(tmp_path):
+    path = tmp_path / "vault.json"
+    token = "fake-deepseek-web-token-for-test"
+    vault = CredentialVault(path, PASSPHRASE)
+    vault.set_deepseek_web_token(token)
+
+    assert token not in path.read_text(encoding="utf-8")
+    reopened = CredentialVault(path, PASSPHRASE)
+    assert reopened.get_deepseek_web_token() == token
+    assert reopened.list_providers() == ["deepseek_web"]
+
+
+def test_deepseek_web_generic_set_is_rejected(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+    with pytest.raises(CredentialError):
+        vault.set("deepseek_web", "fake-token")
+    assert vault.get_deepseek_web_token() is None
+
+
+def test_deepseek_web_rejects_invalid_token_values(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+    for token in ("", None, 123, "bad\x00token"):
+        with pytest.raises(CredentialError):
+            vault.set_deepseek_web_token(token)
+    assert vault.get_deepseek_web_token() is None
+
+
+def test_deepseek_web_invalid_update_preserves_existing_token(tmp_path):
+    vault = CredentialVault(tmp_path / "vault.json", PASSPHRASE)
+    vault.set_deepseek_web_token("original-fake-token")
+    with pytest.raises(CredentialError):
+        vault.set_deepseek_web_token("")
+    assert vault.get_deepseek_web_token() == "original-fake-token"

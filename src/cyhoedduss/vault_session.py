@@ -121,8 +121,18 @@ class VaultSessionManager:
         """Derive the HISTORY key only while the Vault is unlocked."""
         return self.vault.derive_history_fernet(salt)
 
+    def derive_smart_memory_fernet(self, salt):
+        """Derive the Smart Memory key only while the Vault is unlocked."""
+        return self.vault.derive_smart_memory_fernet(salt)
+
     def set(self, provider_id, credential):
         return self.vault.set(provider_id, credential)
+
+    def set_deepseek_web_token(self, token):
+        return self.vault.set_deepseek_web_token(token)
+
+    def get_deepseek_web_token(self):
+        return self.vault.get_deepseek_web_token()
 
     def set_cloudflare_credentials(self, account_id, api_token):
         return self.vault.set_cloudflare_credentials(

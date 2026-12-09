@@ -265,6 +265,13 @@ class CredentialVault:
             raise CredentialError("Invalid HISTORY encryption salt.")
         return self._derive_fernet(self._passphrase, salt)
 
+    def derive_smart_memory_fernet(self, salt):
+        """Derive an independent Smart Memory key from the Vault passphrase."""
+        self._ensure_open()
+        if not isinstance(salt, bytes) or len(salt) != self.SALT_SIZE:
+            raise CredentialError("Invalid Smart Memory encryption salt.")
+        return self._derive_fernet(self._passphrase, salt)
+
     @staticmethod
     def _derive_fernet(passphrase, salt):
         kdf = Scrypt(
@@ -573,6 +580,39 @@ class CredentialVault:
             "api_token": api_token,
         }
 
+    def set_deepseek_web_token(self, token):
+        self._ensure_open()
+
+        if (
+            not isinstance(token, str)
+            or not token
+            or len(token) > self.MAX_CREDENTIAL_SIZE
+            or "\x00" in token
+        ):
+            raise CredentialError("Invalid DeepSeek Web token.")
+
+        with self._locked() as directory_fd:
+            self._load(self._passphrase, directory_fd)
+
+            if (
+                "deepseek_web" not in self._credentials
+                and len(self._credentials) >= self.MAX_PROVIDERS
+            ):
+                raise CredentialError(
+                    "Maximum number of providers reached."
+                )
+
+            updated = self._credentials.copy()
+            updated["deepseek_web"] = token
+            self._save(updated, directory_fd)
+            self._credentials = updated
+
+        return "deepseek_web"
+
+    def get_deepseek_web_token(self):
+        token = self.get("deepseek_web")
+        return token if isinstance(token, str) and token else None
+
     def set(self, provider_id, credential):
         self._ensure_open()
         provider = self._normalize_provider(provider_id)
@@ -580,6 +620,10 @@ class CredentialVault:
         if provider == "cloudflare":
             raise CredentialError(
                 "Use set_cloudflare_credentials for Cloudflare."
+            )
+        if provider == "deepseek_web":
+            raise CredentialError(
+                "Use set_deepseek_web_token for DeepSeek Web."
             )
 
         if (

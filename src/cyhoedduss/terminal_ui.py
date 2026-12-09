@@ -1,6 +1,7 @@
 """Curses-based three-zone UI for CYHOEDDUSS conversation mode."""
 
 import curses
+import os
 import re
 import textwrap
 
@@ -11,7 +12,7 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 class CursesConversationUI:
     """Fixed header and prompt with a scrollable conversation area."""
 
-    def __init__(self, status="OFFLINE", title="CYHOEDDUSS NEXUS"):
+    def __init__(self, status="OFFLINE", title="CYHOEDDUSS NEXUS", suggestions=None):
         self.status = status
         self.title = title
         self.lines = []
@@ -21,6 +22,9 @@ class CursesConversationUI:
         self.scroll_offset = 0
         self.screen = None
         self.running = False
+        self.suggestions = tuple(suggestions or ())
+        self.suggestions_open = False
+        self.suggestion_index = 0
 
     def set_status(self, status):
         self.status = str(status)
@@ -187,6 +191,16 @@ class CursesConversationUI:
         except curses.error:
             pass
 
+    def _filtered_suggestions(self):
+        """Filter registered command paths using the current input."""
+        if not self.input_buffer.startswith("/"):
+            return []
+        prefix = self.input_buffer.casefold()
+        return [
+            item for item in self.suggestions
+            if item.casefold().startswith(prefix)
+        ]
+
     def _draw(self):
         if self.screen is None:
             return
@@ -237,43 +251,101 @@ class CursesConversationUI:
                 self._color_attr((85, 199, 232)),
             )
 
-            chat_top = 3
-            chat_bottom = height - 2
-            chat_height = max(1, chat_bottom - chat_top + 1)
+            input_width = width - 1
+            prompt_label = "Kamu > "
+            prompt_indent = " " * len(prompt_label)
 
-            wrapped = self._wrapped_lines(width - 1)
-            max_offset = max(0, len(wrapped) - chat_height)
-            self.scroll_offset = min(
-                max(0, self.scroll_offset), max_offset
-            )
-            end = len(wrapped) - self.scroll_offset
-            start = max(0, end - chat_height)
-            visible = wrapped[start:end]
-
-            visible_attrs = self._wrapped_colors(width - 1)[start:end]
-            for index, line in enumerate(visible):
-                attr = visible_attrs[index] if index < len(visible_attrs) else 0
-                self._safe_add(
-                    chat_top + index, 0, line, width - 1, attr
+            input_lines = (
+                textwrap.wrap(
+                    self.input_buffer,
+                    width=input_width,
+                    initial_indent=prompt_label,
+                    subsequent_indent=prompt_indent,
+                    replace_whitespace=False,
+                    drop_whitespace=False,
+                    break_long_words=True,
+                    break_on_hyphens=False,
                 )
+                if self.input_buffer else [prompt_label]
+            )
+
+            max_prompt_lines = max(1, height - 4)
+            visible_input = input_lines[-max_prompt_lines:]
+            prompt_top = height - len(visible_input)
+            separator_y = prompt_top - 1
+
+            chat_top = 3
+            filtered_suggestions = (
+                self._filtered_suggestions()
+                if self.suggestions_open else []
+            )
+            panel_count = min(
+                5, len(filtered_suggestions), max(0, separator_y - 3)
+            )
+            panel_top = separator_y - panel_count
+            chat_bottom = panel_top - 1 if panel_count else separator_y - 1
+            chat_height = max(0, chat_bottom - chat_top + 1)
+
+            if chat_height:
+                wrapped = self._wrapped_lines(width - 1)
+                max_offset = max(0, len(wrapped) - chat_height)
+                self.scroll_offset = min(
+                    max(0, self.scroll_offset), max_offset
+                )
+                end = len(wrapped) - self.scroll_offset
+                start = max(0, end - chat_height)
+                visible = wrapped[start:end]
+
+                visible_attrs = self._wrapped_colors(width - 1)[start:end]
+                for index, line in enumerate(visible):
+                    attr = (
+                        visible_attrs[index]
+                        if index < len(visible_attrs) else 0
+                    )
+                    self._safe_add(
+                        chat_top + index, 0, line, width - 1, attr
+                    )
+
+            if panel_count:
+                selected = self.suggestion_index % len(filtered_suggestions)
+                first = max(
+                    0,
+                    min(
+                        selected - panel_count + 1,
+                        len(filtered_suggestions) - panel_count,
+                    ),
+                )
+                for row in range(panel_count):
+                    item_index = first + row
+                    item = filtered_suggestions[item_index]
+                    marker = "> " if item_index == selected else "  "
+                    attr = (
+                        curses.A_REVERSE | curses.A_BOLD
+                        if item_index == selected else 0
+                    )
+                    self._safe_add(
+                        panel_top + row, 0, marker + item,
+                        width - 1, attr,
+                    )
 
             self._safe_add(
-                height - 2, 0, "─" * (width - 1), width - 1,
+                separator_y, 0, "─" * (width - 1), width - 1,
                 self._color_attr((85, 199, 232)),
             )
 
-            prompt = "Kamu > " + self.input_buffer
-            self._safe_add(
-                height - 1, 0, prompt, width - 1,
-                curses.A_BOLD | self._color_attr((112, 221, 181)),
+            prompt_attr = (
+                curses.A_BOLD | self._color_attr((112, 221, 181))
             )
+            for index, line in enumerate(visible_input):
+                self._safe_add(
+                    prompt_top + index, 0, line,
+                    width - 1, prompt_attr,
+                )
 
-            cursor_x = min(
-                width - 1,
-                len("Kamu > ") + len(self.input_buffer),
-            )
+            cursor_y = height - 1
+            cursor_x = min(width - 1, len(visible_input[-1]))
             try:
-                self.screen.move(height - 1, cursor_x)
+                self.screen.move(cursor_y, cursor_x)
             except curses.error:
                 pass
 
@@ -282,8 +354,81 @@ class CursesConversationUI:
         except curses.error:
             pass
 
+    def _read_escape_sequence(self):
+        """Read an ANSI escape sequence after its initial ESC character."""
+        sequence = ""
+        set_timeout = getattr(self.screen, "timeout", None)
+        if not callable(set_timeout):
+            return sequence
+        set_timeout(500)
+        try:
+            while len(sequence) < 16:
+                try:
+                    key = self.screen.get_wch()
+                except curses.error:
+                    break
+                if not isinstance(key, str):
+                    break
+                sequence += key
+                if len(sequence) > 1 and 0x40 <= ord(sequence[-1]) <= 0x7E:
+                    break
+        finally:
+            if callable(set_timeout):
+                set_timeout(-1)
+        return sequence
+
+    def _read_bracketed_paste(self):
+        """Read a bracketed paste without treating pasted newlines as Enter."""
+        end_marker = "\x1b[201~"
+        output = []
+        pending = ""
+
+        self.screen.timeout(2000)
+        try:
+            while self.running:
+                try:
+                    key = self.screen.get_wch()
+                except curses.error:
+                    # Stop safely if the paste terminator never arrives.
+                    break
+
+                if key == curses.KEY_RESIZE:
+                    self._draw()
+                    continue
+                if not isinstance(key, str):
+                    continue
+
+                pending += key
+                if pending.endswith(end_marker):
+                    pending = pending[:-len(end_marker)]
+                    output.append(pending)
+                    pending = ""
+                    break
+
+                # Keep only a possible terminator prefix in pending.
+                while pending and not end_marker.startswith(pending):
+                    output.append(pending[0])
+                    pending = pending[1:]
+        finally:
+            self.screen.timeout(-1)
+
+        if pending:
+            output.append(pending)
+
+        value = "".join(output)
+        value = value.replace("\r\n", "\n").replace("\r", "\n")
+        value = "".join(
+            char for char in value
+            if char in ("\n", "\t") or char.isprintable()
+        )
+        self.input_buffer += value
+        self.suggestions_open = self.input_buffer.startswith("/")
+        self.suggestion_index = 0
+
     def _read_input(self):
         self.input_buffer = ""
+        self.suggestions_open = False
+        self.suggestion_index = 0
         self._draw()
 
         while self.running:
@@ -296,9 +441,55 @@ class CursesConversationUI:
                 self._draw()
                 continue
 
+            if key == "\x1b":
+                sequence = self._read_escape_sequence()
+
+                if sequence == "[200~":
+                    self._read_bracketed_paste()
+                    self._draw()
+                    continue
+
+                key_map = {
+                    "[A": curses.KEY_UP,
+                    "OA": curses.KEY_UP,
+                    "[B": curses.KEY_DOWN,
+                    "OB": curses.KEY_DOWN,
+                    "[5~": curses.KEY_PPAGE,
+                    "[6~": curses.KEY_NPAGE,
+                    "[H": curses.KEY_HOME,
+                    "[1~": curses.KEY_HOME,
+                    "OH": curses.KEY_HOME,
+                    "[F": curses.KEY_END,
+                    "[4~": curses.KEY_END,
+                    "OF": curses.KEY_END,
+                }
+
+                if sequence:
+                    key = key_map.get(sequence)
+                    if key is None:
+                        continue
+                else:
+                    if self.suggestions_open:
+                        self.suggestions_open = False
+                        self._draw()
+                        continue
+                    return None
+
             if key in ("\n", "\r", curses.KEY_ENTER):
+                filtered = (
+                    self._filtered_suggestions()
+                    if self.suggestions_open else []
+                )
+                if filtered:
+                    selected = self.suggestion_index % len(filtered)
+                    self.input_buffer = filtered[selected]
+                    self.suggestions_open = False
+                    self._draw()
+                    continue
+
                 value = self.input_buffer
                 self.input_buffer = ""
+                self.suggestions_open = False
                 self.write(
                     "\x1b[38;2;255;220;120m"
                     + "Kamu > " + value
@@ -308,10 +499,40 @@ class CursesConversationUI:
 
             if key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
                 self.input_buffer = self.input_buffer[:-1]
+                self.suggestions_open = self.input_buffer.startswith("/")
+                self.suggestion_index = 0
                 self._draw()
                 continue
 
-            if key in (curses.KEY_PPAGE, curses.KEY_UP):
+            if key in (curses.KEY_UP, curses.KEY_DOWN):
+                filtered = (
+                    self._filtered_suggestions()
+                    if self.suggestions_open else []
+                )
+                if filtered:
+                    if key == curses.KEY_UP:
+                        self.suggestion_index = (
+                            self.suggestion_index - 1
+                        ) % len(filtered)
+                    else:
+                        self.suggestion_index = (
+                            self.suggestion_index + 1
+                        ) % len(filtered)
+                    self._draw()
+                    continue
+
+                if key == curses.KEY_UP:
+                    height, width = self.screen.getmaxyx()
+                    maximum = self._max_scroll_offset(
+                        max(1, width - 1), max(1, height - 4)
+                    )
+                    self.scroll_offset = min(maximum, self.scroll_offset + 5)
+                else:
+                    self.scroll_offset = max(0, self.scroll_offset - 5)
+                self._draw()
+                continue
+
+            if key == curses.KEY_PPAGE:
                 height, width = self.screen.getmaxyx()
                 maximum = self._max_scroll_offset(
                     max(1, width - 1), max(1, height - 4)
@@ -320,7 +541,7 @@ class CursesConversationUI:
                 self._draw()
                 continue
 
-            if key in (curses.KEY_NPAGE, curses.KEY_DOWN):
+            if key == curses.KEY_NPAGE:
                 self.scroll_offset = max(0, self.scroll_offset - 5)
                 self._draw()
                 continue
@@ -338,14 +559,45 @@ class CursesConversationUI:
                 self._draw()
                 continue
 
-            if key == "\x1b":
-                return None
 
             if isinstance(key, str) and key.isprintable():
                 self.input_buffer += key
+                self.suggestions_open = self.input_buffer.startswith("/")
+                self.suggestion_index = 0
                 self._draw()
 
         return None
+
+    def wait_for_enter(self, prompt="Tekan Enter untuk kembali ke percakapan..."):
+        """Keep command output visible until Enter or Escape is pressed."""
+        if self.screen is None:
+            return
+
+        self.lines.append(prompt)
+        self.line_colors.append(0)
+        self.scroll_offset = 0
+        self._draw()
+
+        try:
+            while True:
+                try:
+                    key = self.screen.get_wch()
+                except curses.error:
+                    continue
+
+                if key == curses.KEY_RESIZE:
+                    self._draw()
+                    continue
+
+                if key in ("\n", "\r", curses.KEY_ENTER, "\x1b"):
+                    break
+        finally:
+            if self.lines and self.lines[-1] == prompt:
+                self.lines.pop()
+                if self.line_colors:
+                    self.line_colors.pop()
+            self.scroll_offset = 0
+            self._draw()
 
     def _main(self, screen, on_line, should_continue):
         self.screen = screen
@@ -356,9 +608,16 @@ class CursesConversationUI:
         except curses.error:
             pass
 
+        paste_disable = None
         try:
-            screen.keypad(True)
+            screen.keypad(False)
             screen.timeout(-1)
+
+            paste_enable = curses.tigetstr("BE")
+            paste_disable = curses.tigetstr("BD")
+            if paste_enable:
+                os.write(1, paste_enable)
+
             self._init_colors()
             self._draw()
 
@@ -377,8 +636,12 @@ class CursesConversationUI:
                 self._draw()
 
         finally:
-            self.running = False
-            self.screen = None
+            try:
+                if paste_disable:
+                    os.write(1, paste_disable)
+            finally:
+                self.running = False
+                self.screen = None
 
     def suspend_call(self, callback, *args, **kwargs):
         """Temporarily restore the terminal for a non-curses input function."""

@@ -104,9 +104,31 @@ class CoreEngine:
         ):
             persona_instruction = active_persona.to_instruction()
 
+        memory_context = None
+        if self.permission_manager.is_allowed(resolved_id, "memory"):
+            memory_context = request.memory_context
+
+        system_instruction = request.system_instruction
+        if memory_context:
+            memory_header = "[CYHOEDDUSS SMART MEMORY CONTEXT]\n"
+            available = (
+                ProviderRequest.MAX_SYSTEM_INSTRUCTION_LENGTH
+                - len(system_instruction or "")
+                - len(memory_header)
+                - 2
+            )
+            if available > 0:
+                memory_block = memory_header + memory_context[:available]
+                system_instruction = (
+                    (system_instruction + "\n\n")
+                    if system_instruction else ""
+                ) + memory_block
+
         prepared_request = replace(
             request,
+            system_instruction=system_instruction,
             persona_instruction=persona_instruction,
+            memory_context=None,
         )
 
         try:
@@ -145,6 +167,21 @@ class CoreEngine:
                     ):
                         raise ProviderError(
                             "Cloudflare credentials are unavailable."
+                        )
+                elif credential_type == "deepseek_web":
+                    getter = getattr(
+                        self.vault_session_manager,
+                        "get_deepseek_web_token",
+                        None,
+                    )
+                    if not callable(getter):
+                        raise ProviderError(
+                            "DeepSeek Web credentials are unavailable."
+                        )
+                    credential = getter()
+                    if not isinstance(credential, str) or not credential:
+                        raise ProviderError(
+                            "DeepSeek Web credentials are unavailable."
                         )
                 elif credential_type == "string":
                     credential = self.vault_session_manager.get(resolved_id)

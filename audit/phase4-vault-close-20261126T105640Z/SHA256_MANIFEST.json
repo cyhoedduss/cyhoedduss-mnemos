@@ -1,6 +1,0 @@
-{
-  "credential_vault.py.after": "2eb714e7e2a767f96a0ac9b0198a90530e465358fa95901cc1f6bba7b5bb3d3e",
-  "credential_vault.py.before": "814b3205fe264e85c62e23b4819e3ce70a22a7800282ea39ebbb3d11bde80cb0",
-  "test_credential_vault.py.after": "1ccb4188721d9f9fd8abce4c942ab6fce87535cadc3f6471178de44c3504d543",
-  "test_credential_vault.py.before": "9b97828e91d17086ae992a58cb4c9a8534f032e7c31fefb2feae330519d632ff"
-}

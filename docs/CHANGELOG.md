@@ -213,3 +213,14 @@
 - Menegaskan SMART MEMORY dan backup/restore tidak termasuk ruang lingkup v1.0.
 - Memperjelas SEC-004 sebagai keterbatasan enkripsi HISTORY at-rest dan SEC-005 sebagai risiko TOCTOU yang ditunda.
 - Menambahkan dokumen status rilis dan batas kualifikasi provider.
+
+## 2026-12-09 — CYHOEDDUSS-MNEMOS Integration Completion
+
+- Mencatat penyelesaian integrasi Smart Memory ke CYHOEDDUSS dalam laporan MNEMOS terpisah.
+- Menegaskan bahwa integrasi Smart Memory saat ini hanya untuk PowerBrain; provider lain tidak termasuk.
+- Mendokumentasikan persetujuan eksplisit kandidat, izin provider default-deny, dan izin yang kembali OFF setelah restart.
+- Mendokumentasikan pemisahan HISTORY dan Smart Memory serta lifecycle kunci yang terikat pada Vault.
+- Mencatat penyelesaian `/help`, autocomplete slash, dan perbaikan bracketed paste.
+- Mencatat verifikasi terakhir: 666 passed, 3 skipped; compileall dan git diff checks berhasil.
+- `/copy` enhancement tetap ditunda; Roadmap 4 tidak menjadi pekerjaan aktif.
+- Mempertahankan laporan audit Roadmap 3 sebelumnya sebagai catatan historis pra-integrasi.

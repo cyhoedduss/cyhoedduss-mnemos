@@ -25,6 +25,8 @@ from .providers.zai import ZaiProviderAdapter
 from .providers.openrouter import OpenRouterProviderAdapter
 from .providers.aihorde import AIHordeProviderAdapter
 from .providers.cloudflare import CloudflareProviderAdapter
+from .providers.powerbrain import PowerBrainProviderAdapter
+from .providers.deepseek_web import DeepSeekWebProviderAdapter
 from .vault_session import VaultSessionManager
 
 
@@ -47,6 +49,9 @@ class NexusApplication:
             'openai/gpt-oss-120b',
         }),
     }
+
+    VERIFIED_POWERBRAIN_MODELS = ("gpt-5",)
+    VERIFIED_DEEPSEEK_WEB_MODELS = ("deepseek-web",)
 
     VERIFIED_GEMINI_MODELS = (
         "gemini-3.1-flash-lite",
@@ -91,6 +96,8 @@ class NexusApplication:
             "zai": cls.VERIFIED_ZAI_MODELS,
             "aihorde": cls.VERIFIED_AIHORDE_MODELS,
             "cloudflare": cls.VERIFIED_CLOUDFLARE_MODELS,
+            "powerbrain": cls.VERIFIED_POWERBRAIN_MODELS,
+            "deepseek_web": cls.VERIFIED_DEEPSEEK_WEB_MODELS,
         }.get(provider_id)
 
     def __init__(
@@ -139,6 +146,7 @@ class NexusApplication:
         )
         self._active_conversation_id = None
         self._active_conversation_provider = None
+        self.smart_memory = None
         self._last_response_content = None
         self._search_pending = False
         self.commands = CommandProcessor()
@@ -160,9 +168,10 @@ class NexusApplication:
         self._header_rendered = False
         self._register_available_providers()
 
-        configured = self.config.get("default_provider")
-        if configured and configured in self.engine.list_providers():
-            self.selected_provider = configured
+        # PowerBrain selalu menjadi provider awal NEXUS.
+        # Konfigurasi provider lain tetap tersedia untuk pemilihan manual.
+        self.selected_provider = "powerbrain"
+        self.selected_model = "gpt-5"
 
     def _register_available_providers(self):
         if "gemini" not in self.engine.list_providers():
@@ -177,9 +186,15 @@ class NexusApplication:
             self.engine.register_provider(AIHordeProviderAdapter())
         if "cloudflare" not in self.engine.list_providers():
             self.engine.register_provider(CloudflareProviderAdapter())
+        if "powerbrain" not in self.engine.list_providers():
+            self.engine.register_provider(PowerBrainProviderAdapter())
+        if "deepseek_web" not in self.engine.list_providers():
+            self.engine.register_provider(DeepSeekWebProviderAdapter())
 
         # Aktifkan System Persona hanya untuk provider aktif NEXUS.
-        for provider_id in ("gemini", "groq", "aihorde", "zai", "cloudflare"):
+        for provider_id in (
+            "gemini", "groq", "aihorde", "zai", "cloudflare", "powerbrain"
+        ):
             self.engine.permission_manager.set_permission(
                 provider_id, "persona", True
             )
@@ -584,6 +599,21 @@ class NexusApplication:
 
         provider_id = self.selected_provider
 
+        if provider_id == "powerbrain":
+            while True:
+                self._refresh_menu_screen()
+                self.output("Model PowerBrain:")
+                self.output("1. gpt-5")
+                self.output("0. Kembali")
+                choice = self.input_fn("Model > ").strip()
+
+                if choice == "0":
+                    return
+                if choice == "1":
+                    self._select_model("gpt-5")
+                    self._pause_menu_result()
+                    return
+
         if provider_id in ("gemini", "groq", "zai"):
             if provider_id == "gemini":
                 models = self.VERIFIED_GEMINI_MODELS
@@ -791,7 +821,10 @@ class NexusApplication:
         if self.interactive_terminal and self.input_fn is input:
             from .terminal_ui import CursesConversationUI
 
-            ui = CursesConversationUI(status=self.connection_status)
+            ui = CursesConversationUI(
+                status=self.connection_status,
+                suggestions=self.commands.completion_commands(),
+            )
             previous_output = self.output
             self._conversation_ui = ui
             self.output = ui.write
@@ -802,6 +835,13 @@ class NexusApplication:
             def on_line(line):
                 try:
                     self.handle_line(line)
+                    parts = line.strip().split(maxsplit=2)
+                    if (
+                        len(parts) >= 2
+                        and parts[0].lower() == "/history"
+                        and parts[1].lower() in ("list", "show")
+                    ):
+                        ui.wait_for_enter()
                 except (CyhoeddussError, ValueError) as exc:
                     self.output(f"Error: {exc}")
 
@@ -837,9 +877,48 @@ class NexusApplication:
         finally:
             self._conversation_active = False
 
+    def _help_entries(self):
+        return (
+            ("/help", "Tampilkan bantuan"),
+            ("/copy", "Salin jawaban AI terakhir"),
+            ("/search", "Aktifkan Web Search untuk pesan berikutnya"),
+            ("/search status", "Periksa aktivasi Web Search"),
+            ("/search off", "Batalkan aktivasi Web Search"),
+            ("/status", "Periksa status aktual"),
+            ("/provider list", "Daftar provider tersedia"),
+            ("/provider select ID", "Pilih provider"),
+            ("/provider memory status", "Periksa izin Recall"),
+            ("/provider memory on", "Izinkan Recall untuk provider"),
+            ("/provider memory off", "Cabut izin Recall"),
+            ("/provider auth anonymous", "Gunakan AI Horde anonim"),
+            ("/provider auth api_key", "Gunakan API key dari Vault"),
+            ("/model list", "Daftar model provider terverifikasi"),
+            ("/model refresh", "Perbarui status katalog AI Horde"),
+            ("/model select NAMA", "Pilih model"),
+            ("/history list", "Daftar sesi lokal"),
+            ("/history show ID", "Lihat isi sesi"),
+            ("/history continue ID", "Lanjutkan sesi"),
+            ("/history delete ID", "Hapus sesi"),
+            ("/ingat", "Bantuan Smart Memory"),
+            ("/ingat TEKS", "Ajukan kandidat ingatan"),
+            ("/ingat daftar", "Lihat kandidat tertunda"),
+            ("/ingat setujui ID", "Simpan kandidat secara permanen"),
+            ("/ingat tolak ID", "Tolak kandidat"),
+            ("/vault status", "Status Vault"),
+            ("/vault init", "Buat Vault baru"),
+            ("/vault unlock", "Buka Vault"),
+            ("/vault lock", "Kunci Vault"),
+            ("/vault add ID", "Simpan API key"),
+            ("/vault remove ID", "Hapus API key"),
+            ("/vault list", "Daftar provider berkredensial"),
+            ("/exit", "Keluar"),
+        )
+
     def _help_menu(self):
-        self._help()
+        entries = self._help_entries()
+
         while self.running:
+            self._help()
             try:
                 line = self.input_fn("Bantuan > ").strip()
             except (EOFError, KeyboardInterrupt, StopIteration):
@@ -848,41 +927,62 @@ class NexusApplication:
 
             if line.lower() in ("/back", "/menu"):
                 return
+
             if not line:
                 continue
 
-            try:
+            if line.lower() == "/exit":
                 self.handle_line(line)
-            except (CyhoeddussError, ValueError) as exc:
+                return
+
+            if not line.isdigit():
+                self.output("Masukkan nomor perintah, atau /back untuk kembali.")
+                self._pause_menu_result()
+                continue
+
+            number = int(line)
+            if number < 1 or number > len(entries):
+                self.output("Nomor perintah tidak tersedia.")
+                self._pause_menu_result()
+                continue
+
+            command = entries[number - 1][0]
+            parts = command.split()
+
+            if parts[-1] in ("ID", "NAMA", "TEKS"):
+                label = parts[-1]
+                try:
+                    argument = self.input_fn(
+                        f"Masukkan {label} untuk {command}: "
+                    ).strip()
+                except (EOFError, KeyboardInterrupt, StopIteration):
+                    self.output("")
+                    return
+
+                if not argument:
+                    self.output(f"{label} tidak boleh kosong.")
+                    self._pause_menu_result()
+                    continue
+
+                command = " ".join(parts[:-1] + [argument])
+
+            try:
+                self.handle_line(command)
+            except (CyhoeddussError, ValueError, IndexError) as exc:
                 self.output(f"Error: {exc}")
+
+            if self.running:
+                self._pause_menu_result()
+                self._clear_screen()
 
     def _help(self):
         self.output("Perintah NEXUS Testing:")
-        self.output("  /help                 Tampilkan bantuan")
-        self.output("  /copy                 Salin jawaban AI terakhir")
-        self.output("  /search               Aktifkan Web Search untuk pesan berikutnya")
-        self.output("  /search status        Periksa aktivasi Web Search")
-        self.output("  /search off           Batalkan aktivasi Web Search")
-        self.output("  /status               Periksa status aktual")
-        self.output("  /provider list        Daftar provider tersedia")
-        self.output("  /provider select ID   Pilih provider")
-        self.output("  /provider auth anonymous  Gunakan AI Horde anonim")
-        self.output("  /provider auth api_key    Gunakan API key dari Vault")
-        self.output("  /model list           Daftar model provider terverifikasi")
-        self.output("  /model refresh        Perbarui status katalog AI Horde")
-        self.output("  /model select NAMA    Pilih model")
-        self.output("  /history list         Daftar sesi lokal")
-        self.output("  /history show ID      Lihat isi sesi")
-        self.output("  /history continue ID  Lanjutkan sesi")
-        self.output("  /history delete ID    Hapus sesi")
-        self.output("  /vault status         Status Vault")
-        self.output("  /vault init           Buat Vault baru")
-        self.output("  /vault unlock         Buka Vault")
-        self.output("  /vault lock           Kunci Vault")
-        self.output("  /vault add ID         Simpan API key")
-        self.output("  /vault remove ID      Hapus API key")
-        self.output("  /vault list           Daftar provider berkredensial")
-        self.output("  /exit                 Keluar")
+        for number, (command, description) in enumerate(
+            self._help_entries(), start=1
+        ):
+            self.output(
+                f"  {number:2}. {command:<28} {description}"
+            )
 
     def _status(self):
         providers = self.engine.list_providers()
@@ -924,14 +1024,147 @@ class NexusApplication:
                     + ("Tersedia" if present else "Belum tersedia")
                 )
 
+    def _provider_memory_command(self, action):
+        provider_id = self.selected_provider
+        if not provider_id:
+            raise ValidationError("Pilih provider terlebih dahulu.")
+
+        manager = self.engine.permission_manager
+        if action == "status":
+            enabled = manager.is_allowed(provider_id, "memory")
+            self.output(
+                f"Izin Smart Memory untuk {provider_id}: "
+                + ("ON" if enabled else "OFF")
+            )
+            return
+
+        if action == "on":
+            if not self.vault.is_unlocked or self.smart_memory is None:
+                raise ValidationError(
+                    "Buka Vault terlebih dahulu agar Smart Memory tersedia."
+                )
+            manager.set_permission(provider_id, "memory", True)
+            self.output(
+                f"Izin Smart Memory untuk {provider_id} diaktifkan."
+            )
+            return
+
+        if action == "off":
+            manager.set_permission(provider_id, "memory", False)
+            self.output(
+                f"Izin Smart Memory untuk {provider_id} dinonaktifkan."
+            )
+            return
+
+        raise ValidationError("Pengaturan izin Memory tidak dikenal.")
+
+    def _build_memory_context(self, session_id, query):
+        if (
+            not session_id
+            or not self.vault.is_unlocked
+            or self.smart_memory is None
+            or not self.engine.permission_manager.is_allowed(
+                self.selected_provider, "memory"
+            )
+        ):
+            return None
+
+        try:
+            thread_id = self.smart_memory.get_history_thread(session_id)
+            if not thread_id:
+                return None
+
+            package = self.smart_memory.assemble_context(
+                thread_id,
+                query,
+                max_characters=6000,
+                recent_messages=0,
+            )
+
+            sections = []
+
+            def add_section(title, value):
+                if isinstance(value, str) and value.strip():
+                    sections.append(title + ":\n" + value.strip())
+
+            add_section("Ringkasan sebelumnya", package.previous_summary)
+
+            if package.current_topics:
+                add_section(
+                    "Topik aktif",
+                    "\n".join(str(item) for item in package.current_topics),
+                )
+
+            if package.relevant_memories:
+                entries = []
+                for item in package.relevant_memories:
+                    if isinstance(item, dict):
+                        content = item.get("content")
+                        category = item.get("category", "general")
+                        if isinstance(content, str) and content.strip():
+                            entries.append(f"- [{category}] {content}")
+                add_section("Memori yang relevan", "\n".join(entries))
+
+            if package.confirmed_decisions:
+                add_section(
+                    "Keputusan terkonfirmasi",
+                    "\n".join("- " + str(item) for item in package.confirmed_decisions),
+                )
+
+            if package.unresolved_questions:
+                add_section(
+                    "Pertanyaan terbuka",
+                    "\n".join("- " + str(item) for item in package.unresolved_questions),
+                )
+
+            if package.pending_tasks:
+                add_section(
+                    "Tugas tertunda",
+                    "\n".join("- " + str(item) for item in package.pending_tasks),
+                )
+
+            if package.continuity_ledger:
+                entries = []
+                for item in package.continuity_ledger:
+                    if isinstance(item, dict):
+                        entries.append(
+                            "- [{status}] {kind}: {text}".format(
+                                status=item.get("status", ""),
+                                kind=item.get("kind", ""),
+                                text=item.get("text", ""),
+                            )
+                        )
+                add_section("Continuity ledger", "\n".join(entries))
+
+            result = "\n\n".join(sections).strip()
+            return result[:6000] if result else None
+        except Exception:
+            self.output(
+                "Peringatan: Recall tidak tersedia; pesan dikirim tanpa konteks Memory."
+            )
+            return None
+
     def _select_provider(self, provider_id):
         provider_id = provider_id.strip().lower()
         self.engine.provider_registry.get(provider_id)
         if provider_id != self.selected_provider:
             self._active_conversation_id = None
             self._active_conversation_provider = None
-            self.selected_model = None
-            self.config.update(default_model=None)
+            self.selected_model = (
+                (
+                    "gpt-5" if provider_id == "powerbrain"
+                    else "deepseek-web" if provider_id == "deepseek_web"
+                    else None
+                )
+            )
+            self.config.update(default_model=self.selected_model)
+        elif provider_id == "powerbrain":
+            self.selected_model = "gpt-5"
+            self.config.update(default_model="gpt-5")
+        elif provider_id == "deepseek_web":
+            self.selected_model = "deepseek-web"
+            self.config.update(default_model="deepseek-web")
+
         self.selected_provider = provider_id
         self.connection_status = "OFFLINE"
         self.connection_detail = "Provider berubah; koneksi belum diuji"
@@ -1136,6 +1369,47 @@ class NexusApplication:
             return ui.suspend_call(self.secret_fn, prompt)
         return self.secret_fn(prompt)
 
+    def _open_smart_memory(self):
+        """Open encrypted Smart Memory only while the Vault is unlocked."""
+        if not getattr(self.vault, "is_unlocked", False):
+            return False
+
+        if self.smart_memory is not None:
+            return True
+
+        key_factory = getattr(
+            self.vault, "derive_smart_memory_fernet", None
+        )
+        vault_path = getattr(self.vault, "path", None)
+
+        if not callable(key_factory) or vault_path is None:
+            return False
+
+        try:
+            from cyhoedduss_smart_memory.engine import SmartMemory
+
+            database_path = vault_path.with_name("smart_memory.db")
+            self.smart_memory = SmartMemory(
+                database_path,
+                key_factory=key_factory,
+            )
+            return True
+        except Exception:
+            self.smart_memory = None
+            self.output(
+                "Smart Memory tidak dapat dibuka; "
+                "fitur memori dinonaktifkan."
+            )
+            return False
+
+    def _close_smart_memory(self):
+        """Release Smart Memory connection and its in-memory encryption key."""
+        memory = self.smart_memory
+        self.smart_memory = None
+
+        if memory is not None:
+            memory.close()
+
     def _vault_command(self, action, provider_id=None):
         if action == "status":
             self.output(f"Vault: {self.vault.state.value}")
@@ -1149,6 +1423,7 @@ class NexusApplication:
             first = self._secret_input("Buat passphrase Vault: ")
             second = self._secret_input("Ulangi passphrase: ")
             self.vault.initialize(first, second)
+            self._open_smart_memory()
             self.output("Vault berhasil dibuat dan dibuka.")
             if self.interactive_terminal and self._header_rendered:
                 self._render_connection_status()
@@ -1156,17 +1431,22 @@ class NexusApplication:
 
         if action == "unlock":
             if self.vault.is_unlocked:
+                self._open_smart_memory()
                 self.output("Vault sudah terbuka.")
                 return
             phrase = self._secret_input("Passphrase Vault: ")
             self.vault.unlock(phrase)
+            self._open_smart_memory()
             self.output("Vault berhasil dibuka.")
             if self.interactive_terminal and self._header_rendered:
                 self._render_connection_status()
             return
 
         if action == "lock":
-            self.vault.lock()
+            try:
+                self._close_smart_memory()
+            finally:
+                self.vault.lock()
             self.output("Vault dikunci.")
             if self.interactive_terminal and self._header_rendered:
                 self._render_connection_status()
@@ -1193,10 +1473,23 @@ class NexusApplication:
                 phrase = self._secret_input("Passphrase Vault: ")
                 self.vault.unlock(phrase)
 
+            self._open_smart_memory()
+
             phrase = self._secret_input(
                 "Verifikasi passphrase Vault: "
             )
             self.vault.verify_passphrase(phrase)
+
+            if provider_id == "deepseek_web":
+                token = self._secret_input(
+                    "DeepSeek Web userToken: "
+                )
+                self.vault.set_deepseek_web_token(token)
+                del token
+                self.output(
+                    "DeepSeek Web userToken tersimpan di Vault."
+                )
+                return
 
             if provider_id == "cloudflare":
                 account_id = self._secret_input(
@@ -1329,10 +1622,12 @@ class NexusApplication:
                     if len(prompt) > ProviderRequest.MAX_MESSAGE_LENGTH:
                         prompt = prompt[-ProviderRequest.MAX_MESSAGE_LENGTH:]
 
+        memory_context = self._build_memory_context(session_id, message)
         request = ProviderRequest(
             message=prompt,
             model=self.selected_model,
             conversation_id=session_id,
+            memory_context=memory_context,
             web_search=web_search_requested,
         )
 
@@ -1453,6 +1748,7 @@ class NexusApplication:
         self._last_response_content = response.content
 
         history_warning = None
+        smart_memory_warning = None
         if self.history_manager is not None and not history_enabled:
             if not self.vault.is_unlocked:
                 history_warning = (
@@ -1465,7 +1761,7 @@ class NexusApplication:
                 )
         if history_enabled:
             try:
-                self.history_manager.add_exchange(
+                saved_messages = self.history_manager.add_exchange(
                     session_id,
                     message,
                     response.content,
@@ -1489,6 +1785,28 @@ class NexusApplication:
                 self._active_conversation_id = session_id
                 self._active_conversation_provider = self.selected_provider
 
+                if self.smart_memory is not None:
+                    try:
+                        title = (
+                            message.strip().replace("\\n", " ")[:200]
+                            or "Percakapan"
+                        )
+                        thread_id = (
+                            self.smart_memory.get_or_create_history_thread(
+                                session_id, title
+                            )
+                        )
+                        self.smart_memory.update_summary_from_history(
+                            thread_id,
+                            saved_messages,
+                            keep_recent=8,
+                        )
+                    except Exception:
+                        smart_memory_warning = (
+                            "PERINGATAN: Ringkasan Smart Memory gagal "
+                            "diperbarui; HISTORY tetap tersimpan."
+                        )
+
         self.connection_status = "ONLINE"
         self.connection_detail = "Respons provider berhasil diterima"
         self.connected_provider = response.provider
@@ -1505,6 +1823,8 @@ class NexusApplication:
                     self.output(f"  {index}. {title} — {uri}")
         if history_warning:
             self.output(history_warning)
+        if smart_memory_warning:
+            self.output(smart_memory_warning)
         metrics = [f"Waktu respons: {elapsed:.2f} detik"]
 
         usage = getattr(response, "usage", None)
@@ -1528,6 +1848,72 @@ class NexusApplication:
             conversation_ui.write(metrics_text, compact=True)
         else:
             self.output(metrics_text)
+
+    def _memory_command(self, action=None, value=None):
+        if action is None:
+            self.output("Perintah Smart Memory:")
+            self.output("  /ingat TEKS           Ajukan kandidat ingatan")
+            self.output("  /ingat daftar         Lihat kandidat tertunda")
+            self.output("  /ingat setujui ID     Simpan secara permanen")
+            self.output("  /ingat tolak ID       Tolak kandidat")
+            return
+
+        if not self.vault.is_unlocked:
+            raise ValidationError(
+                "Buka Vault terlebih dahulu untuk mengakses Smart Memory."
+            )
+
+        memory = self.smart_memory
+        if memory is None:
+            raise ValidationError(
+                "Smart Memory tidak tersedia. Periksa status Vault."
+            )
+
+        if action == "buat":
+            if not value:
+                raise ValidationError("Isi ingatan tidak boleh kosong.")
+
+            candidate = memory.propose_memory(value)
+            self.output(
+                f"Kandidat dibuat: {candidate.candidate_id}. "
+                "Belum disimpan permanen; setujui jika sudah benar."
+            )
+            return
+
+        if action == "daftar":
+            candidates = memory.pending_candidates()
+            if not candidates:
+                self.output("Tidak ada kandidat ingatan yang tertunda.")
+                return
+
+            for candidate in candidates:
+                self.output(
+                    f"{candidate.candidate_id} | "
+                    f"{candidate.category} | {candidate.content}"
+                )
+            return
+
+        if action == "setujui":
+            if not value:
+                raise ValidationError("ID kandidat wajib diberikan.")
+
+            memory_id = memory.approve_memory(value)
+            self.output(
+                f"Kandidat disetujui dan disimpan terenkripsi: {memory_id}"
+            )
+            return
+
+        if action == "tolak":
+            if not value:
+                raise ValidationError("ID kandidat wajib diberikan.")
+
+            if not memory.reject_memory(value):
+                raise ValidationError("Kandidat tidak ditemukan atau sudah diproses.")
+
+            self.output("Kandidat ditolak dan dihapus dari antrean.")
+            return
+
+        raise ValidationError("Operasi Smart Memory tidak dikenal.")
 
     def _history_command(self, action, session_id=None):
         if self.session_manager is None or self.history_manager is None:
@@ -1699,7 +2085,9 @@ class NexusApplication:
         elif command.name == "providers":
             self.output(", ".join(self.engine.list_providers()))
         elif command.name == "provider":
-            if args[0] == "list":
+            if args[0] == "memory":
+                self._provider_memory_command(args[1])
+            elif args[0] == "list":
                 self.output(", ".join(self.engine.list_providers()))
             elif args[0] == "select":
                 self._select_provider(args[1])
@@ -1742,6 +2130,8 @@ class NexusApplication:
             self._vault_command(*args)
         elif command.name == "history":
             self._history_command(*args)
+        elif command.name == "ingat":
+            self._memory_command(*args)
         elif command.name == "exit":
             self.running = False
         else:
@@ -1787,6 +2177,13 @@ class NexusApplication:
                         self.running = False
                     elif choice.startswith("/"):
                         self.handle_line(choice)
+                        parts = choice.strip().split(maxsplit=2)
+                        if (
+                            len(parts) >= 2
+                            and parts[0].lower() == "/history"
+                            and parts[1].lower() in ("list", "show")
+                        ):
+                            self._pause_menu_result()
                     elif choice:
                         self.output("Tidak ada pilihan.")
                 except (CyhoeddussError, ValueError, StopIteration) as exc:
@@ -1794,7 +2191,10 @@ class NexusApplication:
                     self.output(f"Error: {exc}")
                     self._pause_menu_result()
         finally:
-            self.vault.close()
+            try:
+                self._close_smart_memory()
+            finally:
+                self.vault.close()
             self.output("CYHOEDDUSS NEXUS ditutup.")
 
 
