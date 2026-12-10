@@ -247,10 +247,31 @@ class NexusApplication:
         }
         return labels.get(self.connection_status, "● OFFLINE")
 
+    def _vault_status_label(self):
+        state = getattr(self.vault, "state", None)
+        unlocked = getattr(self.vault, "is_unlocked", False)
+        value = getattr(
+            state, "value", "UNLOCKED" if unlocked else "LOCKED"
+        )
+        return "TERBUKA" if value == "UNLOCKED" else "TERKUNCI"
+
+    def _memory_status_enabled(self):
+        provider_id = self.selected_provider
+        return bool(
+            provider_id
+            and self.engine.permission_manager.is_allowed(
+                provider_id, "memory"
+            )
+        )
+
     def _render_connection_status(self):
         ui = getattr(self, "_conversation_ui", None)
         if ui is not None:
             ui.set_status(self.connection_status)
+            ui.set_vault_status(self._vault_status_label())
+            ui.set_memory_status(
+                "ON" if self._memory_status_enabled() else "OFF"
+            )
             return
 
         if getattr(self, "_conversation_active", False):
@@ -400,16 +421,23 @@ class NexusApplication:
         self.output("")
         self.output(f"Provider : {self.selected_provider or 'Belum dipilih'}")
         self.output(f"Model    : {self.selected_model or 'Belum dipilih'}")
-        self.output(f"Koneksi  : {self._connection_label()}")
-        menu_vault_state = getattr(self.vault, "state", None)
-        menu_vault_unlocked = getattr(self.vault, "is_unlocked", False)
-        menu_vault_value = getattr(
-            menu_vault_state,
-            "value",
-            "UNLOCKED" if menu_vault_unlocked else "LOCKED",
+        connection_color = (
+            MINT if self.connection_status == "ONLINE"
+            else CYAN if self.connection_status == "CHECKING"
+            else "\033[38;2;220;110;110m"
         )
-        menu_vault_label = "TERBUKA" if menu_vault_value == "UNLOCKED" else "TERKUNCI"
-        self.output(f"Vault    : {menu_vault_label}")
+        vault_label = self._vault_status_label()
+        memory_label = "ON" if self._memory_status_enabled() else "OFF"
+        off_color = "\033[38;2;220;110;110m"
+        self.output(
+            f"Koneksi  : {self._paint(self._connection_label(), connection_color)}"
+        )
+        self.output(
+            f"Vault    : {self._paint(vault_label, MINT if vault_label == 'TERBUKA' else off_color)}"
+        )
+        self.output(
+            f"Smart Memory : {self._paint(memory_label, MINT if memory_label == 'ON' else off_color)}"
+        )
         self.output("")
         self.output("1. Mulai percakapan")
         self.output("2. Vault")
@@ -823,6 +851,10 @@ class NexusApplication:
 
             ui = CursesConversationUI(
                 status=self.connection_status,
+                vault_status=self._vault_status_label(),
+                memory_status=(
+                    "ON" if self._memory_status_enabled() else "OFF"
+                ),
                 suggestions=self.commands.completion_commands(),
             )
             previous_output = self.output
@@ -1044,6 +1076,7 @@ class NexusApplication:
                     "Buka Vault terlebih dahulu agar Smart Memory tersedia."
                 )
             manager.set_permission(provider_id, "memory", True)
+            self._render_connection_status()
             self.output(
                 f"Izin Smart Memory untuk {provider_id} diaktifkan."
             )
@@ -1051,6 +1084,7 @@ class NexusApplication:
 
         if action == "off":
             manager.set_permission(provider_id, "memory", False)
+            self._render_connection_status()
             self.output(
                 f"Izin Smart Memory untuk {provider_id} dinonaktifkan."
             )
@@ -1171,6 +1205,7 @@ class NexusApplication:
         self.connected_provider = None
         self.connected_model = None
         self.config.update(default_provider=provider_id)
+        self._render_connection_status()
         self.output(f"Provider dipilih: {provider_id}")
 
     def _select_model(self, model):

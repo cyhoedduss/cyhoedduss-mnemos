@@ -12,8 +12,17 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 class CursesConversationUI:
     """Fixed header and prompt with a scrollable conversation area."""
 
-    def __init__(self, status="OFFLINE", title="CYHOEDDUSS NEXUS", suggestions=None):
+    def __init__(
+        self,
+        status="OFFLINE",
+        title="CYHOEDDUSS NEXUS",
+        suggestions=None,
+        vault_status="TERKUNCI",
+        memory_status="OFF",
+    ):
         self.status = status
+        self.vault_status = str(vault_status)
+        self.memory_status = str(memory_status)
         self.title = title
         self.lines = []
         self.line_colors = []
@@ -28,6 +37,14 @@ class CursesConversationUI:
 
     def set_status(self, status):
         self.status = str(status)
+        self._draw()
+
+    def set_vault_status(self, status):
+        self.vault_status = str(status)
+        self._draw()
+
+    def set_memory_status(self, status):
+        self.memory_status = str(status)
         self._draw()
 
     def _color_attr(self, rgb=None):
@@ -246,8 +263,34 @@ class CursesConversationUI:
                 1, 0, "Intelligent & Secure AI Provider Gateway",
                 width - 1, self._color_attr((85, 199, 232)),
             )
+
+            red_pair = self.color_pairs.get("red")
+            red_attr = curses.color_pair(red_pair) if red_pair else 0
+            mint_attr = self._color_attr((112, 221, 181))
+            label_attr = self._color_attr((85, 199, 232))
+            status_segments = (
+                ("Vault: ", label_attr),
+                (
+                    self.vault_status,
+                    mint_attr if self.vault_status == "TERBUKA" else red_attr,
+                ),
+                ("  |  Smart Memory: ", label_attr),
+                (
+                    self.memory_status,
+                    mint_attr if self.memory_status == "ON" else red_attr,
+                ),
+            )
+            status_x = 0
+            for segment, attr in status_segments:
+                available = max(0, width - 1 - status_x)
+                if not available:
+                    break
+                visible = segment[:available]
+                self._safe_add(2, status_x, visible, len(visible), attr)
+                status_x += len(visible)
+
             self._safe_add(
-                2, 0, "─" * (width - 1), width - 1,
+                3, 0, "─" * (width - 1), width - 1,
                 self._color_attr((85, 199, 232)),
             )
 
@@ -274,7 +317,7 @@ class CursesConversationUI:
             prompt_top = height - len(visible_input)
             separator_y = prompt_top - 1
 
-            chat_top = 3
+            chat_top = 4
             filtered_suggestions = (
                 self._filtered_suggestions()
                 if self.suggestions_open else []
