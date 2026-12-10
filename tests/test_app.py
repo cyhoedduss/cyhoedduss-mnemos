@@ -436,8 +436,9 @@ def test_main_menu_contains_numbered_options(tmp_path):
         "1. Mulai percakapan",
         "2. Vault",
         "3. Provider",
-        "4. Status sistem",
-        "5. Bantuan",
+        "4. Smart Memory",
+        "5. Status sistem",
+        "6. Bantuan",
         "0. Keluar",
     ):
         assert item in rendered
@@ -644,7 +645,7 @@ def test_groq_chat_rejects_unverified_legacy_model(tmp_path):
 def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("5", "6", "", "/back", "0"),
+        lines=("6", "6", "", "/back", "0"),
     )
     app.run()
     rendered = "\n".join(output)
@@ -659,7 +660,7 @@ def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
 def test_help_menu_executes_history_list_command(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("5", "17", "", "/back", "0"),
+        lines=("6", "17", "", "/back", "0"),
     )
 
     app.run()

@@ -5,6 +5,7 @@ import pytest
 from cyhoedduss.app import NexusApplication
 from cyhoedduss.commands import CommandProcessor
 from cyhoedduss.errors import ValidationError
+from cyhoedduss_smart_memory.errors import NotFoundError
 
 
 class FakeVault:
@@ -36,7 +37,7 @@ class FakeSmartMemory:
                 self.pending.remove(candidate)
                 self.saved.append(candidate)
                 return "mem_test123"
-        raise ValidationError("Pending candidate not found")
+        raise NotFoundError("Pending candidate not found")
 
     def reject_memory(self, candidate_id):
         for candidate in self.pending:
@@ -115,3 +116,25 @@ def test_ingat_unknown_candidate_is_rejected():
 
     with pytest.raises(ValidationError):
         app.handle_line("/ingat setujui cand_unknown")
+
+
+def test_ingat_unknown_candidate_does_not_end_conversation():
+    app = make_app()
+    app.running = True
+    app.selected_provider = "test"
+    app.selected_model = "test"
+    app.interactive_terminal = False
+    app.color = False
+    lines = iter(("/ingat setujui cand_unknown", "/back"))
+    app.input_fn = lambda prompt: next(lines)
+    app._clear_screen = lambda: None
+    app.render_header = lambda: None
+
+    app._conversation()
+
+    assert app.running is True
+    assert app._conversation_active is False
+    assert any(
+        "Kandidat tidak ditemukan atau sudah diproses." in line
+        for line in app.output_lines
+    )

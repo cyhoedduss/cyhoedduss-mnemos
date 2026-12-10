@@ -28,6 +28,7 @@ from .providers.cloudflare import CloudflareProviderAdapter
 from .providers.powerbrain import PowerBrainProviderAdapter
 from .providers.deepseek_web import DeepSeekWebProviderAdapter
 from .vault_session import VaultSessionManager
+from cyhoedduss_smart_memory.errors import NotFoundError
 
 
 MINT = "\033[38;2;112;221;181m"
@@ -442,8 +443,9 @@ class NexusApplication:
         self.output("1. Mulai percakapan")
         self.output("2. Vault")
         self.output("3. Provider")
-        self.output("4. Status sistem")
-        self.output("5. Bantuan")
+        self.output("4. Smart Memory")
+        self.output("5. Status sistem")
+        self.output("6. Bantuan")
         self.output("0. Keluar")
 
     def _menu_provider(self):
@@ -774,6 +776,94 @@ class NexusApplication:
             self._select_model(model)
             self._pause_menu_result()
 
+
+    def _menu_memory_management(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("")
+            self.output("Pengelolaan Memori")
+            self.output("1. Ajukan kandidat ingatan")
+            self.output("2. Daftar kandidat tertunda")
+            self.output("3. Setujui kandidat")
+            self.output("4. Tolak kandidat")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Memori > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return
+
+            if choice == "0":
+                return
+
+            self._refresh_menu_screen()
+
+            try:
+                if choice == "1":
+                    value = self.input_fn("Isi ingatan > ").strip()
+                    if value:
+                        self._memory_command("buat", value)
+                elif choice == "2":
+                    self._memory_command("daftar")
+                elif choice == "3":
+                    candidate_id = self.input_fn("ID kandidat > ").strip()
+                    if candidate_id:
+                        self._memory_command("setujui", candidate_id)
+                elif choice == "4":
+                    candidate_id = self.input_fn("ID kandidat > ").strip()
+                    if candidate_id:
+                        self._memory_command("tolak", candidate_id)
+                else:
+                    self.output("Pilihan tidak valid.")
+            except (CyhoeddussError, ValueError) as exc:
+                self.output(f"Error: {exc}")
+
+            self._pause_menu_result()
+
+    def _menu_smart_memory(self):
+        while self.running:
+            self._refresh_menu_screen()
+            provider = self.selected_provider or "Belum dipilih"
+            enabled = self._memory_status_enabled()
+
+            self.output("")
+            self.output("Pengelolaan Smart Memory")
+            self.output(f"Provider : {provider}")
+            self.output(f"Status   : {'ON' if enabled else 'OFF'}")
+            self.output("")
+            self.output("1. Status Smart Memory")
+            self.output("2. Aktifkan Smart Memory")
+            self.output("3. Nonaktifkan Smart Memory")
+            self.output("4. Kelola memori")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Smart Memory > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return
+
+            if choice == "0":
+                return
+
+            self._refresh_menu_screen()
+
+            try:
+                if choice == "1":
+                    self._provider_memory_command("status")
+                elif choice == "2":
+                    self._provider_memory_command("on")
+                elif choice == "3":
+                    self._provider_memory_command("off")
+                elif choice == "4":
+                    self._menu_memory_management()
+                else:
+                    self.output("Pilihan tidak valid.")
+            except (CyhoeddussError, ValueError) as exc:
+                self.output(f"Error: {exc}")
+
+            self._pause_menu_result()
 
     def _menu_vault(self):
         while self.running:
@@ -1932,7 +2022,13 @@ class NexusApplication:
             if not value:
                 raise ValidationError("ID kandidat wajib diberikan.")
 
-            memory_id = memory.approve_memory(value)
+            try:
+                memory_id = memory.approve_memory(value)
+            except NotFoundError as exc:
+                raise ValidationError(
+                    "Kandidat tidak ditemukan atau sudah diproses."
+                ) from exc
+
             self.output(
                 f"Kandidat disetujui dan disimpan terenkripsi: {memory_id}"
             )
@@ -2202,10 +2298,12 @@ class NexusApplication:
                         self._clear_screen()
                         self._menu_provider()
                     elif choice == "4":
+                        self._menu_smart_memory()
+                    elif choice == "5":
                         self._refresh_menu_screen()
                         self._status()
                         self._pause_menu_result()
-                    elif choice == "5":
+                    elif choice == "6":
                         self._clear_screen()
                         self._help_menu()
                     elif choice == "0":

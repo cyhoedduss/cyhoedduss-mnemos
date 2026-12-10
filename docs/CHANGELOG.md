@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-10 — Smart Memory UI dan Perbaikan Validasi Kandidat
+
+- Menambahkan Smart Memory sebagai pilihan nomor 4 pada menu utama.
+- Memindahkan Status Sistem ke nomor 5 dan Bantuan ke nomor 6.
+- Menambahkan submenu untuk status, aktivasi, penonaktifan,
+  dan pengelolaan kandidat Smart Memory.
+- Menangani ID kandidat yang tidak ditemukan saat persetujuan
+  agar menghasilkan pesan kesalahan yang jelas tanpa menghentikan
+  percakapan.
+- Menambahkan pengujian regresi untuk memastikan percakapan tetap aktif
+  setelah ID kandidat yang tidak valid diberikan.
+- Validasi lengkap: 667 passed, 3 skipped.
+- Pengujian langsung di CYHOEDDUSS dikonfirmasi berhasil.
+
+
 ## 2026-11-30 — Integrasi Provider Z.ai
 
 - Menambahkan adapter dan transport resmi Z.ai.
