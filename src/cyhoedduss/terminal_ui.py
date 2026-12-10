@@ -64,6 +64,10 @@ class CursesConversationUI:
         pair = self.color_pairs.get(name)
         return curses.color_pair(pair) if pair else 0
 
+    def _neutral_attr(self):
+        pair = self.color_pairs.get("white")
+        return curses.color_pair(pair) if pair else 0
+
     def _extract_color(self, value):
         match = re.search(
             r"\x1b\[38;2;(\d+);(\d+);(\d+)m",
@@ -86,6 +90,7 @@ class CursesConversationUI:
             definitions = (
                 ("mint", curses.COLOR_GREEN),
                 ("cyan", curses.COLOR_CYAN),
+                ("white", curses.COLOR_WHITE),
                 ("yellow", curses.COLOR_YELLOW),
                 ("red", curses.COLOR_RED),
             )
@@ -104,10 +109,15 @@ class CursesConversationUI:
         if not raw:
             return
 
-        attr = self._color_attr(self._extract_color(raw))
         value = ANSI_ESCAPE.sub("", raw)
         if not value:
             return
+
+        attr = (
+            self._neutral_attr()
+            if value.startswith("❯ ")
+            else self._color_attr(self._extract_color(raw))
+        )
 
         if self.lines and self.lines[-1] and not compact:
             self.lines.append("")
@@ -123,8 +133,13 @@ class CursesConversationUI:
         self._draw()
 
     def begin_stream(self, prefix=""):
-        """Start a streamed response with an optional colored prefix."""
+        """Start a stream with a separate provider label and neutral body."""
         self.write(prefix)
+        if prefix and self.lines:
+            self.lines.append("")
+            self.line_colors.append(0)
+            self.scroll_offset = 0
+            self._draw()
         self._stream_active = True
 
     def write_stream(self, chunk):
@@ -295,7 +310,7 @@ class CursesConversationUI:
             )
 
             input_width = width - 1
-            prompt_label = "Kamu > "
+            prompt_label = "❯ "
             prompt_indent = " " * len(prompt_label)
 
             input_lines = (
@@ -345,9 +360,18 @@ class CursesConversationUI:
                         visible_attrs[index]
                         if index < len(visible_attrs) else 0
                     )
-                    self._safe_add(
-                        chat_top + index, 0, line, width - 1, attr
-                    )
+                    if not attr:
+                        attr = self._neutral_attr()
+
+                    y = chat_top + index
+                    self._safe_add(y, 0, line, width - 1, attr)
+
+                    if line.startswith("❯ "):
+                        prompt_attr = (
+                            curses.A_BOLD
+                            | self._color_attr((240, 198, 106))
+                        )
+                        self._safe_add(y, 0, "❯ ", 2, prompt_attr)
 
             if panel_count:
                 selected = self.suggestion_index % len(filtered_suggestions)
@@ -377,13 +401,16 @@ class CursesConversationUI:
             )
 
             prompt_attr = (
-                curses.A_BOLD | self._color_attr((112, 221, 181))
+                curses.A_BOLD | self._color_attr((240, 198, 106))
             )
+            neutral_attr = self._neutral_attr()
             for index, line in enumerate(visible_input):
+                y = prompt_top + index
                 self._safe_add(
-                    prompt_top + index, 0, line,
-                    width - 1, prompt_attr,
+                    y, 0, line, width - 1, neutral_attr
                 )
+                if index == 0:
+                    self._safe_add(y, 0, "❯ ", 2, prompt_attr)
 
             cursor_y = height - 1
             cursor_x = min(width - 1, len(visible_input[-1]))
@@ -534,9 +561,8 @@ class CursesConversationUI:
                 self.input_buffer = ""
                 self.suggestions_open = False
                 self.write(
-                    "\x1b[38;2;255;220;120m"
-                    + "Kamu > " + value
-                    + "\x1b[0m"
+                    "\x1b[38;2;240;198;106m❯ \x1b[0m"
+                    + value
                 )
                 return value
 

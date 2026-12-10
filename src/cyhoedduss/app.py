@@ -32,6 +32,7 @@ from cyhoedduss_smart_memory.errors import NotFoundError
 
 
 MINT = "\033[38;2;112;221;181m"
+GOLD = "\033[38;2;240;198;106m"
 CYAN = "\033[38;2;85;199;232m"
 RESET = "\033[0m"
 
@@ -985,7 +986,7 @@ class NexusApplication:
         try:
             while self.running:
                 try:
-                    line = self.input_fn(self._paint("Kamu > ", MINT))
+                    line = self.input_fn(self._paint("❯ ", GOLD))
                 except (EOFError, KeyboardInterrupt):
                     self.output("")
                     self.running = False
@@ -1768,7 +1769,7 @@ class NexusApplication:
         try:
             if live_stream and ui is not None:
                 ui.begin_stream(
-                    self._paint(f"{self.selected_provider} >", CYAN) + " "
+                    self._paint(self.selected_provider, CYAN) + " "
                 )
                 stream_started = True
                 try:
@@ -1787,7 +1788,7 @@ class NexusApplication:
                     min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64) - 2,
                 )
                 sys.stdout.write(
-                    self._paint(f"{self.selected_provider} >", CYAN) + " "
+                    self._paint(self.selected_provider, CYAN) + " "
                 )
                 sys.stdout.flush()
                 stream_started = True
