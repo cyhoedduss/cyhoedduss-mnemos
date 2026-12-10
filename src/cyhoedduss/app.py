@@ -447,7 +447,43 @@ class NexusApplication:
         self.output("4. Smart Memory")
         self.output("5. Status sistem")
         self.output("6. Bantuan")
+        self.output("7. Antarmuka Percakapan")
         self.output("0. Keluar")
+
+    def _menu_conversation_ui(self):
+        while True:
+            self._refresh_menu_screen()
+            current = self.config.get("conversation_ui") or "plain"
+            self.output("PILIH ANTARMUKA PERCAKAPAN")
+            self.output(
+                "UI aktif : "
+                + ("Plain Terminal UI" if current == "plain" else "Curses UI")
+            )
+            self.output("")
+            self.output("1. Plain Terminal UI (Default)")
+            self.output("2. Curses UI")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Pilihan > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice == "0":
+                return
+            if choice in ("1", "2"):
+                selected = "plain" if choice == "1" else "curses"
+                self.config.update(conversation_ui=selected)
+                self.output(
+                    "Antarmuka percakapan disimpan: "
+                    + ("Plain Terminal UI" if selected == "plain" else "Curses UI")
+                )
+                self.output("Pilihan berlaku pada percakapan berikutnya.")
+                self._pause_menu_result()
+                return
+
+            self.output("Pilihan tidak valid.")
+            self._pause_menu_result()
 
     def _menu_provider(self):
         self._refresh_menu_screen()
@@ -938,9 +974,15 @@ class NexusApplication:
             raise ValidationError("Pilih model terlebih dahulu.")
 
         if self.interactive_terminal and self.input_fn is input:
+            from .plain_terminal_ui import PlainTerminalConversationUI
             from .terminal_ui import CursesConversationUI
 
-            ui = CursesConversationUI(
+            ui_class = (
+                PlainTerminalConversationUI
+                if self.config.get("conversation_ui") == "plain"
+                else CursesConversationUI
+            )
+            ui = ui_class(
                 status=self.connection_status,
                 vault_status=self._vault_status_label(),
                 memory_status=(
@@ -948,6 +990,9 @@ class NexusApplication:
                 ),
                 suggestions=self.commands.completion_commands(),
             )
+            if self.config.get("conversation_ui") == "plain":
+                self._clear_screen()
+
             previous_output = self.output
             self._conversation_ui = ui
             self.output = ui.write
@@ -1100,8 +1145,14 @@ class NexusApplication:
 
     def _help(self):
         self.output("Perintah NEXUS Testing:")
+        entries = list(self._help_entries())
+        if getattr(self, "_conversation_active", False):
+            entries.extend((
+                ("/ui plain", "Gunakan Plain Terminal pada sesi berikutnya"),
+                ("/ui curses", "Gunakan Curses pada sesi berikutnya"),
+            ))
         for number, (command, description) in enumerate(
-            self._help_entries(), start=1
+            entries, start=1
         ):
             self.output(
                 f"  {number:2}. {command:<28} {description}"
@@ -1122,6 +1173,32 @@ class NexusApplication:
         self.output(
             f"  Model dipilih      : {self.selected_model or 'Belum dipilih'}"
         )
+
+        vault_unlocked = bool(
+            getattr(self.vault, "is_unlocked", False)
+        )
+        self.output(
+            "  Vault              : "
+            + ("UNLOCKED" if vault_unlocked else "LOCKED")
+        )
+
+        memory_active = self.smart_memory is not None
+        self.output(
+            "  Smart Memory       : "
+            + ("ACTIVE" if memory_active else "INACTIVE")
+        )
+
+        if self.selected_provider:
+            memory_allowed = self.engine.permission_manager.is_allowed(
+                self.selected_provider, "memory"
+            )
+            self.output(
+                "  Izin Smart Memory : "
+                + ("ON" if memory_allowed else "OFF")
+            )
+        else:
+            self.output("  Izin Smart Memory : Belum ada provider dipilih")
+
         if self.selected_provider:
             adapter = self.engine.provider_registry.get(
                 self.selected_provider
@@ -2195,7 +2272,19 @@ class NexusApplication:
         command = self.commands.parse(text)
         args = command.args
 
-        if command.name == "copy":
+        if command.name == "ui":
+            if not getattr(self, "_conversation_active", False):
+                raise ValidationError(
+                    "Perintah /ui hanya tersedia di dalam percakapan."
+                )
+            self.config.update(conversation_ui=args[0])
+            selected = (
+                "Plain Terminal" if args[0] == "plain" else "Curses"
+            )
+            self.output(
+                f"Antarmuka percakapan berikutnya: {selected}."
+            )
+        elif command.name == "copy":
             self._copy_last_response()
         elif command.name == "search":
             if not args:
@@ -2307,6 +2396,8 @@ class NexusApplication:
                     elif choice == "6":
                         self._clear_screen()
                         self._help_menu()
+                    elif choice == "7":
+                        self._menu_conversation_ui()
                     elif choice == "0":
                         self.running = False
                     elif choice.startswith("/"):

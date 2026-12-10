@@ -152,7 +152,9 @@ def test_status_reports_powerbrain_default_and_vault_state(tmp_path):
     assert "powerbrain" in rendered
     assert "gpt-5" in rendered
     assert "belum dipilih" not in rendered
-    assert "locked" not in rendered
+    assert "vault              : locked" in rendered
+    assert "smart memory       : inactive" in rendered
+    assert "izin smart memory : off" in rendered
 
 def test_memory_commands_are_not_exposed_by_testing_shell(tmp_path):
     app, _ = make_app(tmp_path)
@@ -439,6 +441,7 @@ def test_main_menu_contains_numbered_options(tmp_path):
         "4. Smart Memory",
         "5. Status sistem",
         "6. Bantuan",
+        "7. Antarmuka Percakapan",
         "0. Keluar",
     ):
         assert item in rendered
@@ -1186,3 +1189,15 @@ def test_noninteractive_help_menu_keeps_text_help(tmp_path):
 
     rendered = "\n".join(output)
     assert "Perintah NEXUS Testing:" in rendered
+
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected"),
+    [("1", "plain"), ("2", "curses")],
+)
+def test_conversation_ui_menu_saves_selection(tmp_path, choice, expected):
+    app, output = make_app(tmp_path, lines=(choice,))
+    app._menu_conversation_ui()
+    assert app.config.get("conversation_ui") == expected
+    assert any("berlaku pada percakapan berikutnya" in line for line in output)

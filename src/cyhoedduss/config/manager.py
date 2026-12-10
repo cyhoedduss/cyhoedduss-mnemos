@@ -13,6 +13,7 @@ DEFAULTS = {
     "default_model": None,
     "request_timeout": 30,
     "log_level": "INFO",
+    "conversation_ui": "plain",
 }
 
 ALLOWED_KEYS = set(DEFAULTS)
@@ -150,6 +151,9 @@ class ConfigManager:
             or result["log_level"] not in ALLOWED_LOG_LEVELS
         ):
             raise ConfigError("Invalid log level.")
+
+        if result["conversation_ui"] not in ("plain", "curses"):
+            raise ConfigError("Invalid conversation UI.")
 
         return result
 
