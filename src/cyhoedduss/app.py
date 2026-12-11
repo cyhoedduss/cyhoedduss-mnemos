@@ -814,19 +814,102 @@ class NexusApplication:
             self._pause_menu_result()
 
 
+    def _memory_manager_require_ready(self):
+        if not getattr(getattr(self, "vault", None), "is_unlocked", False):
+            raise ValidationError("Buka Vault terlebih dahulu untuk mengakses Smart Memory.")
+        memory = getattr(self, "smart_memory", None)
+        if memory is None:
+            raise ValidationError("Smart Memory tidak tersedia.")
+        return memory
+
+    def _memory_manager_list(self):
+        memory = self._memory_manager_require_ready()
+        query = self.input_fn("Cari memory (kosong untuk semua) > ").strip()
+        memory = self._memory_manager_require_ready()
+        records = memory.all_memories(search=query or None)
+
+        if not records:
+            self.output("Tidak ada memory yang cocok.")
+            return
+
+        self.output(f"Jumlah memory: {len(records)}")
+        for item in records:
+            self.output("")
+            self.output(f"ID       : {item.memory_id}")
+            self.output(f"Kategori : {item.category}")
+            self.output(f"Proyek   : {item.project_id or 'Global'}")
+            self.output(f"Isi      : {item.content}")
+
+    def _memory_manager_edit(self):
+        self._memory_manager_require_ready()
+        memory_id = self.input_fn("ID memory (kosong untuk kembali) > ").strip()
+        if not memory_id:
+            return
+
+        memory = self._memory_manager_require_ready()
+        item = next(
+            (record for record in memory.all_memories()
+             if record.memory_id == memory_id),
+            None,
+        )
+        if item is None:
+            self.output("Memory tidak ditemukan.")
+            return
+
+        self.output(f"ID       : {item.memory_id}")
+        self.output(f"Kategori : {item.category}")
+        self.output(f"Isi      : {item.content}")
+        self.output("1. Edit Memory")
+        self.output("2. Hapus Memory")
+        self.output("0. Kembali")
+
+        choice = self.input_fn("Pilihan > ").strip()
+        if choice == "0":
+            return
+
+        if choice == "1":
+            new_content = self.input_fn("Isi memory baru > ").strip()
+            if not new_content:
+                self.output("Perubahan dibatalkan.")
+                return
+            confirmation = self.input_fn(
+                "Ketik YA untuk menyimpan perubahan > "
+            ).strip()
+            if confirmation.casefold() != "ya":
+                self.output("Perubahan dibatalkan.")
+                return
+            self._memory_manager_require_ready().update_memory(
+                memory_id, new_content, approved=True
+            )
+            self.output("Memory berhasil diperbarui.")
+            return
+
+        if choice == "2":
+            confirmation = self.input_fn(
+                "Ketik HAPUS untuk menghapus memory ini > "
+            ).strip()
+            if confirmation.casefold() != "hapus":
+                self.output("Penghapusan dibatalkan.")
+                return
+            self._memory_manager_require_ready().delete_memory(
+                memory_id, approved=True
+            )
+            self.output("Memory berhasil dihapus.")
+            return
+
+        self.output("Pilihan tidak valid.")
+
     def _menu_memory_management(self):
         while self.running:
             self._refresh_menu_screen()
             self.output("")
-            self.output("Pengelolaan Memori")
-            self.output("1. Ajukan kandidat ingatan")
-            self.output("2. Daftar kandidat tertunda")
-            self.output("3. Setujui kandidat")
-            self.output("4. Tolak kandidat")
+            self.output("SMART MEMORY MANAGER")
+            self.output("1. Lihat Memory")
+            self.output("2. Ubah Memory")
             self.output("0. Kembali")
 
             try:
-                choice = self.input_fn("Memori > ").strip()
+                choice = self.input_fn("Memory Manager > ").strip()
             except (EOFError, KeyboardInterrupt, StopIteration):
                 self.output("")
                 return
@@ -835,25 +918,14 @@ class NexusApplication:
                 return
 
             self._refresh_menu_screen()
-
             try:
                 if choice == "1":
-                    value = self.input_fn("Isi ingatan > ").strip()
-                    if value:
-                        self._memory_command("buat", value)
+                    self._memory_manager_list()
                 elif choice == "2":
-                    self._memory_command("daftar")
-                elif choice == "3":
-                    candidate_id = self.input_fn("ID kandidat > ").strip()
-                    if candidate_id:
-                        self._memory_command("setujui", candidate_id)
-                elif choice == "4":
-                    candidate_id = self.input_fn("ID kandidat > ").strip()
-                    if candidate_id:
-                        self._memory_command("tolak", candidate_id)
+                    self._memory_manager_edit()
                 else:
                     self.output("Pilihan tidak valid.")
-            except (CyhoeddussError, ValueError) as exc:
+            except (CyhoeddussError, ValueError, NotFoundError) as exc:
                 self.output(f"Error: {exc}")
 
             self._pause_menu_result()

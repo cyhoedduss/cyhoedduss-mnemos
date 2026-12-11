@@ -935,6 +935,39 @@ class SmartMemory:
             for r in records
         ]
 
+    @_synchronized
+    def all_memories(self, search=None):
+        """Return global and project memories, optionally filtered by text."""
+        if search is not None:
+            search = _text(search, "search", 500).casefold()
+
+        records = self.store.list("memory")
+        memories = [
+            MemoryRecord(
+                r["record_id"],
+                r["payload"]["content"],
+                r["payload"]["category"],
+                r["project_id"],
+                r["payload"].get("source_ref"),
+                r["created_at"],
+                r["updated_at"],
+                r["version"],
+            )
+            for r in records
+        ]
+
+        if not search:
+            return memories
+
+        return [
+            item for item in memories
+            if search in item.memory_id.casefold()
+            or search in item.content.casefold()
+            or search in item.category.casefold()
+            or search in (item.project_id or "").casefold()
+        ]
+
+    @_synchronized
     def update_memory(self, memory_id: str, new_content: str, *, approved: bool=False) -> None:
         if approved is not True: raise ApprovalRequiredError("Explicit approval is required to update an approved memory")
         r=self.store.get(memory_id)

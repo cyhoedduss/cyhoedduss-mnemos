@@ -98,7 +98,7 @@ class PlainTerminalConversationUI:
             readline.set_completer_delims(previous_delimiters)
 
     def run(self, on_line, should_continue=lambda: True):
-        prompt = f"{GOLD}❯ {RESET}" if self.color else "❯ "
+        prompt = f"\001{GOLD}\002❯ \001{RESET}\002" if self.color else "❯ "
 
         while should_continue():
             try:
