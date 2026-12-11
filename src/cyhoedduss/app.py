@@ -451,17 +451,21 @@ class NexusApplication:
         self.output("0. Keluar")
 
     def _menu_conversation_ui(self):
+        labels = {
+            "plain": "Plain Terminal UI",
+            "curses": "Curses UI",
+            "web": "Web Chat",
+        }
+
         while True:
             self._refresh_menu_screen()
             current = self.config.get("conversation_ui") or "plain"
             self.output("PILIH ANTARMUKA PERCAKAPAN")
-            self.output(
-                "UI aktif : "
-                + ("Plain Terminal UI" if current == "plain" else "Curses UI")
-            )
+            self.output("UI aktif : " + labels.get(current, labels["plain"]))
             self.output("")
-            self.output("1. Plain Terminal UI (Default)")
+            self.output("1. Plain Terminal UI")
             self.output("2. Curses UI")
+            self.output("3. Web Chat (Default)")
             self.output("0. Kembali")
 
             try:
@@ -471,12 +475,19 @@ class NexusApplication:
 
             if choice == "0":
                 return
-            if choice in ("1", "2"):
-                selected = "plain" if choice == "1" else "curses"
+
+            choices = {
+                "1": "plain",
+                "2": "curses",
+                "3": "web",
+            }
+            selected = choices.get(choice)
+
+            if selected is not None:
                 self.config.update(conversation_ui=selected)
                 self.output(
                     "Antarmuka percakapan disimpan: "
-                    + ("Plain Terminal UI" if selected == "plain" else "Curses UI")
+                    + labels[selected]
                 )
                 self.output("Pilihan berlaku pada percakapan berikutnya.")
                 self._pause_menu_result()
@@ -1039,11 +1050,97 @@ class NexusApplication:
 
             self._pause_menu_result()
 
+    def _run_web_chat(self):
+        import secrets
+        import subprocess
+        import time
+        from pathlib import Path
+
+        from .web_chat.conversation_ui import WebChatConversationUI
+        from .web_chat.handlers import create_handler
+        from .web_chat.server import LocalWebChatServer
+        from .web_chat.session import WebChatSession
+
+        ui = WebChatConversationUI()
+        previous_output = self.output
+
+        def on_message(message):
+            if message.strip().lower() in ("/back", "/menu", "/exit"):
+                ui.write("Gunakan tombol kembali untuk kembali ke menu.")
+                return
+
+            try:
+                self.handle_line(message)
+            except (CyhoeddussError, ValueError) as exc:
+                ui.write(f"Error: {exc}")
+
+        session = WebChatSession(on_message)
+        token = secrets.token_urlsafe(32)
+        static_dir = Path(__file__).resolve().parent / "web_chat" / "static"
+        handler = create_handler(
+            token,
+            static_dir,
+            ui=ui,
+            session=session,
+            provider_label=(
+                f"{self.selected_provider} · {self.selected_model}"
+            ),
+        )
+        server = LocalWebChatServer(handler, token=token)
+
+        self._conversation_ui = ui
+        self.output = ui.write
+        self._conversation_active = True
+        self._header_rendered = True
+        ui.write("Percakapan Web Chat dimulai.")
+
+        try:
+            session.start()
+            url = server.start()
+            previous_output("Web Chat lokal sedang berjalan.")
+
+            try:
+                subprocess.Popen(
+                    ["termux-open-url", url],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except OSError:
+                previous_output(
+                    "Browser tidak dapat dibuka otomatis. "
+                    "Buka alamat berikut secara manual:"
+                )
+                previous_output(url)
+
+            while self.running and not session.exit_requested:
+                time.sleep(0.1)
+
+        finally:
+            try:
+                session.close()
+            finally:
+                try:
+                    server.stop()
+                finally:
+                    ui.close()
+                    self.output = previous_output
+                    self._conversation_ui = None
+                    self._conversation_active = False
+
     def _conversation(self):
         if not self.selected_provider:
             raise ValidationError("Pilih provider terlebih dahulu.")
         if not self.selected_model:
             raise ValidationError("Pilih model terlebih dahulu.")
+
+        if (
+            self.interactive_terminal
+            and self.input_fn is input
+            and self.config.get("conversation_ui") == "web"
+        ):
+            self._run_web_chat()
+            return
 
         if self.interactive_terminal and self.input_fn is input:
             from .plain_terminal_ui import PlainTerminalConversationUI
@@ -2382,9 +2479,11 @@ class NexusApplication:
                     "Perintah /ui hanya tersedia di dalam percakapan."
                 )
             self.config.update(conversation_ui=args[0])
-            selected = (
-                "Plain Terminal" if args[0] == "plain" else "Curses"
-            )
+            selected = {
+                "plain": "Plain Terminal",
+                "curses": "Curses",
+                "web": "Web Chat",
+            }.get(args[0], args[0])
             self.output(
                 f"Antarmuka percakapan berikutnya: {selected}."
             )

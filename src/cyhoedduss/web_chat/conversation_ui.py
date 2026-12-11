@@ -1,0 +1,164 @@
+"""Browser conversation adapter for CYHOEDDUSS Web Chat."""
+
+from collections import deque
+import re
+import threading
+
+
+_ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+class WebChatConversationUI:
+    """Thread-safe, bounded event adapter for browser conversations."""
+
+    def __init__(self, max_events=2000):
+        if (
+            not isinstance(max_events, int)
+            or isinstance(max_events, bool)
+            or max_events < 1
+        ):
+            raise ValueError("max_events must be a positive integer.")
+
+        self._events = deque()
+        self._max_events = max_events
+        self._lock = threading.Lock()
+        self._streaming = False
+        self._closed = False
+        self._next_id = 1
+        self._dropped_events = 0
+
+    @staticmethod
+    def _clean(value):
+        return _ANSI_PATTERN.sub("", str(value))
+
+    def _publish_locked(self, event):
+        if self._closed:
+            return False
+
+        if len(self._events) >= self._max_events:
+            self._events.popleft()
+            self._dropped_events += 1
+
+        event["id"] = self._next_id
+        self._next_id += 1
+        self._events.append(event)
+        return True
+
+    _INTERNAL_PREFIXES = (
+        "Percakapan Web Chat dimulai.",
+        "Vault terkunci;",
+        "Migrasi HISTORY diperlukan;",
+        "PERINGATAN:",
+        "Waktu respons:",
+        "Token:",
+    )
+
+    def write(self, value="", compact=False):
+        if value is None or not str(value):
+            return
+
+        cleaned = self._clean(value)
+        if cleaned.lstrip().startswith(self._INTERNAL_PREFIXES):
+            return
+
+        with self._lock:
+            self._publish_locked({
+                "type": "output",
+                "text": cleaned,
+                "compact": bool(compact),
+            })
+
+    def begin_stream(self, prefix=""):
+        with self._lock:
+            if self._closed or self._streaming:
+                return False
+
+            published = self._publish_locked({
+                "type": "stream_start",
+                "text": "",
+            })
+
+            if published:
+                self._streaming = True
+
+            return published
+
+    def write_stream(self, chunk):
+        if not chunk:
+            return
+
+        with self._lock:
+            if self._closed or not self._streaming:
+                return
+
+            self._publish_locked({
+                "type": "stream_chunk",
+                "text": self._clean(chunk),
+            })
+
+    def finish_stream(self):
+        with self._lock:
+            if self._closed or not self._streaming:
+                return
+
+            self._publish_locked({
+                "type": "stream_end",
+                "text": "",
+            })
+            self._streaming = False
+
+    def drain(self, limit=100):
+        """Return events in order, including an explicit overflow marker."""
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or not 1 <= limit <= 500
+        ):
+            raise ValueError("Limit must be between 1 and 500.")
+
+        with self._lock:
+            result = []
+
+            if self._dropped_events:
+                result.append({
+                    "type": "event_gap",
+                    "dropped": self._dropped_events,
+                })
+                self._dropped_events = 0
+
+            while self._events and len(result) < limit:
+                result.append(self._events.popleft())
+
+            return result
+
+    def set_status(self, status):
+        with self._lock:
+            self._publish_locked({
+                "type": "status",
+                "text": self._clean(status),
+            })
+
+    def set_vault_status(self, status):
+        with self._lock:
+            self._publish_locked({
+                "type": "vault_status",
+                "text": self._clean(status),
+            })
+
+    def set_memory_status(self, status):
+        with self._lock:
+            self._publish_locked({
+                "type": "memory_status",
+                "text": self._clean(status),
+            })
+
+    def suspend_call(self, callback, *args, **kwargs):
+        return callback(*args, **kwargs)
+
+    def wait_for_enter(self, prompt=None):
+        return None
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._streaming = False

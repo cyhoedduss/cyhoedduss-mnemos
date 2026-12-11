@@ -8,9 +8,9 @@ from cyhoedduss.plain_terminal_ui import (
 )
 
 
-def test_conversation_ui_defaults_to_plain(tmp_path):
+def test_conversation_ui_defaults_to_web(tmp_path):
     manager = ConfigManager(tmp_path / "config.json")
-    assert manager.load()["conversation_ui"] == "plain"
+    assert manager.load()["conversation_ui"] == "web"
 
 
 def test_conversation_ui_setting_saves_and_reloads(tmp_path):

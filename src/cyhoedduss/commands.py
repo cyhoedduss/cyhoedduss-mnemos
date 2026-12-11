@@ -20,7 +20,7 @@ class CommandProcessor:
         "status": None,
         "providers": None,
         "exit": None,
-        "ui": {"plain": 0, "curses": 0},
+        "ui": {"plain": 0, "curses": 0, "web": 0},
         "provider": {
             "list": 0,
             "select": 1,

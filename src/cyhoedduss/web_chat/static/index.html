@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#000000">
+    <title>CYHOEDDUSS NEXUS</title>
+    <link rel="stylesheet" href="/static/style.css?token=__SESSION_TOKEN__">
+    <script src="/static/app.js?token=__SESSION_TOKEN__" defer></script>
+</head>
+<body>
+    <main class="app">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-mark">C</div>
+                <div class="brand-info">
+                    <h1>CYHOEDDUSS</h1>
+                    <p id="provider-label">__PROVIDER_LABEL__</p>
+                </div>
+            </div>
+
+            <div class="connection">
+                <span class="status-dot"></span>
+                <span id="connection-status">Menyiapkan sesi</span>
+            </div>
+
+            <button
+                id="fullscreen-button"
+                class="fullscreen-button"
+                type="button"
+                aria-label="Masuk layar penuh"
+                title="Masuk layar penuh"
+            >⛶</button>
+
+            <button
+                id="back-button"
+                class="back-button"
+                type="button"
+                aria-label="Kembali ke Menu"
+                title="Kembali ke Menu"
+                disabled
+            >←</button>
+        </header>
+
+        <section class="chat-panel">
+            <div id="messages" class="messages" aria-live="polite">
+                <div class="welcome" id="welcome">
+                    <div class="welcome-mark">C</div>
+                    <h2>Selamat datang</h2>
+                    <p>
+                        Ruang percakapan CYHOEDDUSS NEXUS.
+                    </p>
+                </div>
+            </div>
+
+            <div id="suggestions" class="suggestions" hidden></div>
+
+            <form id="message-form" class="composer">
+                <textarea
+                    id="message-input"
+                    rows="1"
+                    placeholder="Tulis pesan..."
+                    aria-label="Tulis pesan"
+                    disabled
+                ></textarea>
+                <button id="send-button" type="submit" disabled>
+                    Kirim
+                </button>
+            </form>
+        </section>
+    </main>
+</body>
+</html>

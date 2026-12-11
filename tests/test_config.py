@@ -234,3 +234,12 @@ def test_smart_memory_setting_cannot_be_updated(tmp_path):
 
     with pytest.raises(ConfigError):
         manager.update(smart_memory_enabled=True)
+
+def test_web_conversation_ui_setting_saves_and_reloads(tmp_path):
+    path = tmp_path / "config.json"
+    manager = ConfigManager(path)
+    manager.load()
+
+    manager.update(conversation_ui="web")
+
+    assert ConfigManager(path).load()["conversation_ui"] == "web"

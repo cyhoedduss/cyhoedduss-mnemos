@@ -1218,7 +1218,7 @@ def test_noninteractive_help_menu_keeps_text_help(tmp_path):
 
 @pytest.mark.parametrize(
     ("choice", "expected"),
-    [("1", "plain"), ("2", "curses")],
+    [("1", "plain"), ("2", "curses"), ("3", "web")],
 )
 def test_conversation_ui_menu_saves_selection(tmp_path, choice, expected):
     app, output = make_app(tmp_path, lines=(choice,))
