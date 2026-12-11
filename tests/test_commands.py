@@ -241,3 +241,20 @@ def test_completion_commands_come_from_registered_command_paths():
     assert "/provider memory on" in commands
     assert "/provider memory off" in commands
     assert "/provider memory" not in commands
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/persona address", Command("persona", ("address",))),
+        ("/persona address Partner",
+         Command("persona", ("address", "Partner"))),
+        ("/persona address Rekan Kerja",
+         Command("persona", ("address", "Rekan Kerja"))),
+        ('/persona address "Rekan Kerja"',
+         Command("persona", ("address", "Rekan Kerja"))),
+        ("/persona address reset",
+         Command("persona", ("address", "reset"))),
+    ],
+)
+def test_parse_persona_address_commands(processor, text, expected):
+    assert processor.parse(text) == expected

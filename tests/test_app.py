@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from cyhoedduss.app import NexusApplication
 from cyhoedduss.config import ConfigManager
 from cyhoedduss.core import CoreEngine
+from cyhoedduss.persona.manager import PersonaManager
 from cyhoedduss.errors import ProviderError, ProviderHTTPError, ValidationError
 from cyhoedduss.vault_session import VaultSessionManager
 from cyhoedduss.history.encryption import HistoryCipher
@@ -57,12 +58,12 @@ def test_header_uses_nexus_identity_and_hint(tmp_path):
     assert "Gunakan /help" in rendered
 
 
-def test_help_advertises_history_but_not_memory_or_persona(tmp_path):
+def test_help_advertises_history_and_persona_but_not_memory(tmp_path):
     app, output = make_app(tmp_path)
     app.handle_line("/help")
     rendered = "\n".join(output).lower()
     assert "/memory" not in rendered
-    assert "/persona" not in rendered
+    assert "/persona address" in rendered
     assert "/history list" in rendered
     assert "/history continue" in rendered
     assert "/provider select" in rendered
@@ -496,6 +497,28 @@ def test_main_menu_history_list_pauses_before_redrawing(tmp_path):
     assert app.vault.closed is True
 
 
+def test_main_menu_persona_address_pauses_before_redrawing(tmp_path):
+    app, output = make_app(
+        tmp_path,
+        lines=("/persona address", "", "0"),
+    )
+    prompts = []
+    original_input = app.input_fn
+
+    def tracked_input(prompt):
+        prompts.append(prompt)
+        return original_input(prompt)
+
+    app.input_fn = tracked_input
+    app.handle_line = lambda line: output.append("HASIL PERSONA")
+
+    app.run()
+
+    assert "Tekan Enter untuk kembali ke menu..." in prompts
+    assert "HASIL PERSONA" in output
+    assert app.vault.closed is True
+
+
 def test_run_uses_numbered_menu_and_closes_vault(tmp_path):
     app, output = make_app(tmp_path, lines=("0",))
     app.run()
@@ -673,7 +696,8 @@ def test_help_menu_executes_history_list_command(tmp_path):
 
 
 def test_help_menu_exit_command_stops_application(tmp_path):
-    app, output = make_app(tmp_path, lines=("33",))
+    app, output = make_app(tmp_path)
+    app.input_fn = lambda prompt: str(len(app._help_entries()))
 
     app._help_menu()
 
@@ -1201,3 +1225,27 @@ def test_conversation_ui_menu_saves_selection(tmp_path, choice, expected):
     app._menu_conversation_ui()
     assert app.config.get("conversation_ui") == expected
     assert any("berlaku pada percakapan berikutnya" in line for line in output)
+
+def test_persona_address_command_set_show_and_reset(tmp_path):
+    manager = PersonaManager(
+        database=SQLiteDatabase(tmp_path / "persona" / "nexus.db")
+    )
+    engine = CoreEngine(
+        persona_manager=manager,
+        vault_session_manager=FakeVault(),
+    )
+    app, output = make_app(tmp_path, engine=engine)
+
+    app.handle_line("/persona address")
+    assert "Belum diatur" in output[-1]
+
+    app.handle_line("/persona address Partner Kerja")
+    assert "berhasil disimpan" in output[-1]
+    assert app.engine.persona_manager.user_address() == "Partner Kerja"
+
+    app.handle_line("/persona address")
+    assert "Partner Kerja" in output[-1]
+
+    app.handle_line("/persona address reset")
+    assert "direset" in output[-1]
+    assert app.engine.persona_manager.user_address() is None

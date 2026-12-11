@@ -465,3 +465,64 @@ def test_deepseek_web_authentication_uses_dedicated_vault_getter():
     assert captured["request"].persona_instruction is None
     assert token not in repr(captured["request"])
     assert token not in repr(vars(engine))
+
+
+def test_core_uses_persona_instruction_for_active_when_allowed():
+    engine = CoreEngine()
+    captured = {}
+    calls = []
+
+    class PersonaManagerStub:
+        def instruction_for_active(self):
+            calls.append("called")
+            return "Active Persona instruction with user address: Partner"
+
+    class InspectProvider:
+        provider_id = "inspect_address"
+
+        async def send(self, request):
+            captured["persona_instruction"] = request.persona_instruction
+            return ProviderResponse("inspect_address", request.model, "OK")
+
+    engine.persona_manager = PersonaManagerStub()
+    engine.register_provider(InspectProvider())
+    engine.permission_manager.set_permission(
+        "inspect_address", "persona", True
+    )
+
+    asyncio.run(
+        engine.send("inspect_address", ProviderRequest("Hello", "model"))
+    )
+
+    assert calls == ["called"]
+    assert captured["persona_instruction"] == (
+        "Active Persona instruction with user address: Partner"
+    )
+
+
+def test_core_does_not_call_persona_instruction_when_not_allowed():
+    engine = CoreEngine()
+    captured = {}
+    calls = []
+
+    class PersonaManagerStub:
+        def instruction_for_active(self):
+            calls.append("called")
+            return "Private Persona instruction"
+
+    class InspectProvider:
+        provider_id = "inspect_denied"
+
+        async def send(self, request):
+            captured["persona_instruction"] = request.persona_instruction
+            return ProviderResponse("inspect_denied", request.model, "OK")
+
+    engine.persona_manager = PersonaManagerStub()
+    engine.register_provider(InspectProvider())
+
+    asyncio.run(
+        engine.send("inspect_denied", ProviderRequest("Hello", "model"))
+    )
+
+    assert calls == []
+    assert captured["persona_instruction"] is None

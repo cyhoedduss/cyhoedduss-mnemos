@@ -36,6 +36,7 @@ class CommandProcessor:
             "list": 0,
             "select": 1,
             "delete": 1,
+            "address": 0,
         },
         "history": {
             "list": 0,
@@ -114,6 +115,50 @@ class CommandProcessor:
 
         if not name or name not in self.COMMANDS:
             raise ValidationError("Unknown command.")
+
+        if name == "persona":
+            raw = text[len(command_token):].strip()
+            if raw:
+                try:
+                    parsed_persona = shlex.split(raw)
+                except ValueError:
+                    raise ValidationError(
+                        "Invalid command syntax."
+                    ) from None
+
+                if (
+                    parsed_persona
+                    and parsed_persona[0].lower() == "address"
+                ):
+                    if len(parsed_persona) == 1:
+                        return Command(name, ("address",))
+
+                    remainder = raw.split(None, 1)[1].strip()
+
+                    if remainder.lower() == "reset":
+                        return Command(name, ("address", "reset"))
+
+                    if remainder[0] in ("'", '"'):
+                        try:
+                            parsed_name = shlex.split(remainder)
+                        except ValueError:
+                            raise ValidationError(
+                                "Invalid command syntax."
+                            ) from None
+                        if len(parsed_name) != 1:
+                            raise ValidationError(
+                                "Gunakan /persona address NAMA."
+                            )
+                        address = parsed_name[0]
+                    else:
+                        address = remainder
+
+                    if not address.strip():
+                        raise ValidationError(
+                            "Nama panggilan tidak boleh kosong."
+                        )
+
+                    return Command(name, ("address", address))
 
         if name == "ingat":
             raw = text[len(command_token):].strip()

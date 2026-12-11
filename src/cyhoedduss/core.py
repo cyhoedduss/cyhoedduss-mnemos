@@ -95,14 +95,21 @@ class CoreEngine:
 
         resolved_id, adapter = self.provider_router.resolve(provider_id)
 
-        active_persona = self.persona_manager.active()
         persona_instruction = None
 
-        if (
-            active_persona
-            and self.permission_manager.is_allowed(resolved_id, "persona")
-        ):
-            persona_instruction = active_persona.to_instruction()
+        if self.permission_manager.is_allowed(resolved_id, "persona"):
+            getter = getattr(
+                self.persona_manager,
+                "instruction_for_active",
+                None,
+            )
+            if callable(getter):
+                persona_instruction = getter()
+            else:
+                # Kompatibilitas dengan PersonaManager pengganti di pengujian.
+                active_persona = self.persona_manager.active()
+                if active_persona:
+                    persona_instruction = active_persona.to_instruction()
 
         memory_context = None
         if self.permission_manager.is_allowed(resolved_id, "memory"):

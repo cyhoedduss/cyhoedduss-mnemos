@@ -1144,6 +1144,9 @@ class NexusApplication:
             ("/ingat daftar", "Lihat kandidat tertunda"),
             ("/ingat setujui ID", "Simpan kandidat secara permanen"),
             ("/ingat tolak ID", "Tolak kandidat"),
+            ("/persona address", "Lihat nama panggilan"),
+            ("/persona address NAMA", "Atur nama panggilan"),
+            ("/persona address reset", "Reset nama panggilan"),
             ("/vault status", "Status Vault"),
             ("/vault init", "Buat Vault baru"),
             ("/vault unlock", "Buka Vault"),
@@ -2332,6 +2335,35 @@ class NexusApplication:
 
         self.output("Jawaban AI terakhir berhasil disalin.")
 
+    def _persona_command(self, *args):
+        if not args or args[0] != "address":
+            raise ValidationError(
+                "Perintah tersedia: /persona address."
+            )
+
+        manager = self.engine.persona_manager
+
+        if len(args) == 1:
+            current = manager.user_address()
+            self.output(
+                "Nama panggilan: "
+                + (current if current else "Belum diatur.")
+            )
+            return
+
+        if len(args) != 2:
+            raise ValidationError(
+                "Gunakan /persona address NAMA atau /persona address reset."
+            )
+
+        if args[1].lower() == "reset":
+            manager.set_user_address(None)
+            self.output("Nama panggilan telah direset.")
+            return
+
+        manager.set_user_address(args[1])
+        self.output("Nama panggilan berhasil disimpan.")
+
     def handle_line(self, line):
         text = line.strip()
         if not text:
@@ -2425,6 +2457,8 @@ class NexusApplication:
             self._history_command(*args)
         elif command.name == "ingat":
             self._memory_command(*args)
+        elif command.name == "persona":
+            self._persona_command(*args)
         elif command.name == "exit":
             self.running = False
         else:
@@ -2476,9 +2510,16 @@ class NexusApplication:
                         self.handle_line(choice)
                         parts = choice.strip().split(maxsplit=2)
                         if (
-                            len(parts) >= 2
-                            and parts[0].lower() == "/history"
-                            and parts[1].lower() in ("list", "show")
+                            (
+                                len(parts) >= 2
+                                and parts[0].lower() == "/history"
+                                and parts[1].lower() in ("list", "show")
+                            )
+                            or (
+                                len(parts) >= 2
+                                and parts[0].lower() == "/persona"
+                                and parts[1].lower() == "address"
+                            )
                         ):
                             self._pause_menu_result()
                     elif choice:

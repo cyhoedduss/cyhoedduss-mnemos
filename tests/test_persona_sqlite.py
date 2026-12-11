@@ -177,3 +177,56 @@ def test_system_persona_has_cyhoedduss_character_identity(tmp_path):
     assert persona.values
     assert persona.expertise
     assert persona.appearance
+
+def test_user_address_persists_and_is_included_for_custom_persona(tmp_path):
+    manager = make_manager(tmp_path)
+    original_style = manager.active().communication_style
+
+    manager.set_user_address("Partner Utama")
+    assert manager.user_address() == "Partner Utama"
+
+    # Pengaturan gaya komunikasi yang sudah ada harus tetap dipertahankan.
+    stored_style = manager.get(SYSTEM_PERSONA_ID).communication_style
+    assert original_style in stored_style
+
+    reopened = make_manager(tmp_path)
+    assert reopened.user_address() == "Partner Utama"
+
+    custom = reopened.create(
+        Persona(
+            name="Educator",
+            instructions="Teach clearly.",
+            communication_style="Use simple language.",
+        )
+    )
+    reopened.select(custom.id)
+
+    instruction = reopened.instruction_for_active()
+    assert "Partner Utama" in instruction
+    assert "CYHOEDDUSS USER ADDRESS" in instruction
+    assert "[[CYHOEDDUSS_USER_ADDRESS:" not in instruction
+    assert "Use simple language." in instruction
+
+
+def test_user_address_reset_preserves_existing_communication_style(tmp_path):
+    manager = make_manager(tmp_path)
+    original_style = manager.active().communication_style
+
+    manager.set_user_address("Partner")
+    manager.set_user_address(None)
+
+    assert manager.user_address() is None
+    assert manager.active().communication_style == original_style
+
+
+def test_user_address_rejects_invalid_values(tmp_path):
+    manager = make_manager(tmp_path)
+
+    with pytest.raises(PersonaError):
+        manager.set_user_address("   ")
+
+    with pytest.raises(PersonaError):
+        manager.set_user_address("A" * 61)
+
+    with pytest.raises(PersonaError):
+        manager.set_user_address("Partner\nAdmin")
