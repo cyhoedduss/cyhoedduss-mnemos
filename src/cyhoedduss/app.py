@@ -50,10 +50,9 @@ class NexusApplication:
             'openai/gpt-oss-20b',
             'openai/gpt-oss-120b',
         }),
-        'deepseek_web': frozenset({
-            'deepseek-web',
-        }),
     }
+
+    WEB_SEARCH_EXCLUDED_PROVIDERS = frozenset({'deepseek_web'})
 
     VERIFIED_POWERBRAIN_MODELS = ("gpt-5",)
     VERIFIED_DEEPSEEK_WEB_MODELS = ("deepseek-web",)
@@ -1983,6 +1982,12 @@ class NexusApplication:
 
         raise ValidationError("Operasi Vault tidak dikenal.")
 
+    def _perform_client_web_search(self, query):
+        from .web_search import DuckDuckGoWebSearchClient
+
+        client = DuckDuckGoWebSearchClient()
+        return asyncio.run(client.search(query))
+
     def _chat(self, message):
         web_search_requested = self._search_pending
         self._search_pending = False
@@ -2004,15 +2009,17 @@ class NexusApplication:
                 "diverifikasi. Pilih model baru melalui /model list."
             )
 
+        native_web_search = False
+        client_search_context = None
+        client_search_sources = ()
         if web_search_requested:
-            supported = self.WEB_SEARCH_MODELS.get(
-                self.selected_provider, frozenset()
-            )
-            if self.selected_model not in supported:
+            if self.selected_provider in self.WEB_SEARCH_EXCLUDED_PROVIDERS:
                 raise ValidationError(
-                    'Web Search belum didukung untuk provider/model ini. '
-                    'Pilih Gemini atau GPT-OSS Groq yang didukung.'
+                    f"Web Search sementara dikecualikan untuk {self.selected_provider}."
                 )
+            client_search_context, client_search_sources = (
+                self._perform_client_web_search(message)
+            )
 
         session_id = self._active_conversation_id
         created_session = False
@@ -2079,8 +2086,9 @@ class NexusApplication:
             message=prompt,
             model=self.selected_model,
             conversation_id=session_id,
+            system_instruction=client_search_context,
             memory_context=memory_context,
-            web_search=web_search_requested,
+            web_search=native_web_search,
         )
 
         started = time.perf_counter()
@@ -2269,9 +2277,10 @@ class NexusApplication:
         if not live_stream:
             self.output(self._paint(f"{response.provider} >", CYAN))
             self.output(self._paint(self._wrap_response(response.content), CYAN))
-            if response.sources:
+            sources = getattr(response, "sources", ()) or client_search_sources
+            if sources:
                 self.output("Sumber:")
-                for index, (title, uri) in enumerate(response.sources, 1):
+                for index, (title, uri) in enumerate(sources, 1):
                     self.output(f"  {index}. {title} — {uri}")
         if history_warning:
             self.output(history_warning)

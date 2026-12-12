@@ -1,0 +1,370 @@
+"""Client-side HTTPS web search and safe link reader for CYHOEDDUSS."""
+
+import asyncio
+from dataclasses import dataclass
+from html.parser import HTMLParser
+import ipaddress
+import re
+from urllib.parse import parse_qs, unquote, urlparse
+
+import httpx
+
+from .errors import ProviderError
+from .providers.transport import create_secure_ssl_context
+
+
+SEARCH_URL = "https://html.duckduckgo.com/html/"
+MAX_RESULTS = 5
+MAX_FETCHED_PAGES = 2
+MAX_SNIPPET_LENGTH = 280
+MAX_TITLE_LENGTH = 140
+MAX_PAGE_BYTES = 500_000
+MAX_PAGE_EXCERPT_CHARS = 1_500
+URL_PATTERN = re.compile(r"https?://[^\s<>()\[\]\"']+")
+
+
+@dataclass(frozen=True)
+class WebSearchResult:
+    title: str
+    url: str
+    snippet: str = ""
+    page_excerpt: str = ""
+
+
+def _is_safe_public_url(raw_url: str) -> bool:
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return False
+    parsed = urlparse(raw_url.strip())
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "localhost.localdomain"):
+        return False
+    if host.endswith(".local") or host.endswith(".internal"):
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+        if (
+            addr.is_private
+            or addr.is_loopback
+            or addr.is_link_local
+            or addr.is_multicast
+            or addr.is_reserved
+            or addr.is_unspecified
+        ):
+            return False
+    except ValueError:
+        pass
+    return True
+
+
+def _unwrap_duckduckgo_url(raw_url: str) -> str:
+    if not isinstance(raw_url, str):
+        return ""
+    candidate = raw_url.strip()
+    if candidate.startswith("//"):
+        candidate = "https:" + candidate
+    parsed = urlparse(candidate)
+    if parsed.netloc.endswith("duckduckgo.com") and parsed.path.startswith("/l/"):
+        qs = parse_qs(parsed.query)
+        target = qs.get("uddg", [""])[0]
+        if target:
+            candidate = unquote(target).strip()
+    if not _is_safe_public_url(candidate):
+        return ""
+    return candidate
+
+
+def extract_urls_from_text(text: str, *, limit: int = MAX_FETCHED_PAGES) -> list[str]:
+    if not isinstance(text, str) or not text:
+        return []
+    found = []
+    seen = set()
+    for raw in URL_PATTERN.findall(text):
+        cleaned = raw.rstrip(".,;:!?")
+        if cleaned in seen or not _is_safe_public_url(cleaned):
+            continue
+        seen.add(cleaned)
+        found.append(cleaned)
+        if len(found) >= limit:
+            break
+    return found
+
+
+class _DuckDuckGoHTMLParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.results: list[WebSearchResult] = []
+        self._in_link = False
+        self._in_snippet = False
+        self._current_href = ""
+        self._current_title: list[str] = []
+        self._current_snippet: list[str] = []
+        self._pending_title = ""
+        self._pending_url = ""
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        classes = (attr_map.get("class") or "").split()
+        if tag == "a" and "result__a" in classes:
+            self._in_link = True
+            self._current_href = attr_map.get("href") or ""
+            self._current_title = []
+        elif "result__snippet" in classes:
+            self._in_snippet = True
+            self._current_snippet = []
+
+    def handle_data(self, data):
+        if self._in_link:
+            self._current_title.append(data)
+        elif self._in_snippet:
+            self._current_snippet.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._in_link:
+            self._in_link = False
+            title = " ".join("".join(self._current_title).split())[:MAX_TITLE_LENGTH]
+            url = _unwrap_duckduckgo_url(self._current_href)
+            if title and url:
+                self._pending_title = title
+                self._pending_url = url
+        elif self._in_snippet and tag in ("a", "div", "span", "td"):
+            self._in_snippet = False
+            snippet = " ".join("".join(self._current_snippet).split())[:MAX_SNIPPET_LENGTH]
+            if self._pending_title and self._pending_url:
+                self.results.append(
+                    WebSearchResult(
+                        title=self._pending_title,
+                        url=self._pending_url,
+                        snippet=snippet,
+                    )
+                )
+                self._pending_title = ""
+                self._pending_url = ""
+
+
+class _PageTextHTMLParser(HTMLParser):
+    _SKIP_TAGS = frozenset({"script", "style", "noscript", "svg", "iframe", "head"})
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._in_title = False
+        self.title_parts: list[str] = []
+        self.text_parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        tag_lower = tag.lower()
+        if tag_lower in self._SKIP_TAGS:
+            self._skip_depth += 1
+        if tag_lower == "title":
+            self._in_title = True
+
+    def handle_endtag(self, tag):
+        tag_lower = tag.lower()
+        if tag_lower in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+        if tag_lower == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title_parts.append(data)
+        elif self._skip_depth == 0:
+            self.text_parts.append(data)
+
+
+def extract_page_text(html_text: str, *, max_chars: int = MAX_PAGE_EXCERPT_CHARS) -> tuple[str, str]:
+    if not isinstance(html_text, str) or not html_text.strip():
+        return "", ""
+    parser = _PageTextHTMLParser()
+    parser.feed(html_text)
+    title = " ".join("".join(parser.title_parts).split())[:MAX_TITLE_LENGTH]
+    body = " ".join("".join(parser.text_parts).split())[:max_chars]
+    return title, body
+
+
+def parse_duckduckgo_html(html_text: str, *, max_results: int = MAX_RESULTS) -> list[WebSearchResult]:
+    if not isinstance(html_text, str) or not html_text.strip():
+        return []
+    parser = _DuckDuckGoHTMLParser()
+    parser.feed(html_text)
+    if parser._pending_title and parser._pending_url:
+        parser.results.append(
+            WebSearchResult(
+                title=parser._pending_title,
+                url=parser._pending_url,
+                snippet="",
+            )
+        )
+    seen = set()
+    unique = []
+    for item in parser.results:
+        if item.url in seen:
+            continue
+        seen.add(item.url)
+        unique.append(item)
+        if len(unique) >= max_results:
+            break
+    return unique
+
+
+def format_search_context(query: str, results: list[WebSearchResult]) -> str:
+    if not results:
+        return (
+            "[CYHOEDDUSS WEB SEARCH RESULTS]\n"
+            f"Query: {query}\n"
+            "Tidak ada hasil pencarian web yang ditemukan. Jawab dengan jujur jika informasi terkini tidak tersedia."
+        )
+    lines = [
+        "[CYHOEDDUSS WEB SEARCH RESULTS]",
+        f"Query: {query}",
+        "Gunakan ringkasan hasil pencarian dan isi halaman berikut sebagai referensi faktual terkini:",
+    ]
+    for idx, item in enumerate(results, 1):
+        entry = f"{idx}. {item.title} ({item.url})"
+        if item.snippet:
+            entry += f"\n   Cuplikan: {item.snippet}"
+        if item.page_excerpt:
+            entry += f"\n   Isi halaman: {item.page_excerpt}"
+        lines.append(entry)
+    return "\n".join(lines)
+
+
+class DuckDuckGoWebSearchClient:
+    """Verified HTTPS client for DuckDuckGo HTML search and safe page reading."""
+
+    def __init__(
+        self,
+        *,
+        timeout: float = 15.0,
+        max_results: int = MAX_RESULTS,
+        max_fetched_pages: int = MAX_FETCHED_PAGES,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        self.timeout = float(timeout)
+        self.max_results = max_results
+        self.max_fetched_pages = max_fetched_pages
+        self._httpx_transport = httpx_transport
+
+    async def fetch_page(self, url: str) -> tuple[str, str]:
+        if not _is_safe_public_url(url):
+            return "", ""
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-NEXUS/1.0",
+            "Accept": "text/html,text/plain,application/xhtml+xml",
+        }
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=min(self.timeout, 10.0),
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream("GET", url, headers=headers) as response:
+                    if response.status_code != 200:
+                        return "", ""
+                    content_type = (response.headers.get("content-type") or "").lower()
+                    if (
+                        content_type
+                        and "html" not in content_type
+                        and "text/plain" not in content_type
+                    ):
+                        return "", ""
+                    chunks = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > MAX_PAGE_BYTES:
+                            break
+                        chunks.append(chunk)
+                    raw_text = b"".join(chunks).decode("utf-8", errors="replace")
+        except Exception:
+            return "", ""
+
+        if "text/plain" in content_type and "html" not in content_type:
+            cleaned = " ".join(raw_text.split())[:MAX_PAGE_EXCERPT_CHARS]
+            return url, cleaned
+
+        title, body = extract_page_text(raw_text)
+        return title or url, body
+
+    async def search(self, query: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        cleaned = re.sub(r"\s+", " ", (query or "").strip())
+        if not cleaned:
+            raise ProviderError("Query pencarian web tidak boleh kosong.")
+
+        explicit_urls = extract_urls_from_text(
+            cleaned, limit=self.max_fetched_pages
+        )
+        if explicit_urls:
+            pages = await asyncio.gather(
+                *(self.fetch_page(u) for u in explicit_urls)
+            )
+            results = []
+            for url, (title, body) in zip(explicit_urls, pages):
+                results.append(
+                    WebSearchResult(
+                        title=title or url,
+                        url=url,
+                        page_excerpt=body or "(Isi halaman tidak dapat dibaca)",
+                    )
+                )
+            context_text = format_search_context(cleaned, results)
+            sources = tuple((item.title, item.url) for item in results)
+            return context_text, sources
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-NEXUS/1.0",
+            "Accept": "text/html,application/xhtml+xml",
+        }
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                response = await client.post(
+                    SEARCH_URL,
+                    data={"q": cleaned},
+                    headers=headers,
+                )
+        except Exception:
+            raise ProviderError("Pencarian web CYHOEDDUSS gagal.") from None
+
+        if response.status_code != 200:
+            raise ProviderError(
+                f"Pencarian web CYHOEDDUSS mengembalikan status HTTP {response.status_code}."
+            )
+
+        results = parse_duckduckgo_html(
+            response.text, max_results=self.max_results
+        )
+        if results and self.max_fetched_pages > 0:
+            top_items = results[: self.max_fetched_pages]
+            pages = await asyncio.gather(
+                *(self.fetch_page(item.url) for item in top_items)
+            )
+            enriched = []
+            for idx, item in enumerate(results):
+                if idx < len(pages):
+                    _, body = pages[idx]
+                    enriched.append(
+                        WebSearchResult(
+                            title=item.title,
+                            url=item.url,
+                            snippet=item.snippet,
+                            page_excerpt=body,
+                        )
+                    )
+                else:
+                    enriched.append(item)
+            results = enriched
+
+        context_text = format_search_context(cleaned, results)
+        sources = tuple((item.title, item.url) for item in results)
+        return context_text, sources

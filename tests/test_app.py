@@ -1162,13 +1162,21 @@ def test_web_search_is_consumed_after_one_message_and_displays_sources(
     app.selected_model = "gemini-3.1-flash-lite"
     captured = []
 
+    monkeypatch.setattr(
+        app,
+        "_perform_client_web_search",
+        lambda query: (
+            "[CYHOEDDUSS WEB SEARCH RESULTS]\n1. Dokumentasi Python (https://docs.python.org/)",
+            (("Dokumentasi Python", "https://docs.python.org/"),),
+        ),
+    )
+
     async def fake_send(provider_id, request):
         captured.append((provider_id, request))
         return ProviderResponse(
             provider=provider_id,
             model=request.model,
             content="Hasil pencarian",
-            sources=(("Dokumentasi Python", "https://docs.python.org/"),),
         )
 
     monkeypatch.setattr(app.engine, "send", fake_send)
@@ -1177,7 +1185,8 @@ def test_web_search_is_consumed_after_one_message_and_displays_sources(
     assert app._search_pending is True
 
     app.handle_line("Cari perkembangan Python")
-    assert captured[0][1].web_search is True
+    assert captured[0][1].web_search is False
+    assert "[CYHOEDDUSS WEB SEARCH RESULTS]" in (captured[0][1].system_instruction or "")
     assert app._search_pending is False
     assert "Hasil pencarian" in output
     assert any("Dokumentasi Python" in line for line in output)
@@ -1185,48 +1194,60 @@ def test_web_search_is_consumed_after_one_message_and_displays_sources(
 
     app.handle_line("Pertanyaan biasa")
     assert captured[1][1].web_search is False
+    assert captured[1][1].system_instruction is None
     assert app._search_pending is False
 
 
-def test_web_search_is_forwarded_to_deepseek_web(tmp_path, monkeypatch):
-    app, output = make_app(tmp_path)
+def test_web_search_excludes_deepseek_web_and_consumes_activation(tmp_path):
+    app, _ = make_app(tmp_path)
     app.selected_provider = "deepseek_web"
     app.selected_model = "deepseek-web"
+
+    app.handle_line("/search")
+
+    with pytest.raises(ValidationError, match="dikecualikan untuk deepseek_web"):
+        app.handle_line("Cari informasi terbaru")
+
+    assert app._search_pending is False
+
+
+def test_web_search_uses_client_search_for_non_native_providers(
+    tmp_path, monkeypatch
+):
+    app, output = make_app(tmp_path)
+    app.selected_provider = "cloudflare"
+    app.selected_model = app.VERIFIED_CLOUDFLARE_MODELS[0]
     captured = []
+
+    monkeypatch.setattr(
+        app,
+        "_perform_client_web_search",
+        lambda query: (
+            "[CYHOEDDUSS WEB SEARCH RESULTS]\n1. Cloudflare Docs (https://developers.cloudflare.com/)",
+            (("Cloudflare Docs", "https://developers.cloudflare.com/"),),
+        ),
+    )
 
     async def fake_send(provider_id, request):
         captured.append((provider_id, request))
         return ProviderResponse(
             provider=provider_id,
             model=request.model,
-            content="Jawaban DeepSeek",
+            content="Jawaban dengan hasil search",
         )
 
     monkeypatch.setattr(app.engine, "send", fake_send)
 
     app.handle_line("/search")
-    app.handle_line("Cari informasi terbaru")
+    app.handle_line("Apa itu Workers AI?")
 
     assert len(captured) == 1
-    assert captured[0][0] == "deepseek_web"
-    assert captured[0][1].web_search is True
+    assert captured[0][0] == "cloudflare"
+    assert captured[0][1].web_search is False
+    assert "[CYHOEDDUSS WEB SEARCH RESULTS]" in (captured[0][1].system_instruction or "")
     assert app._search_pending is False
-    assert "Jawaban DeepSeek" in output
-
-
-def test_web_search_rejects_unsupported_model_and_consumes_activation(
-    tmp_path,
-):
-    app, _ = make_app(tmp_path)
-    app.selected_provider = "cloudflare"
-    app.selected_model = app.VERIFIED_CLOUDFLARE_MODELS[0]
-
-    app.handle_line("/search")
-
-    with pytest.raises(ValidationError, match="Web Search belum didukung"):
-        app.handle_line("Cari sesuatu")
-
-    assert app._search_pending is False
+    assert "Jawaban dengan hasil search" in output
+    assert any("https://developers.cloudflare.com/" in line for line in output)
 
 
 def test_noninteractive_help_menu_keeps_text_help(tmp_path):

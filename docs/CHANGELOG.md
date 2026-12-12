@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13 — Web Search Client-Side Lintas Provider & Pembaca Isi Link
+
+- Menambahkan `src/cyhoedduss/web_search.py` (`DuckDuckGoWebSearchClient`) untuk pencarian web *client-side* melalui DuckDuckGo HTML serta pembaca isi halaman web (`fetch_page`) dengan proteksi SSRF (`_is_safe_public_url`), batas ukuran konten 500 KB, dan ekstraksi teks bersih otomatis untuk 2 hasil teratas maupun URL eksplisit dalam prompt.
+- Memperbarui `src/cyhoedduss/app.py` agar seluruh provider (termasuk Gemini dan Groq, menggantikan jalur *native search*) memakai pencarian web *client-side* dan menampilkan sumber URL, sambil tetap mengecualikan `deepseek_web`.
+- Menambahkan pengujian di `tests/test_web_search_client.py` dan memperbarui `tests/test_app.py` (73 passed).
+- Validasi lengkap: 764 passed, 3 skipped; pengujian langsung di CYHOEDDUSS dikonfirmasi berhasil.
+
 ## 2026-12-13 — Integrasi Smart Memory Lintas Provider (Kecuali DeepSeek Web)
 
 - Mengamankan `CoreEngine` agar meneruskan `memory_context` ke seluruh provider yang mendukung `system_instruction` (`powerbrain`, `gemini`, `groq`, `openrouter`, `zai`, `cloudflare`, `aihorde`) saat izin `memory` diaktifkan, dan memblokir `deepseek_web` secara eksplisit.
