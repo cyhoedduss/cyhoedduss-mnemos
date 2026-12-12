@@ -1088,6 +1088,7 @@ class NexusApplication:
             provider_label=(
                 f"{self.selected_provider} · {self.selected_model}"
             ),
+            suggestions=self._conversation_suggestions(),
         )
         server = LocalWebChatServer(handler, token=token)
 
@@ -1131,6 +1132,18 @@ class NexusApplication:
                     self._conversation_ui = None
                     self._conversation_active = False
 
+    def _conversation_suggestions(self):
+        suggestions = list(self.commands.completion_commands())
+        if self.selected_provider == "deepseek_web":
+            suggestions.extend((
+                "/ds-search on",
+                "/ds-search off",
+                "/ds-thinking on",
+                "/ds-thinking off",
+                "/ds-status",
+            ))
+        return tuple(suggestions)
+
     def _conversation(self):
         if not self.selected_provider:
             raise ValidationError("Pilih provider terlebih dahulu.")
@@ -1160,7 +1173,7 @@ class NexusApplication:
                 memory_status=(
                     "ON" if self._memory_status_enabled() else "OFF"
                 ),
-                suggestions=self.commands.completion_commands(),
+                suggestions=self._conversation_suggestions(),
             )
             if self.config.get("conversation_ui") == "plain":
                 self._clear_screen()
@@ -1175,6 +1188,7 @@ class NexusApplication:
             def on_line(line):
                 try:
                     self.handle_line(line)
+                    ui.suggestions = self._conversation_suggestions()
                     parts = line.strip().split(maxsplit=2)
                     if (
                         len(parts) >= 2
@@ -1326,6 +1340,14 @@ class NexusApplication:
                 ("/ui plain", "Gunakan Plain Terminal pada sesi berikutnya"),
                 ("/ui curses", "Gunakan Curses pada sesi berikutnya"),
             ))
+            if self.selected_provider == "deepseek_web":
+                entries.extend((
+                    ("/ds-search on", "Aktifkan DeepSeek Search"),
+                    ("/ds-search off", "Nonaktifkan DeepSeek Search"),
+                    ("/ds-thinking on", "Aktifkan DeepSeek Thinking"),
+                    ("/ds-thinking off", "Nonaktifkan DeepSeek Thinking"),
+                    ("/ds-status", "Periksa pengaturan DeepSeek"),
+                ))
         for number, (command, description) in enumerate(
             entries, start=1
         ):
@@ -2471,6 +2493,61 @@ class NexusApplication:
 
         if not text.startswith("/"):
             self._chat(text)
+            return
+
+        parts = text.split()
+        ds_command = parts[0].lower()
+
+        if ds_command in (
+            "/ds-search", "/ds-thinking", "/ds-status"
+        ):
+            if (
+                not getattr(self, "_conversation_active", False)
+                or self.selected_provider != "deepseek_web"
+            ):
+                raise ValidationError(
+                    "Perintah ini hanya tersedia dalam percakapan "
+                    "dengan provider DeepSeek Web."
+                )
+
+            adapter = self.engine.provider_registry.get("deepseek_web")
+            if adapter is None:
+                raise ValidationError(
+                    "Adapter DeepSeek Web tidak tersedia."
+                )
+
+            if ds_command == "/ds-status":
+                if len(parts) != 1:
+                    raise ValidationError(
+                        "Gunakan /ds-status tanpa argumen."
+                    )
+                self.output("DeepSeek Web Settings")
+                self.output(
+                    "Search   : "
+                    + ("ON" if adapter.search_enabled else "OFF")
+                )
+                self.output(
+                    "Thinking : "
+                    + ("ON" if adapter.thinking_enabled else "OFF")
+                )
+                return
+
+            if len(parts) != 2 or parts[1].lower() not in ("on", "off"):
+                raise ValidationError(
+                    f"Gunakan {ds_command} on atau {ds_command} off."
+                )
+
+            enabled = parts[1].lower() == "on"
+            if ds_command == "/ds-search":
+                adapter.search_enabled = enabled
+                label = "Search"
+            else:
+                adapter.thinking_enabled = enabled
+                label = "Thinking"
+
+            self.output(
+                f"DeepSeek {label}: {'ON' if enabled else 'OFF'}"
+            )
             return
 
         command = self.commands.parse(text)

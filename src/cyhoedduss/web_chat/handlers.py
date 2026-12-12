@@ -14,7 +14,7 @@ MAX_BODY_SIZE = 16384
 MAX_MESSAGE_LENGTH = 4096
 
 
-def create_handler(token, static_dir, ui=None, session=None, provider_label=None):
+def create_handler(token, static_dir, ui=None, session=None, provider_label=None, suggestions=None):
     """Create a handler bound to one authenticated local chat session."""
 
     if not isinstance(token, str) or not token:
@@ -249,7 +249,11 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
         def _get_commands(self):
             try:
-                commands = CommandProcessor.completion_commands()
+                commands = (
+                    list(suggestions)
+                    if suggestions is not None
+                    else CommandProcessor.completion_commands()
+                )
             except Exception:
                 self._reply_json(500, {"error": "commands_unavailable"})
                 return

@@ -35,6 +35,8 @@ class DeepSeekWebProviderAdapter(ProviderAdapter):
         self._runtime = runtime
         self._sessions = {}
         self._lock = asyncio.Lock()
+        self.search_enabled = False
+        self.thinking_enabled = False
 
     async def send(self, request):
         raise ProviderError(
@@ -374,8 +376,8 @@ process.stdin.on("end", async () => {
             "parent_message_id": parent_id,
             "prompt": request.message,
             "ref_file_ids": [],
-            "thinking_enabled": True,
-            "search_enabled": True,
+            "thinking_enabled": self.thinking_enabled,
+            "search_enabled": self.search_enabled,
         }
 
         headers = self._headers(token, "text/event-stream")

@@ -252,3 +252,35 @@ def test_wrong_host_is_rejected(web_server):
         urlopen(req, timeout=3)
 
     assert error.value.code == 403
+
+
+def test_commands_endpoint_returns_custom_suggestions():
+    suggestions = [
+        "/help",
+        "/ds-search on",
+        "/ds-search off",
+        "/ds-thinking on",
+        "/ds-thinking off",
+        "/ds-status",
+    ]
+    handler = create_handler(
+        TOKEN,
+        STATIC_DIR,
+        suggestions=suggestions,
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = False
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    host, port = server.server_address
+    base = f"http://{host}:{port}"
+
+    try:
+        status, body = request(base, "/api/commands", origin=False)
+        assert status == 200
+        assert json.loads(body) == {"commands": suggestions}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()

@@ -114,7 +114,8 @@ def test_adapter_uses_direct_http_and_streams_without_tgpt(monkeypatch):
     completion = calls[-1]
     assert completion.url.path == "/api/v0/chat/completion"
     completion_body = json.loads(completion.content)
-    assert completion_body["search_enabled"] is True
+    assert completion_body["search_enabled"] is False
+    assert completion_body["thinking_enabled"] is False
     assert completion.headers["authorization"] == "Bearer fake-token"
     assert completion.headers["x-ds-pow-response"]
 
@@ -219,7 +220,7 @@ def test_sse_parser_supports_choices_delta():
     assert DeepSeekWebProviderAdapter._event_text(event) == "hello"
 
 
-def test_native_search_stays_enabled_when_request_is_false(monkeypatch):
+def test_native_search_and_thinking_default_off(monkeypatch):
     transport, calls = make_transport()
     adapter = DeepSeekWebProviderAdapter(httpx_transport=transport)
 
@@ -241,5 +242,40 @@ def test_native_search_stays_enabled_when_request_is_false(monkeypatch):
     )
     body = json.loads(completion.content)
 
-    assert body["search_enabled"] is True
-    assert body["thinking_enabled"] is True
+    assert body["search_enabled"] is False
+    assert body["thinking_enabled"] is False
+
+
+@pytest.mark.parametrize(
+    ("search_enabled", "thinking_enabled"),
+    [
+        (True, False),
+        (False, True),
+        (True, True),
+    ],
+)
+def test_native_search_and_thinking_follow_adapter_settings(
+    monkeypatch, search_enabled, thinking_enabled
+):
+    transport, calls = make_transport()
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=transport)
+    adapter.search_enabled = search_enabled
+    adapter.thinking_enabled = thinking_enabled
+
+    async def fake_pow(challenge):
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
+
+    asyncio.run(
+        adapter.send_authenticated(make_request(), "fake-token")
+    )
+
+    completion = next(
+        call for call in calls
+        if call.url.path == "/api/v0/chat/completion"
+    )
+    body = json.loads(completion.content)
+
+    assert body["search_enabled"] is search_enabled
+    assert body["thinking_enabled"] is thinking_enabled
