@@ -112,7 +112,10 @@ class CoreEngine:
                     persona_instruction = active_persona.to_instruction()
 
         memory_context = None
-        if self.permission_manager.is_allowed(resolved_id, "memory"):
+        if (
+            resolved_id != "deepseek_web"
+            and self.permission_manager.is_allowed(resolved_id, "memory")
+        ):
             memory_context = request.memory_context
 
         system_instruction = request.system_instruction

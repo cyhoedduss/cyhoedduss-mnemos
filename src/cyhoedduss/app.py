@@ -969,11 +969,28 @@ class NexusApplication:
             self._refresh_menu_screen()
             provider = self.selected_provider or "Belum dipilih"
             enabled = self._memory_status_enabled()
+            if provider == "deepseek_web":
+                status_text = "TIDAK DIDUKUNG"
+            else:
+                status_text = "ON" if enabled else "OFF"
 
             self.output("")
             self.output("Pengelolaan Smart Memory")
-            self.output(f"Provider : {provider}")
-            self.output(f"Status   : {'ON' if enabled else 'OFF'}")
+            self.output(f"Provider aktif : {provider}")
+            self.output(f"Status aktif   : {status_text}")
+            self.output("")
+            self.output("Status per provider:")
+            for pid in self.engine.list_providers():
+                if pid == "deepseek_web":
+                    p_status = "TIDAK DIDUKUNG"
+                else:
+                    p_status = (
+                        "ON"
+                        if self.engine.permission_manager.is_allowed(pid, "memory")
+                        else "OFF"
+                    )
+                marker = "*" if pid == self.selected_provider else " "
+                self.output(f"{marker} {pid:<13}: {p_status}")
             self.output("")
             self.output("1. Status Smart Memory")
             self.output("2. Aktifkan Smart Memory")
@@ -1448,14 +1465,29 @@ class NexusApplication:
 
         manager = self.engine.permission_manager
         if action == "status":
-            enabled = manager.is_allowed(provider_id, "memory")
+            if provider_id == "deepseek_web":
+                current_status = "TIDAK DIDUKUNG"
+            else:
+                current_status = "ON" if manager.is_allowed(provider_id, "memory") else "OFF"
             self.output(
-                f"Izin Smart Memory untuk {provider_id}: "
-                + ("ON" if enabled else "OFF")
+                f"Izin Smart Memory untuk {provider_id}: {current_status}"
             )
+            self.output("")
+            self.output("Status semua provider:")
+            for pid in self.engine.list_providers():
+                if pid == "deepseek_web":
+                    p_status = "TIDAK DIDUKUNG"
+                else:
+                    p_status = "ON" if manager.is_allowed(pid, "memory") else "OFF"
+                marker = "*" if pid == provider_id else " "
+                self.output(f"{marker} {pid:<13}: {p_status}")
             return
 
         if action == "on":
+            if provider_id == "deepseek_web":
+                raise ValidationError(
+                    "Smart Memory tidak didukung untuk provider deepseek_web."
+                )
             if not self.vault.is_unlocked or self.smart_memory is None:
                 raise ValidationError(
                     "Buka Vault terlebih dahulu agar Smart Memory tersedia."

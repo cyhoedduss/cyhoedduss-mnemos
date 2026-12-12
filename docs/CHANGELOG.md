@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13 — Integrasi Smart Memory Lintas Provider (Kecuali DeepSeek Web)
+
+- Mengamankan `CoreEngine` agar meneruskan `memory_context` ke seluruh provider yang mendukung `system_instruction` (`powerbrain`, `gemini`, `groq`, `openrouter`, `zai`, `cloudflare`, `aihorde`) saat izin `memory` diaktifkan, dan memblokir `deepseek_web` secara eksplisit.
+- Menolak pengaktifan Smart Memory untuk `deepseek_web` di `app.py` serta menampilkan status Smart Memory seluruh provider (termasuk tanda provider aktif dan status `TIDAK DIDUKUNG` untuk `deepseek_web`) pada menu dan perintah status.
+- Menambahkan pengujian terintegrasi pada `tests/test_smart_memory_providers_integration.py` (10 passed).
+- Validasi lengkap: 759 passed, 3 skipped; tampilan menu dan status di CYHOEDDUSS dikonfirmasi berhasil.
+
 ## 2026-12-13 — Integrasi Model Gratis OpenRouter
 
 - Mengaktifkan kebijakan routing *model-aware* pada `OpenRouterHTTPTransport`: model `:free` / `openrouter/free` memakai `data_collection: "allow"`, sedangkan model berbayar tetap terkunci dengan `data_collection: "deny"` dan `zdr: True`.
