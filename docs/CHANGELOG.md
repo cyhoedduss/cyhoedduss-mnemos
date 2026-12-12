@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-13 — Integrasi Model Gratis OpenRouter
+
+- Mengaktifkan kebijakan routing *model-aware* pada `OpenRouterHTTPTransport`: model `:free` / `openrouter/free` memakai `data_collection: "allow"`, sedangkan model berbayar tetap terkunci dengan `data_collection: "deny"` dan `zdr: True`.
+- Menambahkan 9 model `:free` terverifikasi ke `VERIFIED_OPENROUTER_MODELS` di `app.py` (`openrouter/free`, `meta/muse-ember-1.1:free`, `google/gemma-4-26b-a4b-it:free`, `nvidia/nemotron-3-ultra-550b-a55b:free`, `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, `liquid/lfm-3-1.7b:free`, dan `recursive/flint-v1.1:free`).
+- Mengaktifkan menu pemilihan model OpenRouter beserta opsi refresh ketersediaan (`R`), catatan non-ZDR untuk model gratis, serta izin `persona` untuk OpenRouter.
+- Menyesuaikan batas `max_tokens` probe (`256`) dan timeout (`45` detik) untuk OpenRouter agar model *reasoning* dapat diuji dengan andal.
+- Validasi lengkap: 749 passed, 3 skipped; pengujian langsung di CYHOEDDUSS dikonfirmasi berhasil.
+
 ## 2026-12-10 — Smart Memory UI dan Perbaikan Validasi Kandidat
 
 - Menambahkan Smart Memory sebagai pilihan nomor 4 pada menu utama.

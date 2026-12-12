@@ -565,7 +565,7 @@ def test_default_registration_includes_powerbrain_and_persona_permission(
     assert permissions.is_allowed("powerbrain", "persona")
     assert permissions.is_allowed("gemini", "persona")
     assert permissions.is_allowed("groq", "persona")
-    assert not permissions.is_allowed("openrouter", "persona")
+    assert permissions.is_allowed("openrouter", "persona")
 
 def test_deepseek_web_registration_keeps_persona_denied(tmp_path):
     app, _ = make_app(tmp_path)

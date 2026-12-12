@@ -93,6 +93,18 @@ class NexusApplication:
         "@cf/google/gemma-4-26b-a4b-it",
     )
 
+    VERIFIED_OPENROUTER_MODELS = (
+        "openrouter/free",
+        "meta/muse-ember-1.1:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "liquid/lfm-3-1.7b:free",
+        "recursive/flint-v1.1:free",
+    )
+
     @classmethod
     def _verified_models_for(cls, provider_id):
         return {
@@ -101,6 +113,7 @@ class NexusApplication:
             "zai": cls.VERIFIED_ZAI_MODELS,
             "aihorde": cls.VERIFIED_AIHORDE_MODELS,
             "cloudflare": cls.VERIFIED_CLOUDFLARE_MODELS,
+            "openrouter": cls.VERIFIED_OPENROUTER_MODELS,
             "powerbrain": cls.VERIFIED_POWERBRAIN_MODELS,
             "deepseek_web": cls.VERIFIED_DEEPSEEK_WEB_MODELS,
         }.get(provider_id)
@@ -198,7 +211,7 @@ class NexusApplication:
 
         # Aktifkan System Persona hanya untuk provider aktif NEXUS.
         for provider_id in (
-            "gemini", "groq", "aihorde", "zai", "cloudflare", "powerbrain"
+            "gemini", "groq", "aihorde", "zai", "cloudflare", "openrouter", "powerbrain"
         ):
             self.engine.permission_manager.set_permission(
                 provider_id, "persona", True
@@ -627,7 +640,7 @@ class NexusApplication:
                     payload = dict(
                         adapter.compatibility.encode_request(request)
                     )
-                    payload["max_tokens"] = 64
+                    payload["max_tokens"] = 256 if provider_id == "openrouter" else 64
                     raw = await adapter.transport.create_chat_completion(
                         payload, credential
                     )
@@ -646,7 +659,7 @@ class NexusApplication:
                 return True
 
             probe_timeout = (
-                45 if provider_id in ("zai", "cloudflare") else 12
+                45 if provider_id in ("zai", "cloudflare", "openrouter") else 12
             )
             confirmed = asyncio.run(
                 asyncio.wait_for(
@@ -695,13 +708,16 @@ class NexusApplication:
                     self._pause_menu_result()
                     return
 
-        if provider_id in ("gemini", "groq", "zai"):
+        if provider_id in ("gemini", "groq", "zai", "openrouter"):
             if provider_id == "gemini":
                 models = self.VERIFIED_GEMINI_MODELS
                 provider_label = "Gemini"
             elif provider_id == "groq":
                 models = self.VERIFIED_GROQ_MODELS
                 provider_label = "Groq"
+            elif provider_id == "openrouter":
+                models = self.VERIFIED_OPENROUTER_MODELS
+                provider_label = "OpenRouter"
             else:
                 models = self.VERIFIED_ZAI_MODELS
                 provider_label = "Z.ai"
@@ -712,6 +728,10 @@ class NexusApplication:
             while True:
                 self._refresh_menu_screen()
                 self.output(f"Pilih model {provider_label}:")
+                if provider_id == "openrouter":
+                    self.output(
+                        "Catatan: model :free tidak memakai jaminan Zero Data Retention (ZDR)."
+                    )
 
                 for index, model in enumerate(models, 1):
                     self.output(f"{index}. {model} — {statuses[model]}")

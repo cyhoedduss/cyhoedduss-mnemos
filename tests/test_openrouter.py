@@ -293,3 +293,45 @@ def test_openrouter_transport_rejects_invalid_model_and_credential():
             )
 
     asyncio.run(run())
+
+
+def test_openrouter_transport_uses_free_routing_for_free_models():
+    observed = {}
+
+    async def handler(request):
+        observed["payload"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "id": "gen-free",
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "Free response",
+                        }
+                    }
+                ],
+            },
+        )
+
+    transport = OpenRouterHTTPTransport(
+        httpx_transport=httpx.MockTransport(handler)
+    )
+    payload = {
+        "model": "meta/muse-ember-1.1:free",
+        "messages": [{"role": "user", "content": "Hello"}],
+        "provider": {
+            "data_collection": "deny",
+            "zdr": True,
+        },
+    }
+
+    result = asyncio.run(
+        transport.create_chat_completion(payload, "offline-secret")
+    )
+
+    assert result["choices"][0]["message"]["content"] == "Free response"
+    assert observed["payload"]["provider"] == {
+        "data_collection": "allow",
+    }

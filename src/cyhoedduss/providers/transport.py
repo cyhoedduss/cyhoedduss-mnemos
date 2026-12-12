@@ -1007,10 +1007,15 @@ class OpenRouterHTTPTransport:
         # Privacy controls are enforced here, not accepted from caller input.
         request_payload = dict(payload)
         request_payload.pop("provider", None)
-        request_payload["provider"] = {
-            "data_collection": "deny",
-            "zdr": True,
-        }
+        if model == "openrouter/free" or model.endswith(":free"):
+            request_payload["provider"] = {
+                "data_collection": "allow",
+            }
+        else:
+            request_payload["provider"] = {
+                "data_collection": "deny",
+                "zdr": True,
+            }
 
         headers = {
             "Authorization": f"Bearer {credential}",

@@ -2,6 +2,7 @@ import pytest
 
 from cyhoedduss.app import NexusApplication
 from cyhoedduss.config import ConfigManager
+from cyhoedduss.errors import ValidationError
 from cyhoedduss.core import CoreEngine
 from cyhoedduss.vault_session import VaultSessionManager
 
@@ -49,22 +50,35 @@ def test_openrouter_vault_add_and_remove(tmp_path):
         vault.close()
 
 
-def test_openrouter_accepts_manual_model_id_without_marking_it_verified(
+def test_openrouter_menu_lists_verified_free_models_and_allows_selection(
     tmp_path,
 ):
-    model_id = "google/gemma-4-31b-it:free"
     app, vault, output = make_openrouter_app(
         tmp_path,
         lambda prompt: "",
-        input_fn=lambda prompt: model_id,
+        input_fn=lambda prompt: "1",
     )
 
     try:
         app._select_provider("openrouter")
         app._menu_model()
 
-        assert app.selected_model == model_id
-        assert app._verified_models_for("openrouter") is None
-        assert any("Katalog model belum diverifikasi" in line for line in output)
+        assert app.selected_model == app.VERIFIED_OPENROUTER_MODELS[0]
+        assert app._verified_models_for("openrouter") == app.VERIFIED_OPENROUTER_MODELS
+        assert any("Pilih model OpenRouter:" in line for line in output)
+    finally:
+        vault.close()
+
+
+def test_openrouter_rejects_unverified_model_id(tmp_path):
+    app, vault, _ = make_openrouter_app(
+        tmp_path,
+        lambda prompt: "",
+    )
+
+    try:
+        app._select_provider("openrouter")
+        with pytest.raises(ValidationError):
+            app._select_model("google/gemma-4-31b-it:free")
     finally:
         vault.close()
