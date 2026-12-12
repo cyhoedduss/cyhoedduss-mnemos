@@ -465,22 +465,65 @@ class NexusApplication:
         self.output("7. Antarmuka Percakapan")
         self.output("0. Keluar")
 
+    def _configure_telegram_bot(self):
+        if not getattr(self.vault, "is_unlocked", False):
+            raise ValidationError(
+                "Buka Vault terlebih dahulu untuk menyimpan token Bot Telegram."
+            )
+
+        token = self.secret_fn(
+            "Token Bot Telegram (@BotFather): "
+        ).strip()
+        if not token:
+            raise ValidationError("Token Bot Telegram tidak boleh kosong.")
+
+        from .telegram_bot.client import TelegramBotClient
+
+        TelegramBotClient(token)
+
+        raw_user_id = self.input_fn(
+            "User ID Telegram kamu (angka, cek @userinfobot): "
+        ).strip()
+        try:
+            user_id = int(raw_user_id)
+        except ValueError as exc:
+            raise ValidationError(
+                "User ID Telegram harus berupa angka positif."
+            ) from exc
+
+        if user_id <= 0:
+            raise ValidationError(
+                "User ID Telegram harus berupa angka positif."
+            )
+
+        self.vault.set("telegram_bot", token)
+        self.config.update(telegram_allowed_user_id=user_id)
+        self.output(
+            "Konfigurasi Bot Telegram tersimpan (token terenkripsi di Vault)."
+        )
+
     def _menu_conversation_ui(self):
         labels = {
             "plain": "Plain Terminal UI",
             "curses": "Curses UI",
             "web": "Web Chat",
+            "telegram": "Telegram Bot",
         }
 
         while True:
             self._refresh_menu_screen()
             current = self.config.get("conversation_ui") or "plain"
+            uid = self.config.get("telegram_allowed_user_id")
+            tg_status = f"ID {uid}" if uid else "Belum diatur"
             self.output("PILIH ANTARMUKA PERCAKAPAN")
             self.output("UI aktif : " + labels.get(current, labels["plain"]))
+            self.output(f"Telegram : {tg_status}")
             self.output("")
             self.output("1. Plain Terminal UI")
             self.output("2. Curses UI")
             self.output("3. Web Chat (Default)")
+            self.output("4. Telegram Bot")
+            self.output("5. Konfigurasi Token & User ID Telegram")
             self.output("0. Kembali")
 
             try:
@@ -491,10 +534,19 @@ class NexusApplication:
             if choice == "0":
                 return
 
+            if choice == "5":
+                try:
+                    self._configure_telegram_bot()
+                except (CyhoeddussError, ValueError) as exc:
+                    self.output(f"Error: {exc}")
+                self._pause_menu_result()
+                continue
+
             choices = {
                 "1": "plain",
                 "2": "curses",
                 "3": "web",
+                "4": "telegram",
             }
             selected = choices.get(choice)
 
@@ -504,7 +556,15 @@ class NexusApplication:
                     "Antarmuka percakapan disimpan: "
                     + labels[selected]
                 )
-                self.output("Pilihan berlaku pada percakapan berikutnya.")
+                if selected == "telegram" and not self.config.get(
+                    "telegram_allowed_user_id"
+                ):
+                    self.output(
+                        "Catatan: Atur Token & User ID Telegram di menu 7 -> 5 "
+                        "sebelum memulai percakapan."
+                    )
+                else:
+                    self.output("Pilihan berlaku pada percakapan berikutnya.")
                 self._pause_menu_result()
                 return
 
@@ -1168,6 +1228,143 @@ class NexusApplication:
                     self._conversation_ui = None
                     self._conversation_active = False
 
+    def _process_telegram_update(self, client, ui, allowed_user_id, update):
+        message = update.get("message")
+        if not isinstance(message, dict):
+            return
+
+        sender = message.get("from") or {}
+        chat = message.get("chat") or {}
+        sender_id = sender.get("id")
+        chat_id = chat.get("id")
+        text = message.get("text")
+
+        if sender_id != allowed_user_id or chat_id is None:
+            return
+        if not isinstance(text, str) or not text.strip():
+            return
+
+        cleaned = text.strip()
+        lowered = cleaned.lower()
+
+        if lowered == "/start":
+            welcome = (
+                f"CYHOEDDUSS terhubung.\n"
+                f"Provider: {self.selected_provider} ({self.selected_model})\n"
+                f"Perintah: /provider, /model, /search, /memory, /status, /help"
+            )
+            asyncio.run(client.send_message(chat_id, welcome))
+            return
+
+        if lowered in ("/back", "/menu", "/exit"):
+            asyncio.run(
+                client.send_message(
+                    chat_id,
+                    "Untuk menghentikan bot dan kembali ke menu, tekan Ctrl+C di Termux.",
+                )
+            )
+            return
+
+        from .telegram_bot.client import translate_telegram_command
+
+        command_line, immediate_reply = translate_telegram_command(cleaned)
+        if immediate_reply is not None:
+            asyncio.run(client.send_message(chat_id, immediate_reply))
+            return
+
+        asyncio.run(client.send_chat_action(chat_id, "typing"))
+        try:
+            self.handle_line(command_line)
+        except (CyhoeddussError, ValueError) as exc:
+            ui.write(f"Error: {exc}")
+
+        for reply_chunk in ui.drain_messages():
+            asyncio.run(client.send_message(chat_id, reply_chunk))
+
+    def _run_telegram_chat(self, *, client=None, max_polls=None):
+        import time
+
+        from .telegram_bot.client import (
+            DEFAULT_TELEGRAM_COMMANDS,
+            TelegramBotClient,
+        )
+        from .telegram_bot.conversation_ui import TelegramConversationUI
+
+        allowed_user_id = self.config.get("telegram_allowed_user_id")
+        if client is None:
+            if not getattr(self.vault, "is_unlocked", False):
+                raise ValidationError(
+                    "Buka Vault terlebih dahulu sebelum menjalankan Telegram Bot."
+                )
+            token = self.vault.get("telegram_bot")
+            if not token:
+                raise ValidationError(
+                    "Token Bot Telegram belum diatur. Buka menu 7 -> 5 untuk konfigurasi."
+                )
+            if not allowed_user_id:
+                raise ValidationError(
+                    "User ID Telegram belum diatur. Buka menu 7 -> 5 untuk konfigurasi."
+                )
+            client = TelegramBotClient(token)
+        elif not allowed_user_id:
+            raise ValidationError("User ID Telegram belum diatur.")
+
+        ui = TelegramConversationUI()
+        previous_output = self.output
+        self._conversation_ui = ui
+        self.output = ui.write
+        self._conversation_active = True
+        self._header_rendered = True
+
+        try:
+            me = asyncio.run(client.get_me())
+            if hasattr(client, "set_my_commands"):
+                try:
+                    asyncio.run(
+                        client.set_my_commands(DEFAULT_TELEGRAM_COMMANDS)
+                    )
+                except CyhoeddussError:
+                    pass
+            username = me.get("username") or "bot"
+            previous_output(
+                f"Telegram Bot @{username} aktif (whitelist user ID: {allowed_user_id})."
+            )
+            previous_output(
+                "Tekan Ctrl+C di Termux untuk menghentikan bot dan kembali ke menu."
+            )
+
+            offset = None
+            polls = 0
+            while self.running:
+                if max_polls is not None and polls >= max_polls:
+                    break
+                polls += 1
+
+                try:
+                    updates = asyncio.run(
+                        client.get_updates(offset=offset, timeout=25)
+                    )
+                except CyhoeddussError as exc:
+                    previous_output(f"Peringatan Telegram: {exc}")
+                    time.sleep(3)
+                    continue
+
+                for update in updates:
+                    update_id = update.get("update_id")
+                    if isinstance(update_id, int):
+                        offset = update_id + 1
+                    self._process_telegram_update(
+                        client, ui, allowed_user_id, update
+                    )
+        except KeyboardInterrupt:
+            previous_output("")
+            previous_output("Telegram Bot dihentikan.")
+        finally:
+            ui.close()
+            self.output = previous_output
+            self._conversation_ui = None
+            self._conversation_active = False
+
     def _conversation_suggestions(self):
         suggestions = list(self.commands.completion_commands())
         if self.selected_provider == "deepseek_web":
@@ -1192,6 +1389,14 @@ class NexusApplication:
             and self.config.get("conversation_ui") == "web"
         ):
             self._run_web_chat()
+            return
+
+        if (
+            self.interactive_terminal
+            and self.input_fn is input
+            and self.config.get("conversation_ui") == "telegram"
+        ):
+            self._run_telegram_chat()
             return
 
         if self.interactive_terminal and self.input_fn is input:
@@ -1375,6 +1580,8 @@ class NexusApplication:
             entries.extend((
                 ("/ui plain", "Gunakan Plain Terminal pada sesi berikutnya"),
                 ("/ui curses", "Gunakan Curses pada sesi berikutnya"),
+                ("/ui web", "Gunakan Web Chat pada sesi berikutnya"),
+                ("/ui telegram", "Gunakan Telegram Bot pada sesi berikutnya"),
             ))
             if self.selected_provider == "deepseek_web":
                 entries.extend((
@@ -2624,6 +2831,7 @@ class NexusApplication:
                 "plain": "Plain Terminal",
                 "curses": "Curses",
                 "web": "Web Chat",
+                "telegram": "Telegram Bot",
             }.get(args[0], args[0])
             self.output(
                 f"Antarmuka percakapan berikutnya: {selected}."

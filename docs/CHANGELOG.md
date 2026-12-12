@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13 — Antarmuka Percakapan Telegram Bot
+
+- Menambahkan paket `src/cyhoedduss/telegram_bot/` (`TelegramBotClient`, `TelegramConversationUI`, `split_telegram_message`, `DEFAULT_TELEGRAM_COMMANDS`, dan `translate_telegram_command`) berbasis `httpx` *long-polling* dengan TLS aman, *whitelist* `telegram_allowed_user_id`, dan pemecahan pesan otomatis hingga 4000 karakter.
+- Menambahkan **Telegram Bot** sebagai opsi antarmuka percakapan ke-4 di `app.py` (Menu `7 -> 4` & `7 -> 5` untuk konfigurasi token terenkripsi di Vault `telegram_bot` dan User ID Telegram, serta perintah `/ui telegram`), lengkap dengan registrasi 33 perintah menu `/` (`setMyCommands`) dan penerjemah alias perintah tanpa mengubah perintah di antarmuka lain.
+- Memperbarui `src/cyhoedduss/commands.py` dan `src/cyhoedduss/config/manager.py` untuk mendukung `conversation_ui="telegram"` dan `telegram_allowed_user_id`.
+- Menambahkan pengujian unit dan integrasi di `tests/test_telegram_bot.py` serta validasi di CYHOEDDUSS Termux + Telegram.
+
 ## 2026-12-13 — Web Search Client-Side Lintas Provider & Pembaca Isi Link
 
 - Menambahkan `src/cyhoedduss/web_search.py` (`DuckDuckGoWebSearchClient`) untuk pencarian web *client-side* melalui DuckDuckGo HTML serta pembaca isi halaman web (`fetch_page`) dengan proteksi SSRF (`_is_safe_public_url`), batas ukuran konten 500 KB, dan ekstraksi teks bersih otomatis untuk 2 hasil teratas maupun URL eksplisit dalam prompt.

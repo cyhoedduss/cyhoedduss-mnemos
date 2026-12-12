@@ -14,6 +14,7 @@ DEFAULTS = {
     "request_timeout": 30,
     "log_level": "INFO",
     "conversation_ui": "web",
+    "telegram_allowed_user_id": None,
 }
 
 ALLOWED_KEYS = set(DEFAULTS)
@@ -152,8 +153,21 @@ class ConfigManager:
         ):
             raise ConfigError("Invalid log level.")
 
-        if result["conversation_ui"] not in ("plain", "curses", "web"):
+        if result["conversation_ui"] not in (
+            "plain",
+            "curses",
+            "web",
+            "telegram",
+        ):
             raise ConfigError("Invalid conversation UI.")
+
+        allowed_uid = result["telegram_allowed_user_id"]
+        if allowed_uid is not None and (
+            isinstance(allowed_uid, bool)
+            or not isinstance(allowed_uid, int)
+            or allowed_uid <= 0
+        ):
+            raise ConfigError("Invalid Telegram allowed user ID.")
 
         return result
 
