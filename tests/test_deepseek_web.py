@@ -1,5 +1,8 @@
 import asyncio
+import base64
+import json
 
+import httpx
 import pytest
 
 from cyhoedduss.errors import ProviderError
@@ -7,159 +10,236 @@ from cyhoedduss.models import ProviderRequest
 from cyhoedduss.providers.deepseek_web import DeepSeekWebProviderAdapter
 
 
-class FakeProcess:
-    def __init__(self, output=b"Test response", returncode=0):
-        self.output = output
-        self.returncode = returncode
-        self.input = None
-        self.killed = False
-
-    async def communicate(self, input=None):
-        self.input = input
-        return self.output, b""
-
-    def kill(self):
-        self.killed = True
-        self.returncode = -9
-
-
 def make_request(**kwargs):
-    values = {"message": "Hello DeepSeek", "model": "deepseek-web"}
+    values = {
+        "message": "Hello DeepSeek",
+        "model": "deepseek-web",
+        "conversation_id": "test-conversation",
+        "web_search": True,
+    }
     values.update(kwargs)
     return ProviderRequest(**values)
 
 
-def configure_fake_process(monkeypatch, process):
-    monkeypatch.setattr(
-        "cyhoedduss.providers.deepseek_web.shutil.which",
-        lambda name: "/fake/" + name,
-    )
+def challenge_response():
+    return {
+        "code": 0,
+        "data": {
+            "biz_data": {
+                "challenge": {
+                    "algorithm": "DeepSeekHashV1",
+                    "challenge": "challenge-value",
+                    "salt": "salt-value",
+                    "expire_at": 123456,
+                    "difficulty": 150000,
+                    "signature": "signature-value",
+                    "target_path": "/api/v0/chat/completion",
+                }
+            }
+        },
+    }
 
-    async def fake_create(*args, **kwargs):
-        return process
 
-    monkeypatch.setattr(
-        "cyhoedduss.providers.deepseek_web.asyncio.create_subprocess_exec",
-        fake_create,
-    )
+def session_response():
+    return {
+        "code": 0,
+        "data": {
+            "biz_data": {
+                "chat_session": {"id": "session-123"}
+            }
+        },
+    }
 
 
-def test_adapter_passes_token_only_in_child_environment(monkeypatch):
-    token = "fake-token-for-adapter-test"
-    process = FakeProcess()
-    captured = {}
+def sse_response():
+    events = [
+        {
+            "response_message_id": "message-123",
+            "p": "response/fragments/0/content",
+            "v": "Hello ",
+        },
+        {
+            "p": "response/fragments/1/content",
+            "v": "DeepSeek",
+        },
+    ]
+    return "".join(
+        "data: " + json.dumps(event) + "\n\n"
+        for event in events
+    ) + "data: [DONE]\n\n"
 
-    monkeypatch.setattr(
-        "cyhoedduss.providers.deepseek_web.shutil.which",
-        lambda name: "/fake/" + name,
-    )
 
-    async def fake_create(*args, **kwargs):
-        captured["args"] = args
-        captured["env"] = kwargs["env"]
-        return process
+def make_transport():
+    calls = []
 
-    monkeypatch.setattr(
-        "cyhoedduss.providers.deepseek_web.asyncio.create_subprocess_exec",
-        fake_create,
-    )
+    def handler(request):
+        calls.append(request)
+
+        if request.url.path == "/api/v0/chat_session/create":
+            return httpx.Response(200, json=session_response())
+
+        if request.url.path == "/api/v0/chat/create_pow_challenge":
+            return httpx.Response(200, json=challenge_response())
+
+        if request.url.path == "/api/v0/chat/completion":
+            return httpx.Response(
+                200,
+                text=sse_response(),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler), calls
+
+
+def test_adapter_uses_direct_http_and_streams_without_tgpt(monkeypatch):
+    transport, calls = make_transport()
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=transport)
+
+    async def fake_pow(challenge):
+        assert challenge["algorithm"] == "DeepSeekHashV1"
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
 
     response = asyncio.run(
-        DeepSeekWebProviderAdapter().send_authenticated(
-            make_request(), token
+        adapter.send_authenticated(make_request(), "fake-token")
+    )
+
+    assert response.content == "Hello DeepSeek"
+    assert response.provider == "deepseek_web"
+    assert len(calls) == 3
+
+    completion = calls[-1]
+    assert completion.url.path == "/api/v0/chat/completion"
+    completion_body = json.loads(completion.content)
+    assert completion_body["search_enabled"] is True
+    assert completion.headers["authorization"] == "Bearer fake-token"
+    assert completion.headers["x-ds-pow-response"]
+
+    decoded = json.loads(
+        base64.b64decode(
+            completion.headers["x-ds-pow-response"]
+        )
+    )
+    assert decoded["answer"] == 42
+
+
+def test_stream_authenticated_emits_chunks(monkeypatch):
+    transport, _ = make_transport()
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=transport)
+
+    async def fake_pow(challenge):
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
+
+    chunks = []
+    response = asyncio.run(
+        adapter.stream_authenticated(
+            make_request(), "fake-token", chunks.append
         )
     )
 
-    assert response.content == "Test response"
-    assert captured["env"]["DEEPSEEK_WEB_TOKEN"] == token
-    assert captured["env"]["DEEPSEEK_WEB_SEARCH"] == "true"
-    assert token not in repr(captured["args"])
-    assert "--key" not in captured["args"]
-    assert "-f" not in captured["args"]
-    assert process.input == b"Hello DeepSeek"
+    assert response.content == "Hello DeepSeek"
+    assert "".join(chunks) == response.content
 
 
-def test_adapter_sends_only_user_message(monkeypatch):
-    process = FakeProcess()
-    configure_fake_process(monkeypatch, process)
+def test_session_is_reused_for_same_conversation(monkeypatch):
+    transport, calls = make_transport()
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=transport)
 
-    request = make_request(
-        system_instruction="DO NOT SEND SYSTEM",
-        persona_instruction="DO NOT SEND PERSONA",
-    )
+    async def fake_pow(challenge):
+        return 42
 
-    asyncio.run(
-        DeepSeekWebProviderAdapter().send_authenticated(
-            request, "fake-token"
-        )
-    )
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
 
-    assert process.input == b"Hello DeepSeek"
-    assert b"DO NOT SEND" not in process.input
+    async def run():
+        await adapter.send_authenticated(make_request(), "token")
+        await adapter.send_authenticated(make_request(), "token")
+
+    asyncio.run(run())
+
+    session_calls = [
+        call for call in calls
+        if call.url.path == "/api/v0/chat_session/create"
+    ]
+    assert len(session_calls) == 1
+
+    completion_calls = [
+        call for call in calls
+        if call.url.path == "/api/v0/chat/completion"
+    ]
+    second_body = json.loads(completion_calls[1].content)
+    assert second_body["parent_message_id"] == "message-123"
 
 
-def test_adapter_rejects_nul_character_in_token(monkeypatch):
-    monkeypatch.setattr(
-        "cyhoedduss.providers.deepseek_web.shutil.which",
-        lambda name: "/fake/" + name,
-    )
+def test_adapter_rejects_invalid_token():
+    adapter = DeepSeekWebProviderAdapter()
 
     with pytest.raises(ProviderError):
         asyncio.run(
-            DeepSeekWebProviderAdapter().send_authenticated(
-                make_request(), "bad\x00token"
-            )
-        )
-
-
-def test_adapter_rejects_missing_tgpt(monkeypatch):
-    monkeypatch.setattr(
-        "cyhoedduss.providers.deepseek_web.shutil.which",
-        lambda name: None,
-    )
-    with pytest.raises(ProviderError, match="tgpt"):
-        asyncio.run(
-            DeepSeekWebProviderAdapter().send_authenticated(
-                make_request(), "fake-token"
-            )
-        )
-
-
-def test_adapter_rejects_missing_javascript_runtime(monkeypatch):
-    monkeypatch.setattr(
-        "cyhoedduss.providers.deepseek_web.shutil.which",
-        lambda name: "/fake/tgpt" if name == "tgpt" else None,
-    )
-    with pytest.raises(ProviderError, match="runtime"):
-        asyncio.run(
-            DeepSeekWebProviderAdapter().send_authenticated(
-                make_request(), "fake-token"
-            )
-        )
-
-
-def test_adapter_rejects_nonzero_process_exit(monkeypatch):
-    configure_fake_process(monkeypatch, FakeProcess(returncode=1))
-    with pytest.raises(ProviderError):
-        asyncio.run(
-            DeepSeekWebProviderAdapter().send_authenticated(
-                make_request(), "fake-token"
-            )
-        )
-
-
-def test_adapter_rejects_empty_response(monkeypatch):
-    configure_fake_process(monkeypatch, FakeProcess(output=b""))
-    with pytest.raises(ProviderError, match="kosong"):
-        asyncio.run(
-            DeepSeekWebProviderAdapter().send_authenticated(
-                make_request(), "fake-token"
+            adapter.send_authenticated(
+                make_request(), "bad\r\ntoken"
             )
         )
 
 
 def test_unauthenticated_send_is_rejected():
+    adapter = DeepSeekWebProviderAdapter()
+
     with pytest.raises(ProviderError):
-        asyncio.run(
-            DeepSeekWebProviderAdapter().send(make_request())
+        asyncio.run(adapter.send(make_request()))
+
+
+def test_session_parser_supports_current_response_shape():
+    assert DeepSeekWebProviderAdapter._session_id(
+        session_response()
+    ) == "session-123"
+
+
+def test_sse_parser_supports_fragment_content():
+    event = {
+        "p": "response/fragments",
+        "v": [
+            {"content": "one"},
+            {"content": "two"},
+        ],
+    }
+    assert DeepSeekWebProviderAdapter._event_text(event) == "onetwo"
+
+
+def test_sse_parser_supports_choices_delta():
+    event = {
+        "choices": [
+            {"delta": {"content": "hello"}}
+        ]
+    }
+    assert DeepSeekWebProviderAdapter._event_text(event) == "hello"
+
+
+def test_native_search_stays_enabled_when_request_is_false(monkeypatch):
+    transport, calls = make_transport()
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=transport)
+
+    async def fake_pow(challenge):
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
+
+    asyncio.run(
+        adapter.send_authenticated(
+            make_request(web_search=False),
+            "fake-token",
         )
+    )
+
+    completion = next(
+        call for call in calls
+        if call.url.path == "/api/v0/chat/completion"
+    )
+    body = json.loads(completion.content)
+
+    assert body["search_enabled"] is True
+    assert body["thinking_enabled"] is True

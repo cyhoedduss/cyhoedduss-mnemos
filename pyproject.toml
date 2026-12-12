@@ -18,3 +18,6 @@ norecursedirs = ["audit"]
 
 [project.scripts]
 cyhoedduss = "cyhoedduss.app:main"
+
+[tool.setuptools.package-data]
+"cyhoedduss.providers" = ["*.wasm"]

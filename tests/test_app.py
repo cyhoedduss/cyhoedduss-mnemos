@@ -1188,6 +1188,32 @@ def test_web_search_is_consumed_after_one_message_and_displays_sources(
     assert app._search_pending is False
 
 
+def test_web_search_is_forwarded_to_deepseek_web(tmp_path, monkeypatch):
+    app, output = make_app(tmp_path)
+    app.selected_provider = "deepseek_web"
+    app.selected_model = "deepseek-web"
+    captured = []
+
+    async def fake_send(provider_id, request):
+        captured.append((provider_id, request))
+        return ProviderResponse(
+            provider=provider_id,
+            model=request.model,
+            content="Jawaban DeepSeek",
+        )
+
+    monkeypatch.setattr(app.engine, "send", fake_send)
+
+    app.handle_line("/search")
+    app.handle_line("Cari informasi terbaru")
+
+    assert len(captured) == 1
+    assert captured[0][0] == "deepseek_web"
+    assert captured[0][1].web_search is True
+    assert app._search_pending is False
+    assert "Jawaban DeepSeek" in output
+
+
 def test_web_search_rejects_unsupported_model_and_consumes_activation(
     tmp_path,
 ):

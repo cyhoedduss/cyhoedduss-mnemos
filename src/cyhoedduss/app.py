@@ -50,6 +50,9 @@ class NexusApplication:
             'openai/gpt-oss-20b',
             'openai/gpt-oss-120b',
         }),
+        'deepseek_web': frozenset({
+            'deepseek-web',
+        }),
     }
 
     VERIFIED_POWERBRAIN_MODELS = ("gpt-5",)
