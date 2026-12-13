@@ -1,72 +1,51 @@
 # CYHOEDDUSS NEXUS
 **Intelligent & Secure AI Provider Gateway**
 
-CYHOEDDUSS bukan AI. CYHOEDDUSS adalah jembatan aman antara pengguna dan berbagai AI provider melalui antarmuka terminal NEXUS.
+CYHOEDDUSS bukan AI. CYHOEDDUSS adalah jembatan aman antara pengguna dan berbagai AI provider melalui Termux dengan pilihan antarmuka terminal, browser lokal, maupun Telegram Bot.
 
-## Pilar utama
-- **BRIDGE** — koneksi, routing, dan integrasi AI provider.
-- **SECURITY** — perlindungan kredensial, komunikasi, izin, dan data.
-- **HISTORY** — penyimpanan percakapan lokal yang terpisah per provider.
+## Pilar Utama
+- **BRIDGE** — koneksi, routing, dan integrasi multi-provider AI beserta pencarian web *client-side* dan pembaca isi link.
+- **SECURITY** — perlindungan kredensial melalui Credential Vault terenkripsi, komunikasi TLS aman, izin per-provider (*default-deny*), proteksi SSRF pada pembaca link, serta *whitelist* User ID untuk Telegram Bot.
+- **HISTORY** — penyimpanan percakapan lokal terenkripsi yang terpisah per provider.
 - **PERSONA** — identitas dan instruksi CYHOEDDUSS yang diterapkan melalui adapter provider.
-
-SMART MEMORY tidak termasuk ruang lingkup NEXUS v1.0 dan tidak dikembangkan atau diaktifkan. Izin Memory provider tetap default-deny.
+- **SMART MEMORY** — ingatan jangka panjang berbasis kandidat (`/ingat`) dengan izin *opt-in* lintas provider yang mendukung `system_instruction` (`powerbrain`, `gemini`, `groq`, `openrouter`, `zai`, `cloudflare`, `aihorde`), dengan pengecualian eksplisit untuk `deepseek_web`.
 
 ## Platform
 - Android dengan Termux
 - Python 3.11+
 - SQLite untuk penyimpanan lokal
-- HTTPX untuk komunikasi provider
+- HTTPX & Cryptography untuk komunikasi dan enkripsi
 
-## Antarmuka
-NEXUS menggunakan CLI native Termux. Menu utama, pengaturan provider,
-dan Credential Vault tetap menggunakan antarmuka CLI. Mode percakapan
-interaktif menggunakan TUI tiga zona berbasis curses dengan header dan
-prompt tetap serta area percakapan yang dapat digulir. Jalur non-interaktif
-tetap menggunakan alur CLI tanpa mengaktifkan curses.
+## Antarmuka Percakapan
+CYHOEDDUSS menyediakan 4 antarmuka percakapan yang dapat dipilih melalui **Menu 7 (Antarmuka Percakapan)** atau perintah `/ui`, serta ditampilkan status aktifnya di Menu Utama dan `/status`:
+- **Plain Terminal UI** — antarmuka terminal polos yang ringan.
+- **Curses UI** — TUI tiga zona dengan header dan area percakapan yang dapat digulir.
+- **Web Chat** — antarmuka browser lokal (`127.0.0.1`) dengan token sesi.
+- **Telegram Bot** — antarmuka *long-polling* resmi dengan token bot terenkripsi di Vault, *whitelist* User ID Telegram, pemecahan pesan otomatis, dan 33 perintah menu `/`.
 
-Rincian implementasi dan hasil verifikasi UI tercatat dalam
-[laporan penyelesaian Roadmap 1](docs/ROADMAP_1_UI_REFINEMENT_COMPLETION.md).
+## Provider & Fitur Utama
+- **PowerBrain** (`gpt-5` via `tgpt`, provider awal saat startup).
+- **Google Gemini**, **Groq**, **Z.ai**, dan **Cloudflare Workers AI** (`@cf/zai-org/glm-4.7-flash`, `@cf/google/gemma-4-26b-a4b-it`).
+- **OpenRouter** — terintegrasi dengan 9 model `:free` terverifikasi dan kebijakan routing *model-aware*.
+- **AI Horde** — mode anonim maupun API key.
+- **DeepSeek Web** — terintegrasi dengan pengecualian untuk Smart Memory dan Web Search *client-side*.
+- **Web Search Client-Side & Pembaca Isi Link (`/search`)** — pencarian web melalui DuckDuckGo HTML dan ekstraksi konten halaman/URL dengan proteksi SSRF untuk seluruh provider aktif (kecuali `deepseek_web`).
 
-## Provider
-- Google Gemini dan Groq: provider aktif.
-- Z.ai: terintegrasi; `glm-4.5-flash` terkonfirmasi tersedia pada pengujian refresh, sedangkan `glm-4.7-flash` belum tersedia pada pemeriksaan tersebut.
-- Cloudflare Workers AI: terintegrasi; `@cf/zai-org/glm-4.7-flash` dan `@cf/google/gemma-4-26b-a4b-it` lulus evaluasi model dan integrasi.
-- AI Horde: dipertahankan sebagai provider eksperimental.
-- OpenRouter: ditunda ke proyek berikutnya; kode dan konfigurasi dipertahankan.
+Status ketersediaan model dapat berubah sewaktu-waktu sesuai kebijakan masing-masing provider.
 
-Status ketersediaan model dapat berubah. Hasil pengujian bukan jaminan
-ketersediaan layanan, kuota, atau status gratis di masa mendatang.
+## Instalasi Cepat di Termux
+1. Unduh `installer.sh` dari menu **Releases** (`v1.0.0`), lalu jalankan:
 
-Model yang ditawarkan harus dibatasi pada katalog yang memiliki bukti pengujian. Keberhasilan API langsung tidak otomatis membuktikan kualifikasi live melalui NEXUS.
+       bash installer.sh
 
-## Status verifikasi 2026-11-29
+2. Setelah selesai, jalankan aplikasi dari mana saja dengan mengetik:
 
-- Roadmap 2 — evaluasi dan peningkatan NEXUS v1.0 telah menyelesaikan
-  pemeriksaan teknis utama berdasarkan cakupan pengujian yang tersedia.
-- Pengujian terkelompok: **458 passed, 3 skipped, 0 failed**.
-- Pengujian ulang database: **11 passed, 1 skipped**.
-- Pengujian ulang HISTORY encryption: **6 passed**.
-- Tiga tes dilewati karena keterbatasan dukungan hard-link di Termux.
-- Smart Memory tidak aktif dalam runtime NEXT; modul historis tetap
-  dipertahankan.
-- HISTORY baru dienkripsi menggunakan mekanisme Credential Vault.
-- SEC-005 telah diperkuat dan diuji, dengan batasan terhadap proses
-  berbahaya yang berjalan menggunakan UID sama.
-- Gemini dan Groq tetap menjadi prioritas provider. OpenRouter ditunda
-  dan AI Horde tetap eksperimental.
-- Tidak ada klaim penetration test independen, sertifikasi keamanan,
-  atau kualifikasi live untuk seluruh model provider.
+       cyhoedduss
 
-Laporan lengkap: [Roadmap 2 Completion Report](docs/ROADMAP_2_COMPLETION_REPORT.md).
+3. Untuk memperbarui kode dari repo ini di perangkat yang sudah terpasang:
 
-## Batasan v1.0
-- Backup/restore bukan fitur v1.0.
-- SMART MEMORY bukan fitur v1.0.
-- OpenRouter tidak aktif dan tidak menjalani pengujian operasional.
-- Pengujian hard-link tertentu tidak dapat dijalankan pada platform Termux.
-- SEC-005 mendeteksi penggantian identitas pada titik pemeriksaan,
-  tetapi bukan jaminan atomis terhadap proses berbahaya dengan UID sama.
-- Tidak ada sertifikasi keamanan atau penetration test independen.
+       cd ~/MNEMOS && git pull
 
-## Target
-CYHOEDDUSS NEXUS v1.0 hanya dapat dinyatakan siap rilis setelah seluruh pemeriksaan akhir, risiko, dokumentasi, dan kriteria penerimaan yang tersisa ditinjau.
+## Status Verifikasi Terbaru (2026-12-13)
+- Suite pengujian lengkap: **774 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.
