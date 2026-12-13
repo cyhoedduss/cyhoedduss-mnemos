@@ -20,6 +20,7 @@ from .persona.manager import PersonaManager
 from .history.manager import HistoryManager, SessionManager
 from .history.encryption import HistoryCipher
 from .storage.database import SQLiteDatabase
+from .storage.file_storage import FileStorageManager
 from .providers.gemini import GeminiProviderAdapter
 from .providers.groq import GroqProviderAdapter
 from .providers.zai import ZaiProviderAdapter
@@ -180,6 +181,8 @@ class NexusApplication:
         self._last_skill_pending = []
         from .scheduler import ScheduleManager
         self.schedule_manager = ScheduleManager(self.config.path.parent / "schedules.json")
+        self.file_storage = FileStorageManager()
+        self.file_storage.try_ensure_ready()
         self._last_schedule_list = []
         self.commands = CommandProcessor()
         self.selected_provider = None
@@ -1353,6 +1356,7 @@ class NexusApplication:
                 f"{self.selected_provider} · {self.selected_model}"
             ),
             suggestions=self._conversation_suggestions(),
+            file_storage=self.file_storage,
         )
         server = LocalWebChatServer(handler, token=token)
 
@@ -1766,6 +1770,9 @@ class NexusApplication:
             ("/schedule add NAMA|JADWAL|PROMPT", "Buat tugas terjadwal"),
             ("/schedule run NOMOR", "Jalankan jadwal sekarang"),
             ("/schedule tick", "Jalankan semua jadwal jatuh tempo"),
+            ("/storage list", "Daftar file di folder kerja storage"),
+            ("/storage info", "Status folder kerja storage"),
+            ("/storage access on|off|status", "Atur izin baca storage untuk Agent"),
             ("/exit", "Keluar"),
         )
 
@@ -1858,6 +1865,7 @@ class NexusApplication:
             "/project": "Proyek & Memori",
             "/persona address": "Persona & Vault",
             "/agent on": "Agent, Skill & Otomasi",
+            "/storage list": "File & Storage",
             "/exit": "Sistem",
             "/ui plain": "Antarmuka & Khusus",
         }
@@ -2490,6 +2498,8 @@ class NexusApplication:
             permission_manager=self.engine.permission_manager,
             sources_out=sources_out,
             skill_manager=self.skill_manager,
+            file_storage=self.file_storage,
+            storage_access_checker=lambda: bool(self.config.get("storage_agent_access")),
             delegate_send_fn=(
                 (lambda req: self.engine.send(self.selected_provider, req))
                 if self.selected_provider and self.selected_provider != "deepseek_web"
@@ -2686,6 +2696,36 @@ class NexusApplication:
             results.append(res)
             self.output(f"Jadwal '{res['name']}' selesai ({res['delivered']}): {res['output'][:180]}")
         return results
+
+    def _handle_storage_command(self, args):
+        sub = args[0] if args else "list"
+        if sub == "list":
+            files = self.file_storage.list_files()
+            access = bool(self.config.get("storage_agent_access"))
+            self.output(f"Folder kerja storage: {self.file_storage.root_dir} (Izin Agent: {'ON' if access else 'OFF'})")
+            if not files:
+                self.output("Folder storage masih kosong.")
+                return
+            for item in files:
+                self.output(f"  {item['index']}. {item['name']} ({item['size_human']}, {item['kind']})")
+            return
+        if sub == "info":
+            ready = self.file_storage.try_ensure_ready()
+            access = bool(self.config.get("storage_agent_access"))
+            self.output(f"Lokasi folder kerja: {self.file_storage.root_dir}")
+            self.output(f"Status folder: {'Siap' if ready else 'Tidak dapat diakses'}")
+            self.output(f"Izin baca Agent: {'ON' if access else 'OFF'}")
+            return
+        if sub == "access":
+            mode = args[1]
+            if mode == "status":
+                access = bool(self.config.get("storage_agent_access"))
+                self.output(f"Izin baca storage oleh Agent: {'ON' if access else 'OFF'}")
+                return
+            enabled = mode == "on"
+            self.config.update(storage_agent_access=enabled)
+            self.output(f"Izin baca storage oleh Agent: {'ON' if enabled else 'OFF'}")
+            return
 
     def _handle_schedule_command(self, args):
         sub = args[0] if args else "list"
@@ -3890,6 +3930,8 @@ class NexusApplication:
             self._show_compact_status()
         elif command.name == "schedule":
             self._handle_schedule_command(args)
+        elif command.name == "storage":
+            self._handle_storage_command(args)
         elif command.name == "help":
             self._help()
         elif command.name == "status":

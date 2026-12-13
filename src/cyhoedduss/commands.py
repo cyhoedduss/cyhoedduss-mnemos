@@ -95,6 +95,7 @@ class CommandProcessor:
             "list": 0,
         },
         "ingat": {"": 0, "daftar": 0, "setujui": 1, "tolak": 1, "ekstrak": 0, "patch": 2},
+        "storage": {"": 0, "list": 0, "info": 0, "access": {"on": 0, "off": 0, "status": 0}},
     }
 
     MAX_INPUT_LENGTH = 4096
@@ -370,6 +371,22 @@ class CommandProcessor:
             return Command(name, ("buat", content))
 
         args = tuple(parts[1:])
+        if name == "storage":
+            raw = text[len(command_token):].strip()
+            if not raw:
+                return Command(name, ("list",))
+            parsed = raw.split()
+            sub = parsed[0].lower()
+            if sub in ("list", "info"):
+                if len(parsed) != 1:
+                    raise ValidationError(f"Gunakan /storage {sub}.")
+                return Command(name, (sub,))
+            if sub == "access":
+                if len(parsed) != 2 or parsed[1].lower() not in ("on", "off", "status"):
+                    raise ValidationError("Gunakan /storage access on, off, atau status.")
+                return Command(name, ("access", parsed[1].lower()))
+            raise ValidationError("Subperintah /storage tidak dikenal. Gunakan list, info, atau access.")
+
         if name == "provider" and args and args[0] == "memory":
             if len(args) != 2 or args[1] not in ("status", "on", "off"):
                 raise ValidationError(

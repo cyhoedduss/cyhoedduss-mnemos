@@ -16,6 +16,7 @@ DEFAULTS = {
     "conversation_ui": "web",
     "telegram_allowed_user_id": None,
     "smart_memory_ai_extract": False,
+    "storage_agent_access": False,
 }
 
 ALLOWED_KEYS = set(DEFAULTS)
@@ -172,6 +173,9 @@ class ConfigManager:
 
         if not isinstance(result["smart_memory_ai_extract"], bool):
             raise ConfigError("Invalid smart_memory_ai_extract setting.")
+
+        if not isinstance(result["storage_agent_access"], bool):
+            raise ConfigError("Invalid storage_agent_access setting.")
 
         return result
 

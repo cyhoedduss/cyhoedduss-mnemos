@@ -479,6 +479,83 @@
     document.addEventListener("fullscreenchange", updateFullscreenButton);
     backButton.addEventListener("click", returnToMenu);
 
+    const storageButton = document.getElementById("storage-button");
+    const storagePanel = document.getElementById("storage-panel");
+    const storagePathEl = document.getElementById("storage-path");
+    const storageStatusEl = document.getElementById("storage-status");
+    const storageListEl = document.getElementById("storage-list");
+    const storageUploadBtn = document.getElementById("storage-upload-btn");
+    const storageRefreshBtn = document.getElementById("storage-refresh-btn");
+    const storageCloseBtn = document.getElementById("storage-close-btn");
+    const composerUploadBtn = document.getElementById("composer-upload-btn");
+    const storageFileInput = document.getElementById("storage-file-input");
+
+    function setStorageStatus(msg) {
+        if (!storageStatusEl) return;
+        storageStatusEl.hidden = !msg;
+        storageStatusEl.textContent = msg || "";
+    }
+
+    async function loadStorageFiles() {
+        if (!storageListEl) return;
+        setStorageStatus("Memuat daftar file...");
+        try {
+            const res = await fetch(endpoint("/api/storage"));
+            const data = await res.json();
+            if (!res.ok) { setStorageStatus(data.error || "Gagal memuat storage."); return; }
+            if (storagePathEl) storagePathEl.textContent = data.storage_dir || "";
+            storageListEl.innerHTML = "";
+            const files = Array.isArray(data.files) ? data.files : [];
+            if (!files.length) { setStorageStatus("Storage masih kosong."); return; }
+            setStorageStatus("");
+            for (const item of files) {
+                const row = document.createElement("div"); row.className = "storage-item";
+                const meta = document.createElement("div"); meta.className = "storage-item-meta";
+                const n = document.createElement("div"); n.className = "storage-item-name"; n.textContent = item.name;
+                const s = document.createElement("div"); s.className = "storage-item-sub"; s.textContent = `${item.size_human || ""} · ${item.kind || ""}`;
+                meta.appendChild(n); meta.appendChild(s);
+                const dl = document.createElement("a"); dl.className = "storage-btn"; dl.textContent = "Download";
+                dl.href = endpoint(`/api/storage/download/${encodeURIComponent(item.name)}`);
+                dl.setAttribute("download", item.name);
+                row.appendChild(meta); row.appendChild(dl);
+                storageListEl.appendChild(row);
+            }
+        } catch (_e) { setStorageStatus("Gagal terhubung ke server storage."); }
+    }
+
+    async function uploadStorageFile(file) {
+        if (!file) return;
+        if (storagePanel) storagePanel.hidden = false;
+        setStorageStatus(`Mengunggah ${file.name}...`);
+        try {
+            const res = await fetch(endpoint("/api/storage/upload"), {
+                method: "POST", headers: { "X-Filename": encodeURIComponent(file.name) }, body: file,
+            });
+            const data = await res.json();
+            if (!res.ok) { setStorageStatus(data.error || "Upload gagal."); return; }
+            setStorageStatus(`Berhasil diunggah: ${data.file ? data.file.name : file.name}`);
+            await loadStorageFiles();
+        } catch (_e) { setStorageStatus("Gagal mengunggah file."); }
+    }
+
+    if (storageButton && storagePanel) {
+        storageButton.addEventListener("click", () => {
+            storagePanel.hidden = !storagePanel.hidden;
+            if (!storagePanel.hidden) loadStorageFiles();
+        });
+    }
+    if (storageCloseBtn && storagePanel) storageCloseBtn.addEventListener("click", () => { storagePanel.hidden = true; });
+    if (storageRefreshBtn) storageRefreshBtn.addEventListener("click", loadStorageFiles);
+    if (storageUploadBtn && storageFileInput) storageUploadBtn.addEventListener("click", () => storageFileInput.click());
+    if (composerUploadBtn && storageFileInput) composerUploadBtn.addEventListener("click", () => storageFileInput.click());
+    if (storageFileInput) {
+        storageFileInput.addEventListener("change", () => {
+            const f = storageFileInput.files && storageFileInput.files[0];
+            storageFileInput.value = "";
+            if (f) uploadStorageFile(f);
+        });
+    }
+
     async function initialize() {
         setStatus("Menghubungkan...");
         await loadCommands();
@@ -488,6 +565,7 @@
         input.disabled = false;
         sendButton.disabled = false;
         backButton.disabled = false;
+        if (composerUploadBtn) composerUploadBtn.disabled = false;
 
         setStatus("Siap");
         input.focus();

@@ -25,6 +25,14 @@
             </div>
 
             <button
+                id="storage-button"
+                class="fullscreen-button"
+                type="button"
+                aria-label="Buka Storage"
+                title="Buka Storage"
+            >📁</button>
+
+            <button
                 id="fullscreen-button"
                 class="fullscreen-button"
                 type="button"
@@ -43,6 +51,19 @@
         </header>
 
         <section class="chat-panel">
+            <div id="storage-panel" class="storage-panel" hidden>
+                <div class="storage-header">
+                    <div><strong>Storage</strong><span id="storage-path" class="storage-path"></span></div>
+                    <div class="storage-actions">
+                        <button id="storage-upload-btn" type="button" class="storage-btn">Upload</button>
+                        <button id="storage-refresh-btn" type="button" class="storage-btn">↻</button>
+                        <button id="storage-close-btn" type="button" class="storage-btn">×</button>
+                    </div>
+                </div>
+                <div id="storage-status" class="storage-status" hidden></div>
+                <div id="storage-list" class="storage-list"></div>
+            </div>
+
             <div id="messages" class="messages" aria-live="polite">
                 <div class="welcome" id="welcome">
                     <div class="welcome-mark">C</div>
@@ -56,6 +77,8 @@
             <div id="suggestions" class="suggestions" hidden></div>
 
             <form id="message-form" class="composer">
+                <input id="storage-file-input" type="file" hidden>
+                <button id="composer-upload-btn" class="upload-button" type="button" aria-label="Upload file ke Storage" title="Upload file ke Storage" disabled>+</button>
                 <textarea
                     id="message-input"
                     rows="1"

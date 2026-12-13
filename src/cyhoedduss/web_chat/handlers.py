@@ -2,19 +2,22 @@
 
 import html
 import json
+import mimetypes
 import secrets
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from http.server import BaseHTTPRequestHandler
 
 from ..commands import CommandProcessor
+from ..errors import ValidationError
+from ..storage.file_storage import CHUNK_SIZE
 
 
 MAX_BODY_SIZE = 16384
 MAX_MESSAGE_LENGTH = 4096
 
 
-def create_handler(token, static_dir, ui=None, session=None, provider_label=None, suggestions=None):
+def create_handler(token, static_dir, ui=None, session=None, provider_label=None, suggestions=None, file_storage=None):
     """Create a handler bound to one authenticated local chat session."""
 
     if not isinstance(token, str) or not token:
@@ -290,6 +293,64 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             self._reply_json(200, {"ok": True})
 
+        def _get_storage_list(self):
+            if file_storage is None:
+                self._reply_json(503, {"error": "storage_unavailable"})
+                return
+            try:
+                files = file_storage.list_files()
+            except ValidationError as exc:
+                self._reply_json(400, {"error": str(exc)})
+                return
+            self._reply_json(200, {"storage_dir": str(file_storage.root_dir), "max_file_bytes": file_storage.max_file_bytes, "files": files})
+
+        def _get_storage_download(self, filename):
+            if file_storage is None:
+                self._reply_json(503, {"error": "storage_unavailable"})
+                return
+            try:
+                target = file_storage.resolve_file(filename)
+            except ValidationError as exc:
+                self._reply_json(404, {"error": str(exc)})
+                return
+            ctype, _ = mimetypes.guess_type(target.name)
+            safe_name = target.name.replace('"', "")
+            self.send_response(200)
+            self._security_headers()
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(target.stat().st_size))
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+            self.end_headers()
+            with target.open("rb") as handle:
+                while True:
+                    chunk = handle.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+
+        def _post_storage_upload(self):
+            if file_storage is None:
+                self._reply_json(503, {"error": "storage_unavailable"})
+                return
+            raw_name = self.headers.get("X-Filename", "").strip()
+            if not raw_name:
+                self._reply_json(400, {"error": "Header X-Filename wajib diisi."})
+                return
+            try:
+                content_length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._reply_json(400, {"error": "Content-Length tidak valid."})
+                return
+            if content_length <= 0:
+                self._reply_json(400, {"error": "File kosong tidak dapat diunggah."})
+                return
+            try:
+                saved = file_storage.save_stream(unquote(raw_name), self.rfile, content_length=content_length)
+            except ValidationError as exc:
+                self._reply_json(400, {"error": str(exc)})
+                return
+            self._reply_json(200, {"ok": True, "file": saved})
+
         def do_GET(self):
             if not self._authorized():
                 self._reply(403, b"Forbidden")
@@ -303,6 +364,14 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             if path == "/api/commands":
                 self._get_commands()
+                return
+
+            if path == "/api/storage":
+                self._get_storage_list()
+                return
+
+            if path.startswith("/api/storage/download/"):
+                self._get_storage_download(unquote(path[len("/api/storage/download/"):]))
                 return
 
             self._serve_static()
@@ -327,6 +396,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             if path == "/api/exit":
                 self._post_exit()
+                return
+
+            if path == "/api/storage/upload":
+                self._post_storage_upload()
                 return
 
             self._reply_json(404, {"error": "not_found"})

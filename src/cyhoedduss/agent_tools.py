@@ -59,6 +59,8 @@ def build_readonly_agent_registry(
     skill_manager: Any = None,
     delegate_send_fn: Any = None,
     allow_delegate: bool = True,
+    file_storage: Any = None,
+    storage_access_checker: Any = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -368,6 +370,8 @@ def build_readonly_agent_registry(
                 skill_manager=skill_manager,
                 delegate_send_fn=None,
                 allow_delegate=False,
+                file_storage=file_storage,
+                storage_access_checker=storage_access_checker,
             )
             child_runner = AgentLoopRunner(
                 send_fn=delegate_send_fn,
@@ -397,6 +401,59 @@ def build_readonly_agent_registry(
                 "required": ["task"],
             },
             handler=_delegate_task,
+        ))
+
+    if file_storage is not None:
+        def _storage_allowed() -> bool:
+            if storage_access_checker is None:
+                return False
+            try:
+                return bool(storage_access_checker())
+            except Exception:
+                return False
+
+        def _list_storage_files(_args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return (
+                    "Izin baca storage oleh Agent belum aktif. "
+                    "Aktifkan terlebih dahulu dengan perintah `/storage access on`."
+                )
+            entries = file_storage.list_files()
+            return {
+                "storage_dir": str(file_storage.root_dir),
+                "count": len(entries),
+                "files": [
+                    {"index": i["index"], "name": i["name"], "size": i["size_human"], "kind": i["kind"]}
+                    for i in entries
+                ],
+            }
+
+        def _read_storage_file(args: dict[str, Any]) -> str:
+            if not _storage_allowed():
+                return (
+                    "Izin baca storage oleh Agent belum aktif. "
+                    "Aktifkan terlebih dahulu dengan perintah `/storage access on`."
+                )
+            target = str(args.get("name") or args.get("target") or "").strip()
+            if not target:
+                return "Parameter 'name' wajib diisi (nama file atau nomor urut)."
+            return file_storage.read_for_agent(target)
+
+        registry.register(ToolSpec(
+            name="list_storage_files",
+            description="Melihat daftar file yang tersimpan di folder storage cyhoedduss (/sdcard/Download/cyhodduss). Memerlukan izin `/storage access on`.",
+            parameters={"type": "object", "properties": {}},
+            handler=_list_storage_files,
+        ))
+        registry.register(ToolSpec(
+            name="read_storage_file",
+            description="Membaca isi file teks/kode/PDF atau daftar isi arsip (.zip/.tar.gz) dari folder storage cyhoedduss. Memerlukan izin `/storage access on`.",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Nama file persis atau nomor urut dari list_storage_files."}},
+                "required": ["name"],
+            },
+            handler=_read_storage_file,
         ))
 
     return registry

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14 — Folder Kerja Storage & Pemeriksaan File oleh Agent
+
+- Menambahkan `src/cyhoedduss/storage/file_storage.py` (`FileStorageManager`) dengan folder kerja otomatis di `/sdcard/Download/cyhodduss` (tanpa enkripsi; mendukung teks/kode/PDF, gambar, dan arsip `.zip`/`.tar.gz`/`.tgz`) serta proteksi *path traversal* dan symlink.
+- Menambahkan pengaturan global `storage_agent_access` (default `False`) di `src/cyhoedduss/config/manager.py` serta perintah `/storage list`, `/storage info`, dan `/storage access on|off|status` di `commands.py` & `app.py` (bagian `[File & Storage]` pada `/help`).
+- Menambahkan tool `list_storage_files` dan `read_storage_file` di `src/cyhoedduss/agent_tools.py` agar Agent dapat memeriksa daftar dan isi file/dokumen saat `/storage access on`.
+- Menambahkan panel **Storage** (`📁`, tombol **+** Upload *streaming* maks `50 MB`, dan tombol Download) di `src/cyhoedduss/web_chat/`.
+- Menambahkan `tests/test_file_storage.py` (800 passed, 3 skipped; terverifikasi langsung di Termux dengan `powerbrain`).
+
 ## 2026-12-14 — Tugas Terjadwal ke Telegram & Subagent Terisolasi (Opsi 5)
 
 - Menambahkan `src/cyhoedduss/scheduler.py` (`ScheduleManager` dan `parse_schedule_spec`) untuk menjadwalkan tugas otomatis (`daily@HH:MM`, `every:<N>m/h`, `once@YYYY-MM-DD HH:MM`) dengan eksekusi terisolasi via `AgentLoopRunner` dan pengiriman hasil ke Telegram (`TelegramBotClient.send_message`).

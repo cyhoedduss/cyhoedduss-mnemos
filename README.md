@@ -83,8 +83,9 @@ Pilih **`6. Bantuan`** di Menu Utama atau ketik `/help` di dalam chat untuk meli
 - **`/skill list`**, **`/skill create NAMA|DESK|ISI`**, **`/skill use NOMOR`**, **`/skill pending`** — mengelola SOP/skill *reusable* (`SKILL.md`).
 - **`/compact`** — memeriksa statistik kompresi konteks otomatis pada sesi aktif.
 - **`/schedule list`**, **`/schedule add NAMA|JADWAL|PROMPT`**, **`/schedule run NOMOR`**, **`/schedule tick`** — mengelola tugas terjadwal dengan pengiriman otomatis ke Telegram Bot.
+- **`/storage list`**, **`/storage info`**, **`/storage access on|off|status`** — melihat isi folder kerja `/sdcard/Download/cyhodduss`, mengecek status, serta mengatur izin global agar Agent dapat memeriksa file/dokumen (pada Web Chat juga tersedia panel **📁** untuk unggah/unduh hingga 50 MB).
 - **`/new`** & **`/back`** — memulai sesi percakapan baru atau kembali ke Menu Utama.
 
-## Status Verifikasi Terbaru (2026-12-13)
-- Suite pengujian lengkap: **793 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+## Status Verifikasi Terbaru (2026-12-14)
+- Suite pengujian lengkap: **800 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.
