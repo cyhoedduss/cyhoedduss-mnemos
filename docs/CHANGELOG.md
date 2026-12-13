@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13 — Status Antarmuka Percakapan Aktif di Menu Utama & /status
+
+- Menambahkan helper `_conversation_ui_label()` di `src/cyhoedduss/app.py` untuk menampilkan antarmuka percakapan aktif (`Plain Terminal UI`, `Curses UI`, `Web Chat`, atau `Telegram Bot`) pada menu utama (`_show_main_menu`) dan laporan status (`_status` / `/status`).
+- Menambahkan pengujian regresi di `tests/test_app.py` (69 passed; 774 passed, 3 skipped pada seluruh suite) dan terverifikasi langsung di CYHOEDDUSS.
+
 ## 2026-12-13 — Antarmuka Percakapan Telegram Bot
 
 - Menambahkan paket `src/cyhoedduss/telegram_bot/` (`TelegramBotClient`, `TelegramConversationUI`, `split_telegram_message`, `DEFAULT_TELEGRAM_COMMANDS`, dan `translate_telegram_command`) berbasis `httpx` *long-polling* dengan TLS aman, *whitelist* `telegram_allowed_user_id`, dan pemecahan pesan otomatis hingga 4000 karakter.

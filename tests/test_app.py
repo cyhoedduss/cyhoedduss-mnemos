@@ -1296,3 +1296,15 @@ def test_persona_address_command_set_show_and_reset(tmp_path):
     app.handle_line("/persona address reset")
     assert "direset" in output[-1]
     assert app.engine.persona_manager.user_address() is None
+
+
+def test_main_menu_and_status_show_active_conversation_ui(tmp_path):
+    app, outputs = make_app(tmp_path)
+    app.config.update(conversation_ui="telegram")
+
+    app._show_main_menu()
+    assert any("Antarmuka: Telegram Bot" in line for line in outputs)
+
+    outputs.clear()
+    app._status()
+    assert any("Antarmuka          : Telegram Bot" in line for line in outputs)

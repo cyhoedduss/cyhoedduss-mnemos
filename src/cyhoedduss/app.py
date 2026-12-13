@@ -432,12 +432,22 @@ class NexusApplication:
         except (EOFError, KeyboardInterrupt, StopIteration):
             pass
 
+    def _conversation_ui_label(self):
+        current = self.config.get("conversation_ui") or "plain"
+        return {
+            "plain": "Plain Terminal UI",
+            "curses": "Curses UI",
+            "web": "Web Chat",
+            "telegram": "Telegram Bot",
+        }.get(current, current)
+
     def _show_main_menu(self):
         self.output("")
         self.output("Selamat datang!")
         self.output("")
         self.output(f"Provider : {self.selected_provider or 'Belum dipilih'}")
         self.output(f"Model    : {self.selected_model or 'Belum dipilih'}")
+        self.output(f"Antarmuka: {self._conversation_ui_label()}")
         connection_color = (
             MINT if self.connection_status == "ONLINE"
             else CYAN if self.connection_status == "CHECKING"
@@ -1612,6 +1622,9 @@ class NexusApplication:
         )
         self.output(
             f"  Model dipilih      : {self.selected_model or 'Belum dipilih'}"
+        )
+        self.output(
+            f"  Antarmuka          : {self._conversation_ui_label()}"
         )
 
         vault_unlocked = bool(
