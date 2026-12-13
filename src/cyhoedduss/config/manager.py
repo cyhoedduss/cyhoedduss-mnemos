@@ -15,6 +15,7 @@ DEFAULTS = {
     "log_level": "INFO",
     "conversation_ui": "web",
     "telegram_allowed_user_id": None,
+    "smart_memory_ai_extract": False,
 }
 
 ALLOWED_KEYS = set(DEFAULTS)
@@ -168,6 +169,9 @@ class ConfigManager:
             or allowed_uid <= 0
         ):
             raise ConfigError("Invalid Telegram allowed user ID.")
+
+        if not isinstance(result["smart_memory_ai_extract"], bool):
+            raise ConfigError("Invalid smart_memory_ai_extract setting.")
 
         return result
 

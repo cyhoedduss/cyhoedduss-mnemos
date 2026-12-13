@@ -108,3 +108,40 @@ def test_cross_provider_numbered_history_and_cleanup(tmp_path):
     finally:
         sm.close()
         vault.close()
+
+
+def test_memory_patch_synonym_retrieval_history_search_and_backup(tmp_path):
+    app, vault, sm, output = make_full_app(tmp_path)
+    try:
+        # 1. Simpan memori dan uji pencarian sinonim ("preferensi coding" -> "kode Python")
+        c = sm.propose_memory("Saya suka menulis kode Python", category="preference")
+        mid = sm.approve_memory(c.candidate_id)
+        assert sm.retrieve("preferensi coding")[0]["memory_id"] == mid
+
+        # 2. Uji /ingat patch 1 memperbarui memori lama tanpa duplikat
+        app._last_memory_list = sm.all_memories()
+        app.handle_line("/ingat patch 1 Saya suka menulis kode Python ringkas")
+        output.clear()
+        app.handle_line("/ingat daftar")
+        assert any("[PATCH]" in line for line in output)
+        app.handle_line("/ingat setujui 1")
+        assert len(sm.all_memories()) == 1
+        assert "ringkas" in sm.all_memories()[0].content
+
+        # 3. Uji /history search lintas sesi
+        app.handle_line("Server Termux jalan di port 8080")
+        output.clear()
+        app.handle_line("/history search 8080")
+        assert any("8080" in line for line in output)
+
+        # 4. Uji backup & restore terenkripsi
+        backup_file = tmp_path / "sm.backup"
+        sm.export_encrypted(backup_file)
+        assert backup_file.exists()
+        sm2 = SmartMemory(tmp_path / "sm_restored.db", "passphrase-baru-12345")
+        sm2.import_encrypted(backup_file, source_passphrase="correct horse battery staple", authorized=True)
+        assert len(sm2.all_memories()) == 1
+        sm2.close()
+    finally:
+        sm.close()
+        vault.close()

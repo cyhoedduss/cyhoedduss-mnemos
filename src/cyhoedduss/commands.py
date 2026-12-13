@@ -59,6 +59,7 @@ class CommandProcessor:
             "continue": 1,
             "delete": 1,
             "rename": 2,
+            "search": 1,
         },
         "vault": {
             "status": 0,
@@ -69,7 +70,7 @@ class CommandProcessor:
             "remove": 1,
             "list": 0,
         },
-        "ingat": {"": 0, "daftar": 0, "setujui": 1, "tolak": 1},
+        "ingat": {"": 0, "daftar": 0, "setujui": 1, "tolak": 1, "ekstrak": 0, "patch": 2},
     }
 
     MAX_INPUT_LENGTH = 4096
@@ -202,6 +203,13 @@ class CommandProcessor:
                     raise ValidationError("Gunakan /history delete NOMOR.")
                 joined = ",".join(parsed[1:])
                 return Command(name, ("delete", joined))
+            if sub == "search":
+                if len(parsed) < 2:
+                    raise ValidationError("Gunakan /history search KATA_KUNCI.")
+                remainder = raw.split(None, 1)[1].strip()
+                if remainder and remainder[0] in ("'", '"') and len(parsed) == 2:
+                    remainder = parsed[1]
+                return Command(name, ("search", remainder.strip()))
 
         if name == "project":
             raw = text[len(command_token):].strip()
@@ -253,6 +261,21 @@ class CommandProcessor:
                     if len(parsed) != 1:
                         raise ValidationError("Gunakan /ingat daftar.")
                     return Command(name, ("daftar",))
+
+                if subcommand == "ekstrak":
+                    if len(parsed) != 1:
+                        raise ValidationError("Gunakan /ingat ekstrak.")
+                    return Command(name, ("ekstrak",))
+
+                if subcommand == "patch":
+                    if len(parsed) < 3:
+                        raise ValidationError("Gunakan /ingat patch NOMOR_MEMORI ISI_BARU.")
+                    remainder = raw.split(None, 2)[2].strip()
+                    if remainder and remainder[0] in ("'", '"') and len(parsed) == 3:
+                        remainder = parsed[2]
+                    if not remainder.strip():
+                        raise ValidationError("Isi pembaruan memori tidak boleh kosong.")
+                    return Command(name, ("patch", f"{parsed[1]}|{remainder.strip()}"))
 
                 if subcommand in ("setujui", "tolak"):
                     if len(parsed) != 2:

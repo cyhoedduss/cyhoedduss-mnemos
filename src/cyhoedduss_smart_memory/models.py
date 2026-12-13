@@ -15,6 +15,7 @@ class MemoryCandidate:
     source_ref: str | None = None
     confidence: float = 1.0
     created_at: str = field(default_factory=utc_now)
+    target_memory_id: str | None = None
 
 @dataclass(frozen=True)
 class MemoryRecord:

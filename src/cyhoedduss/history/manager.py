@@ -226,6 +226,41 @@ class HistoryManager:
             for item in messages[-limit:]
         ]
 
+    def search_messages(self, query, *, limit=20, session_limit=50):
+        query = _required_text(query, "Kata kunci pencarian", 200).casefold()
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise ValidationError("Batas hasil pencarian tidak valid.")
+        with self._database.connection() as db:
+            db.row_factory = __import__("sqlite3").Row
+            sessions = db.execute(
+                "SELECT id, title, updated_at FROM conversations ORDER BY updated_at DESC LIMIT ?",
+                (session_limit,),
+            ).fetchall()
+            matches = []
+            for sess in sessions:
+                sess_id = sess["id"]
+                sess_title = self._cipher.decrypt(sess["title"])
+                rows = db.execute(
+                    "SELECT role, content, provider, model, created_at FROM messages "
+                    "WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC",
+                    (sess_id,),
+                ).fetchall()
+                for row in rows:
+                    content = self._cipher.decrypt(row["content"])
+                    if query in content.casefold() or query in sess_title.casefold():
+                        matches.append({
+                            "session_id": sess_id,
+                            "session_title": sess_title,
+                            "role": row["role"],
+                            "content": content,
+                            "provider": row["provider"],
+                            "model": row["model"],
+                            "created_at": row["created_at"],
+                        })
+                        if len(matches) >= limit:
+                            return matches
+            return matches
+
     def latest_model(self, conversation_id):
         conversation_id = _required_text(
             conversation_id, "ID sesi", 64

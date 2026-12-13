@@ -29,6 +29,46 @@ def _text(value, field, limit=20000):
     return value.strip()
 def _tokens(s): return {w.casefold() for w in _WORD.findall(s)}
 
+_SYNONYM_GROUPS = (
+    {"coding", "code", "kode", "ngoding", "pemrograman", "program", "script", "skrip"},
+    {"preferensi", "preference", "suka", "favorit", "biasanya", "lebih"},
+    {"ringkas", "singkat", "padat", "concise", "short", "brief"},
+    {"keputusan", "decision", "sepakat", "memutuskan", "putuskan"},
+    {"aturan", "constraint", "batasan", "larangan", "wajib"},
+    {"proyek", "project", "rencana", "roadmap", "tugas", "task"},
+    {"bahasa", "language", "indonesia", "inggris", "english"},
+    {"database", "basisdata", "sqlite", "penyimpanan", "storage"},
+    {"server", "port", "host", "termux", "android", "hp"},
+)
+_SYNONYM_MAP = {}
+for _grp in _SYNONYM_GROUPS:
+    _canon = min(_grp)
+    for _w in _grp:
+        _SYNONYM_MAP[_w] = _canon
+
+
+def _expand_tokens(words):
+    expanded = []
+    for raw in words:
+        w = raw.casefold()
+        expanded.append(w)
+        if w in _SYNONYM_MAP:
+            expanded.append(_SYNONYM_MAP[w])
+        stem = w
+        for suffix in ("nya", "kan", "lah", "ing", "ed", "s"):
+            if len(stem) > len(suffix) + 3 and stem.endswith(suffix):
+                stem = stem[:-len(suffix)]
+                break
+        for prefix in ("meng", "meny", "mem", "men", "me", "ber", "ter", "di", "pe"):
+            if len(stem) > len(prefix) + 3 and stem.startswith(prefix):
+                stem = stem[len(prefix):]
+                break
+        if stem != w:
+            expanded.append(stem)
+            if stem in _SYNONYM_MAP:
+                expanded.append(_SYNONYM_MAP[stem])
+    return expanded
+
 
 def _extract_questions(text):
     found = []
@@ -259,6 +299,17 @@ def _validate_import_records(records):
                 version = item["version"]
                 if isinstance(version, bool) or not isinstance(version, int) or version < 1:
                     raise ValidationError("Imported memory revision version is invalid")
+
+        elif kind == "history_link":
+            _validate_import_keys(
+                payload,
+                {"history_session_id", "thread_id"},
+                kind,
+            )
+            _validate_import_text(payload["history_session_id"], "history session ID", 256)
+            _validate_import_text(payload["thread_id"], "thread ID", 256)
+            if thread_id != payload["thread_id"]:
+                raise ValidationError("Imported history link thread reference is invalid")
 
         else:
             raise ValidationError("Unsupported SmartMemory record kind")
@@ -938,8 +989,9 @@ class SmartMemory:
         if project_id is not None: self.get_project(project_id)
         rules=[
             (re.compile(
-                r"\b(i prefer|i prefer that|i like to|i usually|i always prefer|"
-                r"saya lebih suka|aku lebih suka|saya biasanya|saya selalu memilih|"
+                r"\b(i prefer|i prefer that|i like to|i usually|i always prefer|my preference|"
+                r"preferensi saya|saya lebih suka|aku lebih suka|saya suka|aku suka|"
+                r"saya biasanya|saya selalu memilih|favorit saya|"
                 r"saya suka pakai|aku pakai|biasanya pakai)\b", re.I
             ),"preference"),
             (re.compile(
@@ -969,7 +1021,14 @@ class SmartMemory:
             for pattern,category in rules:
                 if pattern.search(sentence):
                     if any(c.content.casefold()==norm for c in self._pending.values()): break
-                    candidates.append(self.propose_memory(sentence,category=category,project_id=project_id,source_ref=source_ref))
+                    target_id = self._find_patch_target(sentence, category=category, project_id=project_id)
+                    candidates.append(self.propose_memory(
+                        sentence,
+                        category=category,
+                        project_id=project_id,
+                        source_ref=source_ref,
+                        target_memory_id=target_id,
+                    ))
                     break
         return tuple(candidates)
 
@@ -987,15 +1046,58 @@ class SmartMemory:
     def delete_candidate(self, candidate_id: str) -> bool:
         return self.reject_memory(candidate_id)
 
+    def _find_patch_target(self, content: str, *, category: str | None = None, project_id: str | None = None) -> str | None:
+        stopwords = {
+            "saya", "aku", "kami", "kita", "yang", "dan", "atau", "dengan",
+            "di", "ke", "dari", "untuk", "pada", "ini", "itu", "adalah",
+            "i", "my", "we", "our", "the", "a", "an", "is", "are", "to",
+            "of", "with", "and", "or", "in", "on", "for", "that", "this",
+        }
+        def _norm_set(text: str) -> set[str]:
+            return {
+                _SYNONYM_MAP.get(t, t)
+                for t in _tokens(text)
+                if t not in stopwords
+            }
+
+        new_tokens = _norm_set(content)
+        if len(new_tokens) < 2:
+            return None
+        best_id = None
+        best_score = 0.0
+        for rec in self.memories(project_id=project_id):
+            if category and rec.category != category:
+                continue
+            if rec.content.casefold() == content.casefold():
+                continue
+            old_tokens = _norm_set(rec.content)
+            if not old_tokens:
+                continue
+            shared = new_tokens & old_tokens
+            if len(shared) < 2:
+                continue
+            union = new_tokens | old_tokens
+            jaccard = len(shared) / len(union)
+            contain = len(shared) / min(len(new_tokens), len(old_tokens))
+            score = max(jaccard, contain)
+            if (jaccard >= 0.40 or contain >= 0.60) and score > best_score:
+                best_score = score
+                best_id = rec.memory_id
+        return best_id
+
     @_synchronized
-    def propose_memory(self, content: str, *, category="general", project_id=None, source_ref=None, confidence=1.0) -> MemoryCandidate:
+    def propose_memory(self, content: str, *, category="general", project_id=None, source_ref=None, confidence=1.0, target_memory_id=None) -> MemoryCandidate:
         content=_text(content,"memory",10000); category=_text(category,"category",100)
         if source_ref is not None: source_ref=_text(source_ref,"source reference",500)
         if project_id is not None: self.get_project(project_id)
+        if target_memory_id is not None:
+            target = self.store.get(target_memory_id)
+            if not target or target["kind"] != "memory":
+                raise NotFoundError("Target memory for patch not found")
         if isinstance(confidence, bool) or not isinstance(confidence,(int,float)) or not 0<=confidence<=1: raise ValidationError("Confidence must be between 0 and 1")
         if len(self._pending) >= self.MAX_PENDING_CANDIDATES:
             raise ValidationError("Pending candidate queue is full")
-        c=MemoryCandidate(_id("cand"),content,category,project_id,source_ref,float(confidence))
+        c=MemoryCandidate(_id("cand"),content,category,project_id,source_ref,float(confidence),target_memory_id=target_memory_id)
         self._pending[c.candidate_id]=c
         return c
 
@@ -1011,6 +1113,18 @@ class SmartMemory:
         c = self._pending.get(candidate_id)
         if c is None:
             raise NotFoundError("Pending candidate not found")
+
+        target_id = getattr(c, "target_memory_id", None)
+        if target_id:
+            self.update_memory(
+                target_id,
+                c.content,
+                category=c.category,
+                project_id=c.project_id if c.project_id is not None else _UNSET,
+                approved=True,
+            )
+            self._pending.pop(candidate_id, None)
+            return target_id
 
         mid = _id("mem")
         now = utc_now()
@@ -1124,9 +1238,10 @@ class SmartMemory:
         if project_id is not None:
             self.get_project(project_id)
 
-        query_tokens = _WORD.findall(query.casefold())
-        if not query_tokens:
+        raw_query_tokens = _WORD.findall(query.casefold())
+        if not raw_query_tokens:
             return []
+        query_tokens = _expand_tokens(raw_query_tokens)
 
         # Daftar memori dibatasi oleh scope sebelum statistik BM25 dihitung.
         records = self.store.list(
@@ -1155,7 +1270,7 @@ class SmartMemory:
         for record in records:
             payload = record["payload"]
             text = payload["content"] + " " + payload["category"]
-            tokens = [word.casefold() for word in _WORD.findall(text)]
+            tokens = _expand_tokens(_WORD.findall(text))
             frequencies = Counter(tokens)
             grams = trigrams(text)
 
@@ -1212,10 +1327,10 @@ class SmartMemory:
             # Trigram hanya membantu jika ada kecocokan istilah BM25.
             # Ini mencegah kemiripan potongan karakter menghasilkan
             # memori yang tidak relevan.
-            if bm25 <= 0:
+            if bm25 <= 0 and trigram_score < 0.22:
                 continue
 
-            normalized_bm25 = bm25 / (bm25 + 1.0)
+            normalized_bm25 = bm25 / (bm25 + 1.0) if bm25 > 0 else 0.0
             score = 0.80 * normalized_bm25 + 0.20 * trigram_score
 
             if score > 0:
@@ -1268,6 +1383,13 @@ class SmartMemory:
             project = None
 
         memories = self.retrieve(query, project_id=effective_project_id, limit=12)
+        if effective_project_id is not None:
+            seen_mids = {m["memory_id"] for m in memories}
+            for gm in self.retrieve(query, project_id=None, limit=6):
+                if gm["memory_id"] not in seen_mids:
+                    memories.append(gm)
+                    seen_mids.add(gm["memory_id"])
+            memories = memories[:12]
 
         # Gabungkan tracking thread aktif + lintas sesi dalam proyek yang sama tanpa duplikasi.
         unresolved = list(conv.get("unresolved_questions", []))

@@ -1,6 +1,7 @@
 """Native Termux testing shell for CYHOEDDUSS NEXUS."""
 
 import asyncio
+import json
 import getpass
 import re
 import shutil
@@ -1130,6 +1131,41 @@ class NexusApplication:
 
             self._pause_menu_result()
 
+    def _default_memory_backup_path(self):
+        vault_path = getattr(getattr(self, "vault", None), "vault_path", None)
+        if vault_path is not None:
+            return str(Path(vault_path).with_name("smart_memory.backup"))
+        return "smart_memory.backup"
+
+    def _memory_backup(self):
+        memory = self._memory_manager_require_ready()
+        default_dest = self._default_memory_backup_path()
+        dest = self.input_fn(
+            f"Lokasi file backup (kosong untuk {default_dest}) > "
+        ).strip() or default_dest
+        memory.export_encrypted(dest)
+        self.output(f"Backup terenkripsi berhasil disimpan ke: {dest}")
+
+    def _memory_restore(self):
+        memory = self._memory_manager_require_ready()
+        default_src = self._default_memory_backup_path()
+        src = self.input_fn(
+            f"Lokasi file backup (kosong untuk {default_src}) > "
+        ).strip() or default_src
+        passphrase = self.secret_fn("Passphrase Vault sumber backup > ")
+        if not passphrase:
+            self.output("Restore dibatalkan.")
+            return
+        confirm = self.input_fn(
+            "Ketik YA untuk menggabungkan/memulihkan data Smart Memory > "
+        ).strip()
+        if confirm.casefold() != "ya":
+            self.output("Restore dibatalkan.")
+            return
+        memory.import_encrypted(src, source_passphrase=passphrase, authorized=True)
+        self._last_memory_list = memory.all_memories()
+        self.output("Restore Smart Memory berhasil.")
+
     def _menu_smart_memory(self):
         while self.running:
             self._refresh_menu_screen()
@@ -1158,10 +1194,16 @@ class NexusApplication:
                 marker = "*" if pid == self.selected_provider else " "
                 self.output(f"{marker} {pid:<13}: {p_status}")
             self.output("")
+            ai_extract_on = bool(self.config.get("smart_memory_ai_extract"))
+            self.output(f"Auto-Ekstrak AI: {'ON' if ai_extract_on else 'OFF'}")
+            self.output("")
             self.output("1. Status Smart Memory")
             self.output("2. Aktifkan Smart Memory")
             self.output("3. Nonaktifkan Smart Memory")
             self.output("4. Kelola memori")
+            self.output("5. Backup Smart Memory (Terenkripsi)")
+            self.output("6. Restore Smart Memory (Terenkripsi)")
+            self.output(f"7. Auto-Ekstrak AI ({'Matikan' if ai_extract_on else 'Aktifkan'})")
             self.output("0. Kembali")
 
             try:
@@ -1184,6 +1226,16 @@ class NexusApplication:
                     self._provider_memory_command("off")
                 elif choice == "4":
                     self._menu_memory_management()
+                elif choice == "5":
+                    self._memory_backup()
+                elif choice == "6":
+                    self._memory_restore()
+                elif choice == "7":
+                    next_state = not ai_extract_on
+                    self.config.update(smart_memory_ai_extract=next_state)
+                    self.output(
+                        f"Auto-Ekstrak AI {'diaktifkan' if next_state else 'dinonaktifkan'}."
+                    )
                 else:
                     self.output("Pilihan tidak valid.")
             except (CyhoeddussError, ValueError) as exc:
@@ -1666,6 +1718,7 @@ class NexusApplication:
             ("/history continue NOMOR", "Lanjutkan sesi"),
             ("/history delete NOMOR", "Hapus sesi"),
             ("/history rename NOMOR JUDUL", "Ubah judul sesi"),
+            ("/history search TEKS", "Cari pesan lintas sesi"),
             ("/new", "Mulai sesi percakapan baru"),
             ("/project", "Status proyek aktif"),
             ("/project list", "Daftar proyek"),
@@ -1679,6 +1732,8 @@ class NexusApplication:
             ("/ingat daftar", "Lihat kandidat tertunda"),
             ("/ingat setujui NOMOR", "Simpan kandidat permanen"),
             ("/ingat tolak NOMOR", "Tolak kandidat"),
+            ("/ingat patch NOMOR TEKS", "Ajukan pembaruan memori"),
+            ("/ingat ekstrak", "Ekstrak kandidat via AI"),
             ("/persona address", "Lihat nama panggilan"),
             ("/persona address NAMA", "Atur nama panggilan"),
             ("/persona address reset", "Reset nama panggilan"),
@@ -2687,18 +2742,30 @@ class NexusApplication:
                             saved_messages,
                             keep_recent=8,
                         )
+                        detected = []
                         if hasattr(self.smart_memory, "detect_memory_candidates"):
-                            detected = self.smart_memory.detect_memory_candidates(
+                            detected.extend(self.smart_memory.detect_memory_candidates(
                                 message,
                                 role="user",
                                 project_id=active_project,
                                 source_ref=session_id,
+                            ))
+                        if self.config.get("smart_memory_ai_extract"):
+                            try:
+                                detected.extend(self._extract_ai_memory_candidates(
+                                    session_id=session_id,
+                                    recent_messages=(
+                                        {"role": "user", "content": message},
+                                        {"role": "assistant", "content": response.content},
+                                    ),
+                                ))
+                            except Exception:
+                                pass
+                        if detected:
+                            smart_memory_warning = (
+                                f"💡 {len(detected)} kandidat memori baru terdeteksi. "
+                                "Ketik '/ingat daftar' untuk meninjau."
                             )
-                            if detected:
-                                smart_memory_warning = (
-                                    f"💡 {len(detected)} kandidat memori baru terdeteksi. "
-                                    "Ketik '/ingat daftar' untuk meninjau."
-                                )
                     except Exception:
                         smart_memory_warning = (
                             "PERINGATAN: Ringkasan Smart Memory gagal "
@@ -2748,13 +2815,103 @@ class NexusApplication:
         else:
             self.output(metrics_text)
 
+    def _extract_ai_memory_candidates(self, *, session_id=None, recent_messages=None):
+        memory = self._memory_manager_require_ready()
+        if not self.selected_provider or not self.selected_model:
+            raise ValidationError("Pilih provider dan model terlebih dahulu.")
+
+        if recent_messages is None:
+            if not session_id or self.history_manager is None:
+                return []
+            recent_messages = self.history_manager.get_context(session_id, limit=8)
+        if not recent_messages:
+            return []
+
+        transcript_lines = []
+        for item in recent_messages:
+            role_label = "Pengguna" if item.get("role") == "user" else "Assistant"
+            transcript_lines.append(f"{role_label}: {item.get('content', '')}")
+
+        active_project = getattr(self, "_active_project_id", None)
+        existing_list = memory.memories(project_id=active_project)[:15]
+        self._last_memory_list = list(existing_list)
+        existing_block = "\n".join(
+            f"{idx}. [{m.category}] {m.content}"
+            for idx, m in enumerate(existing_list, 1)
+        ) or "(belum ada)"
+
+        prompt = (
+            "Memori tersimpan saat ini:\n"
+            f"{existing_block}\n\n"
+            "Cuplikan percakapan:\n"
+            + "\n".join(transcript_lines)
+        )
+        system_inst = (
+            "Ekstrak hanya fakta, preferensi, keputusan, atau aturan penting dari pengguna "
+            "yang layak diingat jangka panjang. Balas HANYA JSON array tanpa teks lain: "
+            "[{\"content\": \"...\", \"category\": \"preference|decision|constraint|project|general\", "
+            "\"patch_number\": null}]. Isi patch_number dengan nomor memori lama jika item ini "
+            "memperbarui/mengganti memori lama tersebut. Jika tidak ada, balas []."
+        )
+        req = ProviderRequest(
+            message=prompt[:ProviderRequest.MAX_MESSAGE_LENGTH],
+            model=self.selected_model,
+            system_instruction=system_inst,
+        )
+        resp = asyncio.run(self.engine.send(self.selected_provider, req))
+        raw = (resp.content or "").strip()
+        if raw.startswith("```"):
+            raw = raw.strip("`").lstrip("json").strip()
+        start = raw.find("[")
+        end = raw.rfind("]")
+        if start == -1 or end == -1 or end <= start:
+            return []
+        try:
+            items = json.loads(raw[start:end + 1])
+        except ValueError:
+            return []
+        if not isinstance(items, list):
+            return []
+
+        existing_norms = {m.content.casefold() for m in memory.all_memories()}
+        pending_norms = {c.content.casefold() for c in memory.pending_candidates()}
+        created = []
+        for entry in items[:5]:
+            if not isinstance(entry, dict):
+                continue
+            content = str(entry.get("content") or "").strip()
+            if not content or len(content) < 5:
+                continue
+            norm = content.casefold()
+            if norm in existing_norms or norm in pending_norms:
+                continue
+            category = str(entry.get("category") or "general").strip().lower()
+            if category not in {"preference", "decision", "constraint", "project", "general"}:
+                category = "general"
+            target_id = None
+            patch_num = entry.get("patch_number")
+            if isinstance(patch_num, int) and 1 <= patch_num <= len(existing_list):
+                target_id = existing_list[patch_num - 1].memory_id
+            cand = memory.propose_memory(
+                content,
+                category=category,
+                project_id=active_project,
+                source_ref=session_id,
+                target_memory_id=target_id,
+            )
+            pending_norms.add(norm)
+            created.append(cand)
+        return created
+
     def _memory_command(self, action=None, value=None):
         if action is None:
             self.output("Perintah Smart Memory:")
-            self.output("  /ingat TEKS           Ajukan kandidat ingatan")
-            self.output("  /ingat daftar         Lihat kandidat tertunda")
-            self.output("  /ingat setujui ID     Simpan secara permanen")
-            self.output("  /ingat tolak ID       Tolak kandidat")
+            self.output("  /ingat TEKS             Ajukan kandidat ingatan")
+            self.output("  /ingat daftar           Lihat kandidat tertunda")
+            self.output("  /ingat setujui NOMOR    Simpan atau terapkan patch")
+            self.output("  /ingat tolak NOMOR      Tolak kandidat")
+            self.output("  /ingat patch NOMOR TEKS Ajukan pembaruan memori")
+            self.output("  /ingat ekstrak          Ekstrak kandidat via AI")
             return
 
         if not self.vault.is_unlocked:
@@ -2787,8 +2944,9 @@ class NexusApplication:
                 return
 
             for idx, candidate in enumerate(candidates, 1):
+                patch_tag = " [PATCH]" if getattr(candidate, "target_memory_id", None) else ""
                 self.output(
-                    f"[{idx}] {candidate.category.upper()} | {candidate.content}"
+                    f"[{idx}] {candidate.category.upper()}{patch_tag} | {candidate.content}"
                 )
             self.output("Gunakan '/ingat setujui NOMOR' atau '/ingat tolak NOMOR'.")
             return
@@ -2850,6 +3008,43 @@ class NexusApplication:
 
             self._last_candidate_list = list(memory.pending_candidates())
             self.output("Kandidat ditolak dan dihapus dari antrean.")
+            return
+
+        if action == "patch":
+            if not value or "|" not in value:
+                raise ValidationError("Gunakan /ingat patch NOMOR_MEMORI ISI_BARU.")
+            ref, new_content = value.split("|", 1)
+            target = self._resolve_memory_record(ref.strip())
+            if target is None:
+                raise ValidationError("Memori target tidak ditemukan.")
+            candidate = memory.propose_memory(
+                new_content.strip(),
+                category=target.category,
+                project_id=target.project_id,
+                source_ref=self._active_conversation_id,
+                target_memory_id=target.memory_id,
+            )
+            self._last_candidate_list = list(memory.pending_candidates())
+            self.output(
+                f"Kandidat patch dibuat untuk memori '{target.content[:50]}': "
+                f"{candidate.candidate_id}. Ketik '/ingat daftar' untuk menyetujui."
+            )
+            return
+
+        if action == "ekstrak":
+            if not self._active_conversation_id:
+                raise ValidationError("Belum ada sesi percakapan aktif untuk diekstrak.")
+            extracted = self._extract_ai_memory_candidates(
+                session_id=self._active_conversation_id
+            )
+            if not extracted:
+                self.output("Tidak ada fakta/preferensi baru yang terdeteksi dari sesi ini.")
+                return
+            self._last_candidate_list = list(memory.pending_candidates())
+            self.output(
+                f"💡 {len(extracted)} kandidat baru diekstrak. "
+                "Ketik '/ingat daftar' untuk meninjau."
+            )
             return
 
         raise ValidationError("Operasi Smart Memory tidak dikenal.")
@@ -3012,6 +3207,27 @@ class NexusApplication:
                 f"{len(deleted_titles)} sesi dihapus (termasuk data sesi di Smart Memory): "
                 + ", ".join(deleted_titles)
             )
+            return
+
+        if action == "search":
+            if not session_id:
+                raise ValidationError("Gunakan /history search KATA_KUNCI.")
+            results = self.history_manager.search_messages(session_id, limit=15)
+            if not results:
+                self.output(f"Tidak ada pesan yang cocok dengan '{session_id}'.")
+                return
+            sessions = self.session_manager.list_sessions(limit=50)
+            self._last_history_list = list(sessions)
+            index_by_id = {s["id"]: idx for idx, s in enumerate(sessions, 1)}
+            self.output(f"Hasil pencarian '{session_id}' ({len(results)} temuan):")
+            for item in results:
+                num = index_by_id.get(item["session_id"], "-")
+                when = self._format_short_time(item.get("created_at"))
+                snippet = " ".join(item["content"].split())
+                if len(snippet) > 95:
+                    snippet = snippet[:92] + "..."
+                role = "Anda" if item["role"] == "user" else "AI"
+                self.output(f"[{num}] {item['session_title']} ({when}) · {role}: {snippet}")
             return
 
         raise ValidationError("Operasi History tidak dikenal.")
