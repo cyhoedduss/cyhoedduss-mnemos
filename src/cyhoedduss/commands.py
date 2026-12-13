@@ -17,6 +17,7 @@ class CommandProcessor:
         "help": None,
         "copy": None,
         "search": {"": 0, "status": 0, "off": 0},
+        "agent": {"": 0, "on": 0, "off": 0, "status": 0},
         "status": None,
         "providers": None,
         "exit": None,
@@ -304,6 +305,13 @@ class CommandProcessor:
             ):
                 raise ValidationError(
                     'Gunakan /search, /search status, atau /search off.'
+                )
+        elif name == 'agent':
+            if len(args) > 1 or (
+                args and args[0] not in ('on', 'off', 'status')
+            ):
+                raise ValidationError(
+                    'Gunakan /agent on, /agent off, atau /agent status.'
                 )
         elif specification is None:
             if args:

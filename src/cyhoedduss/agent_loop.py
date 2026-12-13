@@ -1,0 +1,241 @@
+"""Provider-agnostic multi-turn Agent Tool Loop for CYHOEDDUSS NEXUS."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+import inspect
+import json
+import re
+from typing import Any, Awaitable, Callable
+
+from .errors import ValidationError
+from .models import ProviderRequest, ProviderResponse
+
+
+ToolHandler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict[str, Any] = field(default_factory=dict)
+    handler: ToolHandler | None = None
+    requires_confirmation: bool = False
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not re.fullmatch(
+            r"[a-zA-Z_][a-zA-Z0-9_]{0,63}", self.name
+        ):
+            raise ValidationError("Invalid tool name.")
+        if not isinstance(self.description, str) or not self.description.strip():
+            raise ValidationError("Tool description cannot be empty.")
+        if self.handler is not None and not callable(self.handler):
+            raise ValidationError("Tool handler must be callable.")
+
+
+class ToolRegistry:
+    """Registry of safe, inspectable tools exposed to the Agent Tool Loop."""
+
+    def __init__(self):
+        self._tools: dict[str, ToolSpec] = {}
+
+    def register(self, spec: ToolSpec) -> None:
+        if not isinstance(spec, ToolSpec):
+            raise ValidationError("Invalid ToolSpec.")
+        self._tools[spec.name] = spec
+
+    def get(self, name: str) -> ToolSpec | None:
+        return self._tools.get(name)
+
+    def list_specs(self) -> tuple[ToolSpec, ...]:
+        return tuple(self._tools.values())
+
+    def format_prompt(self) -> str:
+        if not self._tools:
+            return ""
+        lines = [
+            "[CYHOEDDUSS AGENT TOOL LOOP]",
+            "Anda dapat memanggil tool bila diperlukan untuk menjawab akurat.",
+            "Jika ingin memanggil tool, balas HANYA dengan objek JSON berikut:",
+            '{"tool_call": {"name": "NAMA_TOOL", "arguments": {}}}',
+            "Jika sudah siap menjawab pengguna, balas langsung dengan teks biasa (tanpa JSON tool_call).",
+            "",
+            "Tool tersedia:",
+        ]
+        for spec in self._tools.values():
+            params = json.dumps(spec.parameters, ensure_ascii=False)
+            lines.append(f"- {spec.name}: {spec.description} | args={params}")
+        return "\n".join(lines)
+
+
+_CODE_FENCE_RE = re.compile(
+    r"\x60\x60\x60(?:json)?\s*(\{.*?\})\s*\x60\x60\x60",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
+    """Extract a structured tool_call from model output, or return None."""
+    if not isinstance(text, str) or "tool_call" not in text:
+        return None
+
+    candidates: list[str] = []
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        candidates.append(stripped)
+
+    for match in _CODE_FENCE_RE.finditer(text):
+        candidates.append(match.group(1).strip())
+
+    if not candidates:
+        start = text.find("{")
+        while start != -1:
+            depth = 0
+            in_string = False
+            escape = False
+            for idx in range(start, len(text)):
+                ch = text[idx]
+                if in_string:
+                    if escape:
+                        escape = False
+                    elif ch == "\\":
+                        escape = True
+                    elif ch == '"':
+                        in_string = False
+                else:
+                    if ch == '"':
+                        in_string = True
+                    elif ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            snippet = text[start:idx + 1]
+                            if "tool_call" in snippet:
+                                candidates.append(snippet)
+                            break
+            start = text.find("{", start + 1)
+
+    for raw in candidates:
+        try:
+            data = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        call = data.get("tool_call")
+        if not isinstance(call, dict):
+            continue
+        name = call.get("name")
+        arguments = call.get("arguments", {})
+        if isinstance(name, str) and name.strip() and isinstance(arguments, dict):
+            return name.strip(), arguments
+    return None
+
+
+class AgentLoopRunner:
+    """Executes multi-turn tool calling on top of a single-turn send_fn."""
+
+    MAX_TOOL_OUTPUT_CHARS = 6_000
+
+    def __init__(
+        self,
+        send_fn: Callable[[ProviderRequest], Awaitable[ProviderResponse]],
+        registry: ToolRegistry,
+        *,
+        max_steps: int = 4,
+        confirm_fn: Callable[[ToolSpec, dict[str, Any]], bool] | None = None,
+        on_tool_call: Callable[[str, dict[str, Any]], None] | None = None,
+    ):
+        if not callable(send_fn):
+            raise ValidationError("send_fn must be callable.")
+        if isinstance(max_steps, bool) or not isinstance(max_steps, int) or not 1 <= max_steps <= 10:
+            raise ValidationError("max_steps must be between 1 and 10.")
+        self.send_fn = send_fn
+        self.registry = registry
+        self.max_steps = max_steps
+        self.confirm_fn = confirm_fn
+        self.on_tool_call = on_tool_call
+
+    async def _execute_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        spec = self.registry.get(name)
+        if spec is None:
+            return f"[TOOL_ERROR] Tool '{name}' tidak ditemukan."
+        if spec.requires_confirmation:
+            if self.confirm_fn is None or not self.confirm_fn(spec, arguments):
+                return f"[TOOL_DENIED] Pengguna menolak eksekusi tool '{name}'."
+        if spec.handler is None:
+            return f"[TOOL_ERROR] Tool '{name}' tidak memiliki handler."
+        try:
+            result = spec.handler(arguments)
+            if inspect.isawaitable(result):
+                result = await result
+            if isinstance(result, (dict, list)):
+                rendered = json.dumps(result, ensure_ascii=False, indent=2)
+            else:
+                rendered = str(result)
+        except Exception as exc:
+            return f"[TOOL_ERROR] Gagal menjalankan '{name}': {exc}"
+
+        if len(rendered) > self.MAX_TOOL_OUTPUT_CHARS:
+            rendered = rendered[:self.MAX_TOOL_OUTPUT_CHARS] + "\n...[terpotong]"
+        return rendered
+
+    @staticmethod
+    def _append_system(base: str | None, extra: str) -> str:
+        if not extra:
+            return base or ""
+        if not base:
+            return extra[:ProviderRequest.MAX_SYSTEM_INSTRUCTION_LENGTH]
+        available = ProviderRequest.MAX_SYSTEM_INSTRUCTION_LENGTH - len(base) - 2
+        if available <= 0:
+            return base
+        return f"{base}\n\n{extra[:available]}"
+
+    async def run(self, request: ProviderRequest) -> ProviderResponse:
+        tool_prompt = self.registry.format_prompt()
+        if not tool_prompt:
+            return await self.send_fn(request)
+
+        working_message = request.message
+        system_with_tools = self._append_system(request.system_instruction, tool_prompt)
+
+        for _step in range(self.max_steps):
+            step_msg = working_message
+            if len(step_msg) > ProviderRequest.MAX_MESSAGE_LENGTH:
+                step_msg = step_msg[-ProviderRequest.MAX_MESSAGE_LENGTH:]
+
+            step_req = replace(
+                request,
+                message=step_msg,
+                system_instruction=system_with_tools,
+            )
+            last_response = await self.send_fn(step_req)
+            parsed = parse_tool_call(last_response.content)
+            if parsed is None:
+                return last_response
+
+            tool_name, arguments = parsed
+            if self.on_tool_call is not None:
+                try:
+                    self.on_tool_call(tool_name, arguments)
+                except Exception:
+                    pass
+
+            tool_output = await self._execute_tool(tool_name, arguments)
+            working_message = (
+                f"{working_message}\n\n"
+                f"[TOOL_CALL: {tool_name}({json.dumps(arguments, ensure_ascii=False)})]\n"
+                f"[TOOL_RESULT for {tool_name}]:\n{tool_output}\n\n"
+                "Gunakan hasil tool di atas untuk menjawab pengguna atau panggil tool lain jika masih diperlukan."
+            )
+
+        final_msg = (
+            f"{working_message}\n\n"
+            "Batas langkah tool tercapai. Berikan jawaban final terbaik untuk pengguna sekarang tanpa memanggil tool lagi."
+        )
+        if len(final_msg) > ProviderRequest.MAX_MESSAGE_LENGTH:
+            final_msg = final_msg[-ProviderRequest.MAX_MESSAGE_LENGTH:]
+        final_req = replace(request, message=final_msg)
+        return await self.send_fn(final_req)

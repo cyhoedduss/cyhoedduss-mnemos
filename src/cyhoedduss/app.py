@@ -172,6 +172,7 @@ class NexusApplication:
         self.smart_memory = None
         self._last_response_content = None
         self._search_pending = False
+        self._agent_enabled = False
         self.commands = CommandProcessor()
         self.selected_provider = None
         self.selected_model = self.config.get("default_model")
@@ -1744,6 +1745,9 @@ class NexusApplication:
             ("/vault add ID", "Simpan API key"),
             ("/vault remove ID", "Hapus API key"),
             ("/vault list", "Daftar API key tersimpan"),
+            ("/agent on", "Aktifkan mode Agent Tool Loop"),
+            ("/agent off", "Matikan mode Agent Tool Loop"),
+            ("/agent status", "Status mode Agent"),
             ("/exit", "Keluar"),
         )
 
@@ -2455,6 +2459,45 @@ class NexusApplication:
         client = DuckDuckGoWebSearchClient()
         return asyncio.run(client.search(query))
 
+    def _build_agent_registry(self):
+        from datetime import datetime
+        from .agent_loop import ToolRegistry, ToolSpec
+
+        registry = ToolRegistry()
+
+        def _get_current_time(_args):
+            return datetime.now().astimezone().isoformat(timespec="seconds")
+
+        def _get_system_status(_args):
+            active_project = None
+            if self.smart_memory is not None:
+                try:
+                    proj = self.smart_memory.get_active_project()
+                    active_project = proj.name if proj is not None else None
+                except Exception:
+                    active_project = None
+            return {
+                "provider": self.selected_provider,
+                "model": self.selected_model,
+                "vault": "TERBUKA" if self.vault.is_unlocked else "TERKUNCI",
+                "smart_memory": "ON" if self.smart_memory is not None else "OFF",
+                "active_project": active_project,
+            }
+
+        registry.register(ToolSpec(
+            name="get_current_time",
+            description="Mengambil waktu dan tanggal lokal perangkat saat ini.",
+            parameters={"type": "object", "properties": {}},
+            handler=_get_current_time,
+        ))
+        registry.register(ToolSpec(
+            name="get_system_status",
+            description="Memeriksa status provider, model, Vault, Smart Memory, dan proyek aktif.",
+            parameters={"type": "object", "properties": {}},
+            handler=_get_system_status,
+        ))
+        return registry
+
     def _chat(self, message):
         web_search_requested = self._search_pending
         self._search_pending = False
@@ -2561,7 +2604,14 @@ class NexusApplication:
         self.connection_detail = "Permintaan provider sedang diproses"
         self._render_connection_status()
 
-        live_stream = self.interactive_terminal and not web_search_requested
+        if self._agent_enabled and self.selected_provider == "deepseek_web":
+            raise ValidationError("Mode Agent tidak tersedia untuk deepseek_web.")
+
+        live_stream = (
+            self.interactive_terminal
+            and not web_search_requested
+            and not self._agent_enabled
+        )
         stream_started = False
         ui = getattr(self, "_conversation_ui", None)
 
@@ -2650,6 +2700,18 @@ class NexusApplication:
                 write_word(pending)
                 sys.stdout.write("\n")
                 sys.stdout.flush()
+            elif self._agent_enabled:
+                from .agent_loop import AgentLoopRunner
+
+                runner = AgentLoopRunner(
+                    send_fn=lambda req: self.engine.send(self.selected_provider, req),
+                    registry=self._build_agent_registry(),
+                    max_steps=4,
+                    on_tool_call=lambda name, _args: self.output(
+                        f"⚙ Menjalankan tool: {name}"
+                    ),
+                )
+                response = asyncio.run(runner.run(request))
             else:
                 response = asyncio.run(
                     self.engine.send(self.selected_provider, request)
@@ -3540,6 +3602,19 @@ class NexusApplication:
             else:
                 self._search_pending = False
                 self.output('Aktivasi Web Search dibatalkan.')
+        elif command.name == "agent":
+            if not args or args[0] == "status":
+                self.output(
+                    "Mode Agent Tool Loop: ON"
+                    if self._agent_enabled
+                    else "Mode Agent Tool Loop: OFF"
+                )
+            elif args[0] == "on":
+                self._agent_enabled = True
+                self.output("Mode Agent Tool Loop diaktifkan.")
+            elif args[0] == "off":
+                self._agent_enabled = False
+                self.output("Mode Agent Tool Loop dinonaktifkan.")
         elif command.name == "help":
             self._help()
         elif command.name == "status":
