@@ -1647,7 +1647,7 @@ class NexusApplication:
         return (
             ("/help", "Tampilkan bantuan"),
             ("/copy", "Salin jawaban AI terakhir"),
-            ("/search", "Aktifkan Web Search untuk pesan berikutnya"),
+            ("/search", "Aktifkan Web Search"),
             ("/search status", "Periksa aktivasi Web Search"),
             ("/search off", "Batalkan aktivasi Web Search"),
             ("/status", "Periksa status aktual"),
@@ -1658,8 +1658,8 @@ class NexusApplication:
             ("/provider memory off", "Cabut izin Recall"),
             ("/provider auth anonymous", "Gunakan AI Horde anonim"),
             ("/provider auth api_key", "Gunakan API key dari Vault"),
-            ("/model list", "Daftar model provider terverifikasi"),
-            ("/model refresh", "Perbarui status katalog AI Horde"),
+            ("/model list", "Daftar model terverifikasi"),
+            ("/model refresh", "Perbarui katalog AI Horde"),
             ("/model select NAMA", "Pilih model"),
             ("/history list", "Daftar sesi lokal"),
             ("/history show NOMOR", "Lihat isi sesi"),
@@ -1669,7 +1669,7 @@ class NexusApplication:
             ("/new", "Mulai sesi percakapan baru"),
             ("/project", "Status proyek aktif"),
             ("/project list", "Daftar proyek"),
-            ("/project create NAMA | TUJUAN", "Buat & aktifkan proyek"),
+            ("/project create NAMA|TUJUAN", "Buat proyek aktif"),
             ("/project select NOMOR", "Pilih proyek aktif"),
             ("/project decide TEKS", "Catat keputusan proyek"),
             ("/project task TEKS", "Tambah tugas proyek"),
@@ -1677,8 +1677,8 @@ class NexusApplication:
             ("/ingat", "Bantuan Smart Memory"),
             ("/ingat TEKS", "Ajukan kandidat ingatan"),
             ("/ingat daftar", "Lihat kandidat tertunda"),
-            ("/ingat setujui ID", "Simpan kandidat secara permanen"),
-            ("/ingat tolak ID", "Tolak kandidat"),
+            ("/ingat setujui NOMOR", "Simpan kandidat permanen"),
+            ("/ingat tolak NOMOR", "Tolak kandidat"),
             ("/persona address", "Lihat nama panggilan"),
             ("/persona address NAMA", "Atur nama panggilan"),
             ("/persona address reset", "Reset nama panggilan"),
@@ -1688,7 +1688,7 @@ class NexusApplication:
             ("/vault lock", "Kunci Vault"),
             ("/vault add ID", "Simpan API key"),
             ("/vault remove ID", "Hapus API key"),
-            ("/vault list", "Daftar provider berkredensial"),
+            ("/vault list", "Daftar API key tersimpan"),
             ("/exit", "Keluar"),
         )
 
@@ -1754,14 +1754,16 @@ class NexusApplication:
                 self._clear_screen()
 
     def _help(self):
+        import shutil
+
         self.output("Perintah NEXUS Testing:")
         entries = list(self._help_entries())
         if getattr(self, "_conversation_active", False):
             entries.extend((
-                ("/ui plain", "Gunakan Plain Terminal pada sesi berikutnya"),
-                ("/ui curses", "Gunakan Curses pada sesi berikutnya"),
-                ("/ui web", "Gunakan Web Chat pada sesi berikutnya"),
-                ("/ui telegram", "Gunakan Telegram Bot pada sesi berikutnya"),
+                ("/ui plain", "UI Plain Terminal"),
+                ("/ui curses", "UI Curses"),
+                ("/ui web", "UI Web Chat"),
+                ("/ui telegram", "UI Telegram Bot"),
             ))
             if self.selected_provider == "deepseek_web":
                 entries.extend((
@@ -1769,14 +1771,32 @@ class NexusApplication:
                     ("/ds-search off", "Nonaktifkan DeepSeek Search"),
                     ("/ds-thinking on", "Aktifkan DeepSeek Thinking"),
                     ("/ds-thinking off", "Nonaktifkan DeepSeek Thinking"),
-                    ("/ds-status", "Periksa pengaturan DeepSeek"),
+                    ("/ds-status", "Pengaturan DeepSeek"),
                 ))
+
+        section_headers = {
+            "/help": "Umum & Pencarian",
+            "/provider list": "Provider & Model",
+            "/history list": "Sesi & Riwayat",
+            "/project": "Proyek & Memori",
+            "/persona address": "Persona & Vault",
+            "/exit": "Sistem",
+            "/ui plain": "Antarmuka & Khusus",
+        }
+        cols = shutil.get_terminal_size((80, 24)).columns
+        compact = cols < 85
+
         for number, (command, description) in enumerate(
             entries, start=1
         ):
-            self.output(
-                f"  {number:2}. {command:<28} {description}"
-            )
+            header = section_headers.get(command)
+            if header:
+                self.output("")
+                self.output(f"[{header}]")
+            if compact:
+                self.output(f"  {number:2}. {command} — {description}")
+            else:
+                self.output(f"  {number:2}. {command:<30} {description}")
 
     def _status(self):
         providers = self.engine.list_providers()
