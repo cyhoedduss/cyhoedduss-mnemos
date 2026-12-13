@@ -1,0 +1,288 @@
+"""Built-in Termux-safe read-only tools for the Agent Tool Loop."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .agent_loop import ToolRegistry, ToolSpec
+
+
+_SENSITIVE_NAMES = {
+    "vault.json",
+    ".env",
+    "id_rsa",
+    "id_ed25519",
+}
+_SENSITIVE_PREFIXES = (".env.",)
+_SENSITIVE_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".key", ".pem", ".p12", ".pfx")
+_IGNORED_DIRS = {".git", "__pycache__", ".venv", ".venv-next", "venv", "node_modules", "build"}
+
+
+def _is_sensitive_path(path: Path) -> bool:
+    name = path.name.lower()
+    if name in _SENSITIVE_NAMES:
+        return True
+    if any(name.startswith(prefix) for prefix in _SENSITIVE_PREFIXES):
+        return True
+    if any(name.endswith(suffix) for suffix in _SENSITIVE_SUFFIXES):
+        return True
+    return False
+
+
+def _resolve_safe_path(root: Path, raw_path: str) -> Path:
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("Path tidak boleh kosong.")
+    candidate = (root / raw_path.strip()).resolve()
+    resolved_root = root.resolve()
+    try:
+        candidate.relative_to(resolved_root)
+    except ValueError as exc:
+        raise ValueError("Akses di luar folder kerja ditolak.") from exc
+    if _is_sensitive_path(candidate):
+        raise ValueError("Akses ke file sensitif ditolak.")
+    return candidate
+
+
+def build_readonly_agent_registry(
+    *,
+    selected_provider: str | None = None,
+    selected_model: str | None = None,
+    vault: Any = None,
+    smart_memory: Any = None,
+    history_manager: Any = None,
+    permission_manager: Any = None,
+    workspace_root: Path | None = None,
+    sources_out: list[tuple[str, str]] | None = None,
+    search_client_factory=None,
+) -> ToolRegistry:
+    """Create a ToolRegistry populated with safe read-only tools."""
+    registry = ToolRegistry()
+    root = (workspace_root or Path.cwd()).resolve()
+
+    def _get_current_time(_args: dict[str, Any]) -> str:
+        return datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def _get_system_status(_args: dict[str, Any]) -> dict[str, Any]:
+        active_project = None
+        if smart_memory is not None:
+            try:
+                proj = smart_memory.get_active_project()
+                active_project = proj.name if proj is not None else None
+            except Exception:
+                active_project = None
+        return {
+            "provider": selected_provider,
+            "model": selected_model,
+            "vault": "TERBUKA" if getattr(vault, "is_unlocked", False) else "TERKUNCI",
+            "smart_memory": "ON" if smart_memory is not None else "OFF",
+            "active_project": active_project,
+        }
+
+    async def _web_search(args: dict[str, Any]) -> str:
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return "Query pencarian tidak boleh kosong."
+        if search_client_factory is not None:
+            client = search_client_factory()
+        else:
+            from .web_search import DuckDuckGoWebSearchClient
+            client = DuckDuckGoWebSearchClient()
+        context, sources = await client.search(query)
+        if sources_out is not None and sources:
+            sources_out.extend(sources)
+        return context or "Tidak ada hasil pencarian ditemukan."
+
+    async def _read_url(args: dict[str, Any]) -> str:
+        url = str(args.get("url", "")).strip()
+        if not url:
+            return "URL tidak boleh kosong."
+        if search_client_factory is not None:
+            client = search_client_factory()
+        else:
+            from .web_search import DuckDuckGoWebSearchClient
+            client = DuckDuckGoWebSearchClient()
+        title, content = await client.fetch_page(url)
+        if not content:
+            return "Halaman tidak dapat dibaca atau diblokir oleh proteksi SSRF."
+        if sources_out is not None:
+            sources_out.append((title or url, url))
+        return f"Judul: {title or url}\nURL: {url}\n\n{content}"
+
+    def _memory_search(args: dict[str, Any]) -> Any:
+        if smart_memory is None:
+            return "Smart Memory sedang tidak aktif."
+        if (
+            permission_manager is not None
+            and selected_provider
+            and not permission_manager.is_allowed(selected_provider, "memory")
+        ):
+            return f"Izin Recall Smart Memory untuk provider '{selected_provider}' belum diaktifkan (/provider memory on)."
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return "Kata kunci pencarian memori tidak boleh kosong."
+        limit = args.get("limit", 5)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 15:
+            limit = 5
+        active_project = None
+        try:
+            proj = smart_memory.get_active_project()
+            active_project = proj.project_id if proj is not None else None
+        except Exception:
+            active_project = None
+        results = smart_memory.retrieve(query, project_id=active_project, limit=limit)
+        if not results:
+            return "Tidak ada memori yang cocok."
+        return [
+            {
+                "category": item.get("category"),
+                "content": item.get("content"),
+                "score": item.get("score"),
+            }
+            for item in results
+        ]
+
+    def _history_search(args: dict[str, Any]) -> Any:
+        if history_manager is None or not getattr(vault, "is_unlocked", False):
+            return "History tidak tersedia atau Vault masih terkunci."
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return "Kata kunci pencarian history tidak boleh kosong."
+        limit = args.get("limit", 8)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+            limit = 8
+        matches = history_manager.search_messages(query, limit=limit)
+        if not matches:
+            return "Tidak ada pesan percakapan lama yang cocok."
+        return [
+            {
+                "session_title": m.get("session_title"),
+                "role": m.get("role"),
+                "content": str(m.get("content", ""))[:300],
+            }
+            for m in matches
+        ]
+
+    def _list_workspace_files(args: dict[str, Any]) -> Any:
+        subdir = str(args.get("subdir", ".")).strip() or "."
+        target = _resolve_safe_path(root, subdir)
+        if not target.is_dir():
+            return "Folder tidak ditemukan."
+        items: list[str] = []
+        for entry in sorted(target.rglob("*")):
+            if any(part in _IGNORED_DIRS for part in entry.relative_to(root).parts):
+                continue
+            if entry.is_dir() or _is_sensitive_path(entry):
+                continue
+            items.append(str(entry.relative_to(root)))
+            if len(items) >= 60:
+                break
+        return items or ["Tidak ada file yang ditemukan."]
+
+    def _read_workspace_file(args: dict[str, Any]) -> str:
+        raw_path = str(args.get("path", "")).strip()
+        target = _resolve_safe_path(root, raw_path)
+        if not target.is_file():
+            return "File tidak ditemukan."
+        start_line = args.get("start_line", 1)
+        end_line = args.get("end_line", 120)
+        if isinstance(start_line, bool) or not isinstance(start_line, int) or start_line < 1:
+            start_line = 1
+        if isinstance(end_line, bool) or not isinstance(end_line, int) or end_line < start_line:
+            end_line = start_line + 119
+        end_line = min(end_line, start_line + 199)
+        try:
+            text = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return "File bukan teks UTF-8 dan tidak dapat dibaca."
+        lines = text.splitlines()
+        selected = lines[start_line - 1:end_line]
+        numbered = [
+            f"{idx}: {line}"
+            for idx, line in enumerate(selected, start=start_line)
+        ]
+        return "\n".join(numbered) or "(File kosong pada rentang baris tersebut.)"
+
+    registry.register(ToolSpec(
+        name="get_current_time",
+        description="Mengambil waktu dan tanggal lokal perangkat saat ini.",
+        parameters={"type": "object", "properties": {}},
+        handler=_get_current_time,
+    ))
+    registry.register(ToolSpec(
+        name="get_system_status",
+        description="Memeriksa status provider, model, Vault, Smart Memory, dan proyek aktif.",
+        parameters={"type": "object", "properties": {}},
+        handler=_get_system_status,
+    ))
+    registry.register(ToolSpec(
+        name="web_search",
+        description="Mencari informasi terbaru di web menggunakan DuckDuckGo.",
+        parameters={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+        handler=_web_search,
+    ))
+    registry.register(ToolSpec(
+        name="read_url",
+        description="Membaca isi teks dari URL publik tertentu (dengan proteksi SSRF).",
+        parameters={
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"],
+        },
+        handler=_read_url,
+    ))
+    registry.register(ToolSpec(
+        name="memory_search",
+        description="Mencari fakta atau preferensi tersimpan di Smart Memory.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["query"],
+        },
+        handler=_memory_search,
+    ))
+    registry.register(ToolSpec(
+        name="history_search",
+        description="Mencari pesan di riwayat percakapan lama lintas sesi.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["query"],
+        },
+        handler=_history_search,
+    ))
+    registry.register(ToolSpec(
+        name="list_workspace_files",
+        description="Melihat daftar file di folder kerja aktif (read-only).",
+        parameters={
+            "type": "object",
+            "properties": {"subdir": {"type": "string"}},
+        },
+        handler=_list_workspace_files,
+    ))
+    registry.register(ToolSpec(
+        name="read_workspace_file",
+        description="Membaca isi baris file teks di folder kerja aktif (read-only).",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+            "required": ["path"],
+        },
+        handler=_read_workspace_file,
+    ))
+    return registry

@@ -2459,44 +2459,18 @@ class NexusApplication:
         client = DuckDuckGoWebSearchClient()
         return asyncio.run(client.search(query))
 
-    def _build_agent_registry(self):
-        from datetime import datetime
-        from .agent_loop import ToolRegistry, ToolSpec
+    def _build_agent_registry(self, sources_out=None):
+        from .agent_tools import build_readonly_agent_registry
 
-        registry = ToolRegistry()
-
-        def _get_current_time(_args):
-            return datetime.now().astimezone().isoformat(timespec="seconds")
-
-        def _get_system_status(_args):
-            active_project = None
-            if self.smart_memory is not None:
-                try:
-                    proj = self.smart_memory.get_active_project()
-                    active_project = proj.name if proj is not None else None
-                except Exception:
-                    active_project = None
-            return {
-                "provider": self.selected_provider,
-                "model": self.selected_model,
-                "vault": "TERBUKA" if self.vault.is_unlocked else "TERKUNCI",
-                "smart_memory": "ON" if self.smart_memory is not None else "OFF",
-                "active_project": active_project,
-            }
-
-        registry.register(ToolSpec(
-            name="get_current_time",
-            description="Mengambil waktu dan tanggal lokal perangkat saat ini.",
-            parameters={"type": "object", "properties": {}},
-            handler=_get_current_time,
-        ))
-        registry.register(ToolSpec(
-            name="get_system_status",
-            description="Memeriksa status provider, model, Vault, Smart Memory, dan proyek aktif.",
-            parameters={"type": "object", "properties": {}},
-            handler=_get_system_status,
-        ))
-        return registry
+        return build_readonly_agent_registry(
+            selected_provider=self.selected_provider,
+            selected_model=self.selected_model,
+            vault=self.vault,
+            smart_memory=self.smart_memory,
+            history_manager=self.history_manager,
+            permission_manager=self.engine.permission_manager,
+            sources_out=sources_out,
+        )
 
     def _chat(self, message):
         web_search_requested = self._search_pending
@@ -2703,15 +2677,24 @@ class NexusApplication:
             elif self._agent_enabled:
                 from .agent_loop import AgentLoopRunner
 
+                agent_sources = []
                 runner = AgentLoopRunner(
                     send_fn=lambda req: self.engine.send(self.selected_provider, req),
-                    registry=self._build_agent_registry(),
+                    registry=self._build_agent_registry(sources_out=agent_sources),
                     max_steps=4,
                     on_tool_call=lambda name, _args: self.output(
                         f"⚙ Menjalankan tool: {name}"
                     ),
                 )
                 response = asyncio.run(runner.run(request))
+                if agent_sources and not client_search_sources:
+                    deduped = []
+                    seen_urls = set()
+                    for title, uri in agent_sources:
+                        if uri not in seen_urls:
+                            seen_urls.add(uri)
+                            deduped.append((title, uri))
+                    client_search_sources = tuple(deduped)
             else:
                 response = asyncio.run(
                     self.engine.send(self.selected_provider, request)
