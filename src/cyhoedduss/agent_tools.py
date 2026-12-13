@@ -57,6 +57,8 @@ def build_readonly_agent_registry(
     sources_out: list[tuple[str, str]] | None = None,
     search_client_factory=None,
     skill_manager: Any = None,
+    delegate_send_fn: Any = None,
+    allow_delegate: bool = True,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -337,6 +339,64 @@ def build_readonly_agent_registry(
                 "required": ["name", "description", "instructions"],
             },
             handler=_skill_propose,
+        ))
+
+    if allow_delegate and delegate_send_fn is not None and selected_model:
+        async def _delegate_task(args: dict[str, Any]) -> str:
+            task_text = str(args.get("task", "")).strip()
+            if not task_text:
+                return "Tugas subagent tidak boleh kosong."
+            context_note = str(args.get("context", "")).strip()
+            full_task = (
+                f"{task_text}\n\nKonteks tambahan:\n{context_note}"
+                if context_note
+                else task_text
+            )
+            from .agent_loop import AgentLoopRunner
+            from .models import ProviderRequest
+
+            child_registry = build_readonly_agent_registry(
+                selected_provider=selected_provider,
+                selected_model=selected_model,
+                vault=vault,
+                smart_memory=smart_memory,
+                history_manager=history_manager,
+                permission_manager=permission_manager,
+                workspace_root=root,
+                sources_out=sources_out,
+                search_client_factory=search_client_factory,
+                skill_manager=skill_manager,
+                delegate_send_fn=None,
+                allow_delegate=False,
+            )
+            child_runner = AgentLoopRunner(
+                send_fn=delegate_send_fn,
+                registry=child_registry,
+                max_steps=3,
+            )
+            child_req = ProviderRequest(
+                message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
+                model=selected_model,
+                system_instruction=(
+                    "Anda adalah subagent terisolasi. Selesaikan tugas di bawah secara ringkas dan akurat "
+                    "menggunakan tool read-only yang tersedia, lalu kembalikan ringkasan finalnya saja."
+                ),
+            )
+            resp = await child_runner.run(child_req)
+            return resp.content
+
+        registry.register(ToolSpec(
+            name="delegate_task",
+            description="Menjalankan subagent terisolasi (max 3 langkah, read-only) untuk mengerjakan satu sub-tugas riset dan mengembalikan ringkasannya.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string"},
+                    "context": {"type": "string"},
+                },
+                "required": ["task"],
+            },
+            handler=_delegate_task,
         ))
 
     return registry

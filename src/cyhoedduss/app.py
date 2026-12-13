@@ -178,6 +178,9 @@ class NexusApplication:
         self._active_skill_name = None
         self._last_skill_list = []
         self._last_skill_pending = []
+        from .scheduler import ScheduleManager
+        self.schedule_manager = ScheduleManager(self.config.path.parent / "schedules.json")
+        self._last_schedule_list = []
         self.commands = CommandProcessor()
         self.selected_provider = None
         self.selected_model = self.config.get("default_model")
@@ -1759,6 +1762,10 @@ class NexusApplication:
             ("/skill create NAMA|DESK|ISI", "Buat skill baru"),
             ("/skill pending", "Lihat usulan skill"),
             ("/compact", "Statistik kompresi konteks"),
+            ("/schedule list", "Daftar tugas terjadwal"),
+            ("/schedule add NAMA|JADWAL|PROMPT", "Buat tugas terjadwal"),
+            ("/schedule run NOMOR", "Jalankan jadwal sekarang"),
+            ("/schedule tick", "Jalankan semua jadwal jatuh tempo"),
             ("/exit", "Keluar"),
         )
 
@@ -2482,6 +2489,11 @@ class NexusApplication:
             permission_manager=self.engine.permission_manager,
             sources_out=sources_out,
             skill_manager=self.skill_manager,
+            delegate_send_fn=(
+                (lambda req: self.engine.send(self.selected_provider, req))
+                if self.selected_provider and self.selected_provider != "deepseek_web"
+                else None
+            ),
         )
 
     def _resolve_skill_ref(self, ref: str) -> str:
@@ -2593,6 +2605,152 @@ class NexusApplication:
             f"- Ukuran konteks         : {res.original_chars} -> {res.compressed_chars} karakter "
             f"(hemat {res.saved_percent}%)"
         )
+
+    def _resolve_schedule_ref(self, ref: str) -> str:
+        text = ref.strip()
+        if text.isdigit():
+            idx = int(text)
+            if not self._last_schedule_list:
+                self._last_schedule_list = [j.job_id for j in self.schedule_manager.list_jobs()]
+            if 1 <= idx <= len(self._last_schedule_list):
+                return self._last_schedule_list[idx - 1]
+            raise ValidationError("Nomor jadwal tidak valid.")
+        return text
+
+    async def _run_scheduled_prompt(self, prompt_text: str) -> str:
+        if not self.selected_provider:
+            raise ValidationError("Pilih provider terlebih dahulu untuk menjalankan jadwal.")
+        if not self.selected_model:
+            raise ValidationError("Pilih model terlebih dahulu untuk menjalankan jadwal.")
+        if self.selected_provider == "deepseek_web":
+            raise ValidationError("Tugas terjadwal tidak tersedia untuk deepseek_web.")
+
+        from .agent_loop import AgentLoopRunner
+
+        runner = AgentLoopRunner(
+            send_fn=lambda req: self.engine.send(self.selected_provider, req),
+            registry=self._build_agent_registry(),
+            max_steps=4,
+            on_tool_call=lambda name, _args: self.output(
+                f"⚙ Menjalankan tool jadwal: {name}"
+            ),
+        )
+        req = ProviderRequest(
+            message=(
+                f"[TUGAS TERJADWAL]\n{prompt_text}\n\n"
+                "Jika tugas membutuhkan data aktual (waktu, status sistem, web, memori, atau riwayat), "
+                "panggil tool yang tersedia terlebih dahulu sebelum memberi jawaban final."
+            ),
+            model=self.selected_model,
+            system_instruction=(
+                "Jalankan tugas terjadwal ini secara ringkas, akurat, dan siap dikirim sebagai laporan singkat. "
+                "Gunakan tool yang tersedia (seperti get_system_status, get_current_time, web_search, memory_search, atau history_search) "
+                "bila tugas membutuhkan data aktual."
+            ),
+        )
+        resp = await runner.run(req)
+        return resp.content
+
+    async def _deliver_scheduled_telegram(self, text: str):
+        if not getattr(self.vault, "is_unlocked", False):
+            raise ValidationError("Vault terkunci; tidak dapat mengirim ke Telegram.")
+        token = self.vault.get("telegram_bot")
+        allowed_user_id = self.config.get("telegram_allowed_user_id")
+        if not token or not allowed_user_id:
+            raise ValidationError("Konfigurasi Bot Telegram belum lengkap (Menu 7 -> 5).")
+        from .telegram_bot.client import TelegramBotClient
+
+        client = TelegramBotClient(token)
+        return await client.send_message(allowed_user_id, text)
+
+    def run_due_schedules(self):
+        due = self.schedule_manager.due_jobs()
+        if not due:
+            self.output("Tidak ada tugas terjadwal yang jatuh tempo.")
+            return []
+        results = []
+        for job in due:
+            deliver_fn = (
+                self._deliver_scheduled_telegram
+                if job.deliver == "telegram"
+                else None
+            )
+            res = asyncio.run(
+                self.schedule_manager.execute_job(
+                    job.job_id,
+                    run_prompt_fn=self._run_scheduled_prompt,
+                    deliver_telegram_fn=deliver_fn,
+                )
+            )
+            results.append(res)
+            self.output(f"Jadwal '{res['name']}' selesai ({res['delivered']}): {res['output'][:180]}")
+        return results
+
+    def _handle_schedule_command(self, args):
+        sub = args[0] if args else "list"
+        if sub == "list":
+            jobs = self.schedule_manager.list_jobs()
+            self._last_schedule_list = [j.job_id for j in jobs]
+            if not jobs:
+                self.output("Belum ada tugas terjadwal. Gunakan '/schedule add NAMA|JADWAL|PROMPT'.")
+                return
+            self.output("Daftar Tugas Terjadwal:")
+            for idx, j in enumerate(jobs, 1):
+                state = "AKTIF" if j.enabled else "JEDA"
+                self.output(
+                    f"[{idx}] {j.name} [{state}] | {j.schedule} -> {j.deliver} | next={j.next_run_at or '-'}"
+                )
+            return
+
+        if sub == "add":
+            parts = [p.strip() for p in args[1].split("|", 2)]
+            if len(parts) != 3 or any(not p for p in parts):
+                raise ValidationError("Gunakan /schedule add NAMA|JADWAL|PROMPT.")
+            deliver = "telegram" if (
+                getattr(self.vault, "is_unlocked", False)
+                and self.config.get("telegram_allowed_user_id")
+            ) else "local"
+            job = self.schedule_manager.add_job(parts[0], parts[1], parts[2], deliver=deliver)
+            self._last_schedule_list = [j.job_id for j in self.schedule_manager.list_jobs()]
+            self.output(
+                f"Jadwal '{job.name}' disimpan ({job.schedule}, target: {job.deliver}, next: {job.next_run_at})."
+            )
+            return
+
+        if sub == "tick":
+            self.run_due_schedules()
+            return
+
+        job_id = self._resolve_schedule_ref(args[1])
+        if sub == "pause":
+            job = self.schedule_manager.set_enabled(job_id, False)
+            self.output(f"Jadwal '{job.name}' dijeda.")
+            return
+        if sub == "resume":
+            job = self.schedule_manager.set_enabled(job_id, True)
+            self.output(f"Jadwal '{job.name}' diaktifkan kembali (next: {job.next_run_at}).")
+            return
+        if sub == "delete":
+            self.schedule_manager.delete_job(job_id)
+            self.output("Jadwal dihapus.")
+            return
+        if sub == "run":
+            job = self.schedule_manager.get_job(job_id)
+            deliver_fn = (
+                self._deliver_scheduled_telegram
+                if job.deliver == "telegram"
+                else None
+            )
+            res = asyncio.run(
+                self.schedule_manager.execute_job(
+                    job.job_id,
+                    run_prompt_fn=self._run_scheduled_prompt,
+                    deliver_telegram_fn=deliver_fn,
+                )
+            )
+            self.output(f"Hasil jadwal '{res['name']}' ({res['delivered']}):")
+            self.output(res["output"])
+            return
 
     def _chat(self, message):
         web_search_requested = self._search_pending
@@ -3729,6 +3887,8 @@ class NexusApplication:
             self._handle_skill_command(args)
         elif command.name == "compact":
             self._show_compact_status()
+        elif command.name == "schedule":
+            self._handle_schedule_command(args)
         elif command.name == "help":
             self._help()
         elif command.name == "status":
@@ -3868,8 +4028,15 @@ class NexusApplication:
             self.output("CYHOEDDUSS NEXUS ditutup.")
 
 
-def main():
-    NexusApplication().run()
+def main(argv=None):
+    import sys
+
+    args = sys.argv[1:] if argv is None else list(argv)
+    app = NexusApplication()
+    if "--run-due-jobs" in args:
+        app.run_due_schedules()
+        return
+    app.run()
 
 
 if __name__ == "__main__":

@@ -82,8 +82,9 @@ Pilih **`6. Bantuan`** di Menu Utama atau ketik `/help` di dalam chat untuk meli
 - **`/agent on`** / **`/agent off`** / **`/agent status`** — mengaktifkan, mematikan, atau mengecek mode Agent Tool Loop (beserta tool *read-only* web, memori, history, dan workspace).
 - **`/skill list`**, **`/skill create NAMA|DESK|ISI`**, **`/skill use NOMOR`**, **`/skill pending`** — mengelola SOP/skill *reusable* (`SKILL.md`).
 - **`/compact`** — memeriksa statistik kompresi konteks otomatis pada sesi aktif.
+- **`/schedule list`**, **`/schedule add NAMA|JADWAL|PROMPT`**, **`/schedule run NOMOR`**, **`/schedule tick`** — mengelola tugas terjadwal dengan pengiriman otomatis ke Telegram Bot.
 - **`/new`** & **`/back`** — memulai sesi percakapan baru atau kembali ke Menu Utama.
 
 ## Status Verifikasi Terbaru (2026-12-13)
-- Suite pengujian lengkap: **790 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- Suite pengujian lengkap: **793 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.

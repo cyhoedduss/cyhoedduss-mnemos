@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-14 — Tugas Terjadwal ke Telegram & Subagent Terisolasi (Opsi 5)
+
+- Menambahkan `src/cyhoedduss/scheduler.py` (`ScheduleManager` dan `parse_schedule_spec`) untuk menjadwalkan tugas otomatis (`daily@HH:MM`, `every:<N>m/h`, `once@YYYY-MM-DD HH:MM`) dengan eksekusi terisolasi via `AgentLoopRunner` dan pengiriman hasil ke Telegram (`TelegramBotClient.send_message`).
+- Menambahkan perintah `/schedule` (`list`, `add`, `run`, `tick`, `pause`, `resume`, `delete`) di `commands.py` & `app.py`, serta opsi CLI `--run-due-jobs` untuk eksekusi terjadwal di Termux.
+- Menambahkan tool `delegate_task` di `src/cyhoedduss/agent_tools.py` untuk menjalankan subagent terisolasi (*max 3 langkah, read-only, anti-rekursi*) dan mengembalikan ringkasan finalnya ke agen utama.
+- Menambahkan `tests/test_scheduler_and_subagent.py` (793 passed, 3 skipped; terverifikasi langsung di Termux dengan pengiriman Telegram).
+
 ## 2026-12-14 — Context Compression & Micro-Compaction (Opsi 4)
 
 - Menambahkan `src/cyhoedduss/context_compression.py` (`compress_history_context` dan `compact_tool_working_message`) untuk kompresi konteks deterministik tanpa biaya token tambahan.

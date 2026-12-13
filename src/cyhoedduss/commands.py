@@ -17,6 +17,16 @@ class CommandProcessor:
         "help": None,
         "copy": None,
         "compact": None,
+        "schedule": {
+            "": 0,
+            "list": 0,
+            "tick": 0,
+            "add": 1,
+            "run": 1,
+            "pause": 1,
+            "resume": 1,
+            "delete": 1,
+        },
         "search": {"": 0, "status": 0, "off": 0},
         "agent": {"": 0, "on": 0, "off": 0, "status": 0},
         "skill": {
@@ -224,6 +234,34 @@ class CommandProcessor:
                 if remainder and remainder[0] in ("'", '"') and len(parsed) == 2:
                     remainder = parsed[1]
                 return Command(name, ("search", remainder.strip()))
+
+        if name == "schedule":
+            raw = text[len(command_token):].strip()
+            if not raw:
+                return Command(name, ("list",))
+            try:
+                parsed = shlex.split(raw)
+            except ValueError:
+                raise ValidationError("Invalid command syntax.") from None
+            if not parsed:
+                return Command(name, ("list",))
+            sub = parsed[0].lower()
+            if sub in ("list", "tick"):
+                if len(parsed) != 1:
+                    raise ValidationError(f"Gunakan /schedule {sub}.")
+                return Command(name, (sub,))
+            if sub in ("run", "pause", "resume", "delete"):
+                if len(parsed) != 2:
+                    raise ValidationError(f"Gunakan /schedule {sub} NOMOR.")
+                return Command(name, (sub, parsed[1]))
+            if sub == "add":
+                if len(parsed) < 2:
+                    raise ValidationError("Gunakan /schedule add NAMA|JADWAL|PROMPT.")
+                remainder = raw.split(None, 1)[1].strip()
+                if remainder and remainder[0] in ("'", '"') and len(parsed) == 2:
+                    remainder = parsed[1]
+                return Command(name, ("add", remainder.strip()))
+            raise ValidationError("Subperintah /schedule tidak dikenal.")
 
         if name == "skill":
             raw = text[len(command_token):].strip()
