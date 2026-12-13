@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-13 — Agent Tool Loop (Opsi 1)
+
+- Menambahkan `src/cyhoedduss/agent_loop.py` (`ToolSpec`, `ToolRegistry`, `parse_tool_call`, dan `AgentLoopRunner`) untuk mendukung eksekusi *multi-turn tool calling* lintas provider dengan `max_steps=4` dan gerbang `requires_confirmation`.
+- Menambahkan perintah `/agent on`, `/agent off`, dan `/agent status` di `commands.py` & `app.py` (default `OFF`, dikecualikan untuk `deepseek_web`), beserta 2 tool *read-only* awal (`get_current_time` dan `get_system_status`).
+- Menambahkan `tests/test_agent_loop.py` dan terverifikasi penuh (781 passed, 3 skipped) serta diuji langsung dengan `powerbrain`.
+
+## 2026-12-13 — Smart Memory v2 (Patch, Pencarian Cerdas, Ekstrak AI, & Backup UI)
+
+- Menambahkan aksi `[PATCH]` otomatis & `/ingat patch NOMOR TEKS` untuk memperbarui memori lama tanpa duplikat, dilengkapi normalisasi sinonim/stopword pada `_find_patch_target`.
+- Meningkatkan *offline retrieval* Smart Memory dengan *stemming* ringan Indonesia/Inggris, ekspansi sinonim, dan *fallback* trigram, serta menambahkan `/history search TEKS` untuk pencarian pesan lintas sesi.
+- Menambahkan ekstraksi kandidat berbantuan AI (`/ingat ekstrak` dan toggle opt-in `smart_memory_ai_extract` di menu Smart Memory & `ConfigManager`).
+- Menambahkan menu UI untuk Backup & Restore Smart Memory terenkripsi (`export_encrypted` / `import_encrypted`, termasuk validasi record `history_link`).
+- Validasi lengkap: 777 passed, 3 skipped; terverifikasi langsung di CYHOEDDUSS.
+
+## 2026-12-13 — Kontinuitas Proyek, Resume Lintas Provider, & /help Mobile-Friendly
+
+- Menambahkan pemilih sesi sebelum masuk chat, `allow_cross_provider=True` pada `HistoryManager.add_exchange`, perintah `/new`, `/history rename`, `/project` (`create`, `select`, `decide`, `task`, `done`, `ask`, `resolve`), serta daftar bernomor `[1], [2]` untuk `/history` dan Memory Manager.
+- Mengelompokkan tampilan `/help` agar rapi di layar terminal sempit.
+
 ## 2026-12-13 — Status Antarmuka Percakapan Aktif di Menu Utama & /status
 
 - Menambahkan helper `_conversation_ui_label()` di `src/cyhoedduss/app.py` untuk menampilkan antarmuka percakapan aktif (`Plain Terminal UI`, `Curses UI`, `Web Chat`, atau `Telegram Bot`) pada menu utama (`_show_main_menu`) dan laporan status (`_status` / `/status`).

@@ -79,8 +79,9 @@ Pilih **`6. Bantuan`** di Menu Utama atau ketik `/help` di dalam chat untuk meli
 - **`/history list`**, **`/history continue NOMOR`**, **`/history search TEKS`** — melihat daftar sesi lokal, melanjutkan sesi, atau mencari pesan lintas sesi.
 - **`/project`** — mengelola konteks proyek lintas sesi (`/project create`, `/project decide`, `/project task`).
 - **`/ingat daftar`**, **`/ingat setujui NOMOR`**, **`/ingat patch NOMOR TEKS`**, **`/ingat ekstrak`** — meninjau kandidat memori, memperbarui memori lama, atau mengekstrak fakta berbantuan AI.
+- **`/agent on`** / **`/agent off`** / **`/agent status`** — mengaktifkan, mematikan, atau mengecek mode Agent Tool Loop.
 - **`/new`** & **`/back`** — memulai sesi percakapan baru atau kembali ke Menu Utama.
 
 ## Status Verifikasi Terbaru (2026-12-13)
-- Suite pengujian lengkap: **777 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- Suite pengujian lengkap: **781 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.
