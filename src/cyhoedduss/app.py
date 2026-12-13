@@ -1857,6 +1857,7 @@ class NexusApplication:
             "/history list": "Sesi & Riwayat",
             "/project": "Proyek & Memori",
             "/persona address": "Persona & Vault",
+            "/agent on": "Agent, Skill & Otomasi",
             "/exit": "Sistem",
             "/ui plain": "Antarmuka & Khusus",
         }
