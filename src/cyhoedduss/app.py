@@ -173,6 +173,11 @@ class NexusApplication:
         self._last_response_content = None
         self._search_pending = False
         self._agent_enabled = False
+        from .skills import SkillManager
+        self.skill_manager = SkillManager(self.config.path.parent / "skills")
+        self._active_skill_name = None
+        self._last_skill_list = []
+        self._last_skill_pending = []
         self.commands = CommandProcessor()
         self.selected_provider = None
         self.selected_model = self.config.get("default_model")
@@ -1748,6 +1753,11 @@ class NexusApplication:
             ("/agent on", "Aktifkan mode Agent Tool Loop"),
             ("/agent off", "Matikan mode Agent Tool Loop"),
             ("/agent status", "Status mode Agent"),
+            ("/skill list", "Daftar skill tersimpan"),
+            ("/skill use NAMA", "Aktifkan skill di sesi"),
+            ("/skill clear", "Lepas skill aktif"),
+            ("/skill create NAMA|DESK|ISI", "Buat skill baru"),
+            ("/skill pending", "Lihat usulan skill"),
             ("/exit", "Keluar"),
         )
 
@@ -2470,7 +2480,100 @@ class NexusApplication:
             history_manager=self.history_manager,
             permission_manager=self.engine.permission_manager,
             sources_out=sources_out,
+            skill_manager=self.skill_manager,
         )
+
+    def _resolve_skill_ref(self, ref: str) -> str:
+        text = ref.strip()
+        if text.isdigit():
+            idx = int(text)
+            if not self._last_skill_list:
+                self._last_skill_list = [s.name for s in self.skill_manager.list_skills()]
+            if 1 <= idx <= len(self._last_skill_list):
+                return self._last_skill_list[idx - 1]
+            raise ValidationError("Nomor skill tidak valid.")
+        return text
+
+    def _handle_skill_command(self, args):
+        sub = args[0] if args else "list"
+        if sub == "list":
+            skills = self.skill_manager.list_skills()
+            self._last_skill_list = [s.name for s in skills]
+            if not skills:
+                self.output("Belum ada skill tersimpan. Gunakan '/skill create NAMA|DESKRIPSI|ISI'.")
+                return
+            self.output("Daftar Skill:")
+            for idx, s in enumerate(skills, 1):
+                mark = " (aktif)" if s.name == self._active_skill_name else ""
+                self.output(f"[{idx}] {s.name}{mark} — {s.description}")
+            return
+
+        if sub == "clear":
+            self._active_skill_name = None
+            self.output("Skill aktif dilepas.")
+            return
+
+        if sub == "pending":
+            cands = self.skill_manager.pending()
+            self._last_skill_pending = [c.candidate_id for c in cands]
+            if not cands:
+                self.output("Tidak ada usulan skill yang tertunda.")
+                return
+            self.output("Usulan Skill Tertunda:")
+            for idx, c in enumerate(cands, 1):
+                self.output(f"[{idx}] {c.name} — {c.description}")
+            self.output("Gunakan '/skill approve NOMOR' atau '/skill reject NOMOR'.")
+            return
+
+        if sub == "show":
+            name = self._resolve_skill_ref(args[1])
+            spec = self.skill_manager.get(name)
+            self.output(f"Skill: {spec.name}")
+            self.output(f"Deskripsi: {spec.description}")
+            self.output(spec.body)
+            return
+
+        if sub == "use":
+            name = self._resolve_skill_ref(args[1])
+            spec = self.skill_manager.get(name)
+            self._active_skill_name = spec.name
+            self.output(f"Skill aktif: {spec.name}")
+            return
+
+        if sub == "delete":
+            name = self._resolve_skill_ref(args[1])
+            self.skill_manager.delete(name)
+            if self._active_skill_name == name:
+                self._active_skill_name = None
+            self.output(f"Skill '{name}' dihapus.")
+            return
+
+        if sub in ("approve", "reject"):
+            ref = args[1].strip()
+            if ref.isdigit():
+                idx = int(ref)
+                if not self._last_skill_pending:
+                    self._last_skill_pending = [c.candidate_id for c in self.skill_manager.pending()]
+                if not (1 <= idx <= len(self._last_skill_pending)):
+                    raise ValidationError("Nomor usulan skill tidak valid.")
+                cid = self._last_skill_pending[idx - 1]
+            else:
+                cid = ref
+            if sub == "approve":
+                spec = self.skill_manager.approve(cid)
+                self.output(f"Skill '{spec.name}' disetujui dan disimpan ke {spec.path.name}.")
+            else:
+                self.skill_manager.reject(cid)
+                self.output("Usulan skill ditolak.")
+            return
+
+        if sub == "create":
+            parts = [p.strip() for p in args[1].split("|", 2)]
+            if len(parts) != 3 or any(not p for p in parts):
+                raise ValidationError("Gunakan /skill create NAMA|DESKRIPSI|ISI.")
+            spec = self.skill_manager.create(parts[0], parts[1], parts[2], overwrite=True)
+            self.output(f"Skill '{spec.name}' berhasil disimpan.")
+            return
 
     def _chat(self, message):
         web_search_requested = self._search_pending
@@ -2564,11 +2667,29 @@ class NexusApplication:
                         prompt = prompt[-ProviderRequest.MAX_MESSAGE_LENGTH:]
 
         memory_context = self._build_memory_context(session_id, message)
+        system_blocks = []
+        if client_search_context:
+            system_blocks.append(client_search_context)
+        if getattr(self, "_active_skill_name", None):
+            try:
+                system_blocks.append(
+                    self.skill_manager.format_active_instruction(self._active_skill_name)
+                )
+            except Exception:
+                self._active_skill_name = None
+        if self._agent_enabled:
+            catalog = self.skill_manager.format_catalog()
+            if catalog:
+                system_blocks.append(catalog)
+        combined_system = "\n\n".join(system_blocks) if system_blocks else None
+        if combined_system and len(combined_system) > ProviderRequest.MAX_SYSTEM_INSTRUCTION_LENGTH:
+            combined_system = combined_system[:ProviderRequest.MAX_SYSTEM_INSTRUCTION_LENGTH]
+
         request = ProviderRequest(
             message=prompt,
             model=self.selected_model,
             conversation_id=session_id,
-            system_instruction=client_search_context,
+            system_instruction=combined_system,
             memory_context=memory_context,
             web_search=native_web_search,
         )
@@ -3598,6 +3719,8 @@ class NexusApplication:
             elif args[0] == "off":
                 self._agent_enabled = False
                 self.output("Mode Agent Tool Loop dinonaktifkan.")
+        elif command.name == "skill":
+            self._handle_skill_command(args)
         elif command.name == "help":
             self._help()
         elif command.name == "status":

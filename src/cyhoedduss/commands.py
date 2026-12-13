@@ -18,6 +18,18 @@ class CommandProcessor:
         "copy": None,
         "search": {"": 0, "status": 0, "off": 0},
         "agent": {"": 0, "on": 0, "off": 0, "status": 0},
+        "skill": {
+            "": 0,
+            "list": 0,
+            "clear": 0,
+            "pending": 0,
+            "show": 1,
+            "use": 1,
+            "delete": 1,
+            "approve": 1,
+            "reject": 1,
+            "create": 1,
+        },
         "status": None,
         "providers": None,
         "exit": None,
@@ -211,6 +223,34 @@ class CommandProcessor:
                 if remainder and remainder[0] in ("'", '"') and len(parsed) == 2:
                     remainder = parsed[1]
                 return Command(name, ("search", remainder.strip()))
+
+        if name == "skill":
+            raw = text[len(command_token):].strip()
+            if not raw:
+                return Command(name, ("list",))
+            try:
+                parsed = shlex.split(raw)
+            except ValueError:
+                raise ValidationError("Invalid command syntax.") from None
+            if not parsed:
+                return Command(name, ("list",))
+            sub = parsed[0].lower()
+            if sub in ("list", "clear", "pending"):
+                if len(parsed) != 1:
+                    raise ValidationError(f"Gunakan /skill {sub}.")
+                return Command(name, (sub,))
+            if sub in ("show", "use", "delete", "approve", "reject"):
+                if len(parsed) != 2:
+                    raise ValidationError(f"Gunakan /skill {sub} NOMOR_ATAU_NAMA.")
+                return Command(name, (sub, parsed[1]))
+            if sub == "create":
+                if len(parsed) < 2:
+                    raise ValidationError("Gunakan /skill create NAMA|DESKRIPSI|ISI.")
+                remainder = raw.split(None, 1)[1].strip()
+                if remainder and remainder[0] in ("'", '"') and len(parsed) == 2:
+                    remainder = parsed[1]
+                return Command(name, ("create", remainder.strip()))
+            raise ValidationError("Subperintah /skill tidak dikenal.")
 
         if name == "project":
             raw = text[len(command_token):].strip()

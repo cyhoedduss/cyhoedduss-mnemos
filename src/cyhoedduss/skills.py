@@ -1,0 +1,199 @@
+"""Reusable procedural skills (SKILL.md) with user-approval workflow."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+from uuid import uuid4
+
+from .errors import ValidationError
+
+
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+MAX_SKILL_BODY_CHARS = 8_000
+MAX_SKILL_DESC_CHARS = 240
+
+
+def _validate_slug(name: str) -> str:
+    if not isinstance(name, str):
+        raise ValidationError("Nama skill harus berupa teks.")
+    cleaned = name.strip().lower()
+    if not _SLUG_RE.fullmatch(cleaned):
+        raise ValidationError(
+            "Nama skill harus berupa huruf kecil, angka, atau '-' (1-48 karakter)."
+        )
+    return cleaned
+
+
+def _validate_text(value: str, field: str, max_len: int) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationError(f"{field} tidak boleh kosong.")
+    cleaned = value.strip()
+    if len(cleaned) > max_len or "\x00" in cleaned:
+        raise ValidationError(f"{field} melebihi batas atau mengandung karakter tidak valid.")
+    return cleaned
+
+
+@dataclass(frozen=True)
+class SkillSpec:
+    name: str
+    description: str
+    body: str
+    path: Path
+
+
+@dataclass(frozen=True)
+class SkillCandidate:
+    candidate_id: str
+    name: str
+    description: str
+    body: str
+
+
+class SkillManager:
+    """Manages local SKILL.md files and pending AI-proposed skill candidates."""
+
+    def __init__(self, skills_dir: Path | str):
+        self.skills_dir = Path(skills_dir).resolve()
+        self._pending: dict[str, SkillCandidate] = {}
+
+    def _skill_file(self, name: str) -> Path:
+        slug = _validate_slug(name)
+        target = (self.skills_dir / slug / "SKILL.md").resolve()
+        try:
+            target.relative_to(self.skills_dir)
+        except ValueError as exc:
+            raise ValidationError("Path skill tidak valid.") from exc
+        return target
+
+    @staticmethod
+    def _parse_skill_md(raw: str, fallback_name: str, path: Path) -> SkillSpec:
+        name = fallback_name
+        description = ""
+        body = raw.strip()
+        if raw.startswith("---"):
+            parts = raw.split("---", 2)
+            if len(parts) == 3:
+                frontmatter = parts[1]
+                body = parts[2].strip()
+                for line in frontmatter.splitlines():
+                    if ":" not in line:
+                        continue
+                    key, val = line.split(":", 1)
+                    k = key.strip().lower()
+                    v = val.strip().strip('"').strip("'")
+                    if k == "name" and v:
+                        name = v
+                    elif k == "description" and v:
+                        description = v
+        return SkillSpec(
+            name=name,
+            description=description or "(Tanpa deskripsi)",
+            body=body,
+            path=path,
+        )
+
+    @staticmethod
+    def _render_skill_md(name: str, description: str, body: str) -> str:
+        safe_desc = description.replace("\n", " ").strip()
+        return (
+            "---\n"
+            f"name: {name}\n"
+            f"description: {safe_desc}\n"
+            "---\n\n"
+            f"{body.strip()}\n"
+        )
+
+    def create(self, name: str, description: str, body: str, *, overwrite: bool = False) -> SkillSpec:
+        slug = _validate_slug(name)
+        desc = _validate_text(description, "Deskripsi skill", MAX_SKILL_DESC_CHARS)
+        content = _validate_text(body, "Isi skill", MAX_SKILL_BODY_CHARS)
+        target = self._skill_file(slug)
+        if target.exists() and not overwrite:
+            raise ValidationError(f"Skill '{slug}' sudah ada.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(self._render_skill_md(slug, desc, content), encoding="utf-8")
+        return SkillSpec(name=slug, description=desc, body=content, path=target)
+
+    def list_skills(self) -> tuple[SkillSpec, ...]:
+        if not self.skills_dir.is_dir():
+            return ()
+        items: list[SkillSpec] = []
+        for entry in sorted(self.skills_dir.iterdir()):
+            if not entry.is_dir():
+                continue
+            skill_md = entry / "SKILL.md"
+            if not skill_md.is_file():
+                continue
+            try:
+                raw = skill_md.read_text(encoding="utf-8")
+                items.append(self._parse_skill_md(raw, entry.name, skill_md))
+            except Exception:
+                continue
+        return tuple(items)
+
+    def get(self, name: str) -> SkillSpec:
+        target = self._skill_file(name)
+        if not target.is_file():
+            raise ValidationError(f"Skill '{name}' tidak ditemukan.")
+        raw = target.read_text(encoding="utf-8")
+        return self._parse_skill_md(raw, target.parent.name, target)
+
+    def delete(self, name: str) -> bool:
+        target = self._skill_file(name)
+        if not target.is_file():
+            raise ValidationError(f"Skill '{name}' tidak ditemukan.")
+        target.unlink()
+        try:
+            target.parent.rmdir()
+        except OSError:
+            pass
+        return True
+
+    def propose(self, name: str, description: str, body: str) -> SkillCandidate:
+        slug = _validate_slug(name)
+        desc = _validate_text(description, "Deskripsi skill", MAX_SKILL_DESC_CHARS)
+        content = _validate_text(body, "Isi skill", MAX_SKILL_BODY_CHARS)
+        cid = f"skc_{uuid4().hex[:12]}"
+        candidate = SkillCandidate(
+            candidate_id=cid,
+            name=slug,
+            description=desc,
+            body=content,
+        )
+        self._pending[cid] = candidate
+        return candidate
+
+    def pending(self) -> tuple[SkillCandidate, ...]:
+        return tuple(self._pending.values())
+
+    def approve(self, candidate_id: str) -> SkillSpec:
+        cand = self._pending.get(candidate_id)
+        if cand is None:
+            raise ValidationError("Kandidat skill tidak ditemukan.")
+        spec = self.create(cand.name, cand.description, cand.body, overwrite=True)
+        self._pending.pop(candidate_id, None)
+        return spec
+
+    def reject(self, candidate_id: str) -> bool:
+        if candidate_id not in self._pending:
+            raise ValidationError("Kandidat skill tidak ditemukan.")
+        self._pending.pop(candidate_id, None)
+        return True
+
+    def format_catalog(self) -> str:
+        skills = self.list_skills()
+        if not skills:
+            return ""
+        lines = [
+            "[CYHOEDDUSS AVAILABLE SKILLS]",
+            "Gunakan tool 'skill_view' dengan nama skill untuk memuat instruksi lengkap bila relevan:",
+        ]
+        for s in skills:
+            lines.append(f"- {s.name}: {s.description}")
+        return "\n".join(lines)
+
+    def format_active_instruction(self, name: str) -> str:
+        spec = self.get(name)
+        return f"[CYHOEDDUSS ACTIVE SKILL: {spec.name}]\n{spec.body}"

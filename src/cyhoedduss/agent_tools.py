@@ -56,6 +56,7 @@ def build_readonly_agent_registry(
     workspace_root: Path | None = None,
     sources_out: list[tuple[str, str]] | None = None,
     search_client_factory=None,
+    skill_manager: Any = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -285,4 +286,57 @@ def build_readonly_agent_registry(
         },
         handler=_read_workspace_file,
     ))
+    if skill_manager is not None:
+        def _skill_view(args: dict[str, Any]) -> Any:
+            name = str(args.get("name", "")).strip()
+            if not name:
+                return "Nama skill tidak boleh kosong."
+            try:
+                spec = skill_manager.get(name)
+            except Exception as exc:
+                return f"Skill tidak ditemukan: {exc}"
+            return {
+                "name": spec.name,
+                "description": spec.description,
+                "instructions": spec.body,
+            }
+
+        def _skill_propose(args: dict[str, Any]) -> str:
+            name = str(args.get("name", "")).strip()
+            desc = str(args.get("description", "")).strip()
+            body = str(args.get("instructions", "")).strip()
+            try:
+                cand = skill_manager.propose(name, desc, body)
+            except Exception as exc:
+                return f"Usulan skill ditolak: {exc}"
+            return (
+                f"Usulan skill '{cand.name}' masuk antrean persetujuan "
+                "(gunakan '/skill pending' dan '/skill approve NOMOR')."
+            )
+
+        registry.register(ToolSpec(
+            name="skill_view",
+            description="Memuat isi instruksi lengkap dari skill yang tersimpan berdasarkan nama.",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+            },
+            handler=_skill_view,
+        ))
+        registry.register(ToolSpec(
+            name="skill_propose",
+            description="Mengajukan skill baru ke antrean persetujuan pengguna (tidak langsung aktif).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "instructions": {"type": "string"},
+                },
+                "required": ["name", "description", "instructions"],
+            },
+            handler=_skill_propose,
+        ))
+
     return registry
