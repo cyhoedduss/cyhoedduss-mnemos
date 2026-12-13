@@ -38,11 +38,27 @@ class CommandProcessor:
             "delete": 1,
             "address": 0,
         },
+        "new": None,
+        "project": {
+            "": 0,
+            "status": 0,
+            "list": 0,
+            "clear": 0,
+            "select": 1,
+            "delete": 1,
+            "create": 1,
+            "decide": 1,
+            "task": 1,
+            "done": 1,
+            "ask": 1,
+            "resolve": 1,
+        },
         "history": {
             "list": 0,
             "show": 1,
             "continue": 1,
             "delete": 1,
+            "rename": 2,
         },
         "vault": {
             "status": 0,
@@ -159,6 +175,63 @@ class CommandProcessor:
                         )
 
                     return Command(name, ("address", address))
+
+        if name == "history":
+            raw = text[len(command_token):].strip()
+            if not raw:
+                raise ValidationError("Command '/history' requires a subcommand.")
+            try:
+                parsed = shlex.split(raw)
+            except ValueError:
+                raise ValidationError("Invalid command syntax.") from None
+            if not parsed:
+                raise ValidationError("Command '/history' requires a subcommand.")
+            sub = parsed[0].lower()
+            if sub == "rename":
+                if len(parsed) < 3:
+                    raise ValidationError("Gunakan /history rename NOMOR JUDUL_BARU.")
+                ref = parsed[1]
+                remainder = raw.split(None, 2)[2].strip()
+                if remainder and remainder[0] in ("'", '"') and len(parsed) == 3:
+                    remainder = parsed[2]
+                if not remainder.strip():
+                    raise ValidationError("Judul sesi baru tidak boleh kosong.")
+                return Command(name, ("rename", ref, remainder.strip()))
+            if sub == "delete":
+                if len(parsed) < 2:
+                    raise ValidationError("Gunakan /history delete NOMOR.")
+                joined = ",".join(parsed[1:])
+                return Command(name, ("delete", joined))
+
+        if name == "project":
+            raw = text[len(command_token):].strip()
+            if not raw:
+                return Command(name, ("status",))
+            try:
+                parsed = shlex.split(raw)
+            except ValueError:
+                raise ValidationError("Invalid command syntax.") from None
+            if not parsed:
+                return Command(name, ("status",))
+            sub = parsed[0].lower()
+            if sub in ("status", "list", "clear"):
+                if len(parsed) != 1:
+                    raise ValidationError(f"Gunakan /project {sub}.")
+                return Command(name, (sub,))
+            if sub in ("select", "delete", "done", "resolve"):
+                if len(parsed) != 2:
+                    raise ValidationError(f"Gunakan /project {sub} NOMOR.")
+                return Command(name, (sub, parsed[1]))
+            if sub in ("create", "decide", "task", "ask"):
+                if len(parsed) < 2:
+                    raise ValidationError(f"Gunakan /project {sub} TEKS.")
+                remainder = raw.split(None, 1)[1].strip()
+                if remainder and remainder[0] in ("'", '"') and len(parsed) == 2:
+                    remainder = parsed[1]
+                if not remainder.strip():
+                    raise ValidationError("Teks tidak boleh kosong.")
+                return Command(name, (sub, remainder.strip()))
+            raise ValidationError("Unknown subcommand.")
 
         if name == "ingat":
             raw = text[len(command_token):].strip()

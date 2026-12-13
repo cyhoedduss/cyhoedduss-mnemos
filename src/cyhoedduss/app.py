@@ -163,6 +163,11 @@ class NexusApplication:
         )
         self._active_conversation_id = None
         self._active_conversation_provider = None
+        self._active_project_id = None
+        self._last_history_list = []
+        self._last_memory_list = []
+        self._last_project_list = []
+        self._last_candidate_list = []
         self.smart_memory = None
         self._last_response_content = None
         self._search_pending = False
@@ -925,45 +930,127 @@ class NexusApplication:
             raise ValidationError("Smart Memory tidak tersedia.")
         return memory
 
+    @staticmethod
+    def _format_short_time(iso_text):
+        if not iso_text or not isinstance(iso_text, str):
+            return "-"
+        from datetime import datetime
+        months = (
+            "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+            "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+        )
+        try:
+            dt = datetime.fromisoformat(iso_text.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone()
+            return f"{dt.day:02d} {months[dt.month - 1]} {dt.hour:02d}:{dt.minute:02d}"
+        except ValueError:
+            return iso_text[:16]
+
+    def _project_label(self, project_id):
+        if not project_id:
+            return "Global"
+        memory = getattr(self, "smart_memory", None)
+        if memory is not None:
+            try:
+                proj = memory.get_project(project_id)
+                return proj.get("name") or project_id
+            except Exception:
+                pass
+        return project_id
+
+    def _resolve_memory_record(self, ref, records=None):
+        memory = self._memory_manager_require_ready()
+        if records is None:
+            cached = getattr(self, "_last_memory_list", None) or []
+            records = cached if cached else memory.all_memories()
+        ref = str(ref or "").strip()
+        if not ref:
+            return None
+        if ref.isdigit():
+            idx = int(ref) - 1
+            if 0 <= idx < len(records):
+                return records[idx]
+        for item in memory.all_memories():
+            if item.memory_id == ref:
+                return item
+        return None
+
     def _memory_manager_list(self):
         memory = self._memory_manager_require_ready()
         query = self.input_fn("Cari memory (kosong untuk semua) > ").strip()
-        memory = self._memory_manager_require_ready()
         records = memory.all_memories(search=query or None)
+        self._last_memory_list = list(records)
 
         if not records:
             self.output("Tidak ada memory yang cocok.")
             return
 
         self.output(f"Jumlah memory: {len(records)}")
-        for item in records:
+        for idx, item in enumerate(records, 1):
+            proj_name = self._project_label(item.project_id)
+            updated = self._format_short_time(getattr(item, "updated_at", None))
+            source = getattr(item, "source_ref", None) or "Manual"
+            if isinstance(source, str) and len(source) > 24 and not source.startswith("sesi"):
+                source = "Obrolan"
             self.output("")
-            self.output(f"ID       : {item.memory_id}")
-            self.output(f"Kategori : {item.category}")
-            self.output(f"Proyek   : {item.project_id or 'Global'}")
-            self.output(f"Isi      : {item.content}")
+            self.output(f"[{idx}] {item.category.upper()} · {proj_name} · {updated} ({source})")
+            self.output(f"    {item.content}")
 
     def _memory_manager_edit(self):
-        self._memory_manager_require_ready()
-        memory_id = self.input_fn("ID memory (kosong untuk kembali) > ").strip()
-        if not memory_id:
+        memory = self._memory_manager_require_ready()
+        records = getattr(self, "_last_memory_list", None) or memory.all_memories()
+        if not records:
+            self.output("Belum ada memory tersimpan.")
             return
 
-        memory = self._memory_manager_require_ready()
-        item = next(
-            (record for record in memory.all_memories()
-             if record.memory_id == memory_id),
-            None,
-        )
+        self._last_memory_list = list(records)
+        for idx, item in enumerate(records, 1):
+            proj_name = self._project_label(item.project_id)
+            preview = item.content if len(item.content) <= 90 else item.content[:87] + "..."
+            self.output(f"[{idx}] ({item.category} · {proj_name}) {preview}")
+
+        raw_ref = self.input_fn(
+            "Nomor memory (contoh: 1, atau 'hapus 1,2', kosong untuk kembali) > "
+        ).strip()
+        if not raw_ref:
+            return
+
+        if raw_ref.lower().startswith("hapus "):
+            tokens = [t.strip() for t in raw_ref[6:].replace(" ", ",").split(",") if t.strip()]
+            targets = []
+            for tok in tokens:
+                found = self._resolve_memory_record(tok, records)
+                if found is not None and found.memory_id not in {t.memory_id for t in targets}:
+                    targets.append(found)
+            if not targets:
+                self.output("Memory tidak ditemukan.")
+                return
+            confirmation = self.input_fn(
+                f"Ketik HAPUS untuk menghapus {len(targets)} memory terpilih > "
+            ).strip()
+            if confirmation.casefold() != "hapus":
+                self.output("Penghapusan dibatalkan.")
+                return
+            for target in targets:
+                memory.delete_memory(target.memory_id, approved=True)
+            self._last_memory_list = memory.all_memories()
+            self.output(f"{len(targets)} memory berhasil dihapus.")
+            return
+
+        item = self._resolve_memory_record(raw_ref, records)
         if item is None:
             self.output("Memory tidak ditemukan.")
             return
 
-        self.output(f"ID       : {item.memory_id}")
+        memory_id = item.memory_id
+        self.output("")
         self.output(f"Kategori : {item.category}")
+        self.output(f"Proyek   : {self._project_label(item.project_id)}")
         self.output(f"Isi      : {item.content}")
-        self.output("1. Edit Memory")
+        self.output("1. Edit Isi Memory")
         self.output("2. Hapus Memory")
+        self.output("3. Ubah Kategori")
         self.output("0. Kembali")
 
         choice = self.input_fn("Pilihan > ").strip()
@@ -981,9 +1068,8 @@ class NexusApplication:
             if confirmation.casefold() != "ya":
                 self.output("Perubahan dibatalkan.")
                 return
-            self._memory_manager_require_ready().update_memory(
-                memory_id, new_content, approved=True
-            )
+            memory.update_memory(memory_id, new_content, approved=True)
+            self._last_memory_list = memory.all_memories()
             self.output("Memory berhasil diperbarui.")
             return
 
@@ -994,10 +1080,21 @@ class NexusApplication:
             if confirmation.casefold() != "hapus":
                 self.output("Penghapusan dibatalkan.")
                 return
-            self._memory_manager_require_ready().delete_memory(
-                memory_id, approved=True
-            )
+            memory.delete_memory(memory_id, approved=True)
+            self._last_memory_list = memory.all_memories()
             self.output("Memory berhasil dihapus.")
+            return
+
+        if choice == "3":
+            new_cat = self.input_fn(
+                "Kategori baru (preference/decision/constraint/project/general) > "
+            ).strip().lower()
+            if not new_cat:
+                self.output("Perubahan dibatalkan.")
+                return
+            memory.update_memory(memory_id, item.content, category=new_cat, approved=True)
+            self._last_memory_list = memory.all_memories()
+            self.output("Kategori memory berhasil diperbarui.")
             return
 
         self.output("Pilihan tidak valid.")
@@ -1387,11 +1484,75 @@ class NexusApplication:
             ))
         return tuple(suggestions)
 
+    def _prompt_session_selection(self):
+        history_enabled = (
+            getattr(self, "session_manager", None) is not None
+            and getattr(self, "history_manager", None) is not None
+            and getattr(getattr(self, "vault", None), "is_unlocked", False)
+            and getattr(self, "history_status", None) == "active"
+        )
+        if not history_enabled:
+            return True
+
+        sessions = self.session_manager.list_sessions(limit=20)
+        self._last_history_list = list(sessions)
+        if not sessions:
+            self._active_conversation_id = None
+            self._active_conversation_provider = None
+            return True
+
+        latest = sessions[0]
+        latest_title = latest.get("title") or "Percakapan"
+        latest_time = self._format_short_time(latest.get("updated_at"))
+        self.output("")
+        self.output("Pilih Sesi Percakapan")
+        self.output("1. Mulai percakapan baru")
+        self.output(f"2. Lanjutkan terakhir: {latest_title} ({latest_time})")
+        self.output("3. Pilih dari daftar percakapan")
+        self.output("0. Kembali ke menu")
+
+        try:
+            choice = self.input_fn("Sesi > ").strip()
+        except (EOFError, KeyboardInterrupt, StopIteration):
+            return False
+
+        if choice == "0":
+            return False
+        if choice in ("", "1"):
+            self._active_conversation_id = None
+            self._active_conversation_provider = None
+            return True
+        if choice == "2":
+            self._active_conversation_id = latest["id"]
+            self._active_conversation_provider = self.selected_provider
+            return True
+        if choice == "3":
+            self._history_command("list")
+            try:
+                pick = self.input_fn("Pilih nomor sesi (kosong untuk batal) > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return False
+            if not pick:
+                return False
+            self._history_command("continue", pick)
+            return True
+
+        self.output("Pilihan tidak valid.")
+        return False
+
     def _conversation(self):
         if not self.selected_provider:
             raise ValidationError("Pilih provider terlebih dahulu.")
         if not self.selected_model:
             raise ValidationError("Pilih model terlebih dahulu.")
+
+        if (
+            self.interactive_terminal
+            and self.input_fn is input
+            and self.config.get("conversation_ui") != "telegram"
+        ):
+            if not self._prompt_session_selection():
+                return
 
         if (
             self.interactive_terminal
@@ -1730,8 +1891,7 @@ class NexusApplication:
 
     def _build_memory_context(self, session_id, query):
         if (
-            not session_id
-            or not self.vault.is_unlocked
+            not getattr(getattr(self, "vault", None), "is_unlocked", False)
             or self.smart_memory is None
             or not self.engine.permission_manager.is_allowed(
                 self.selected_provider, "memory"
@@ -1740,13 +1900,16 @@ class NexusApplication:
             return None
 
         try:
-            thread_id = self.smart_memory.get_history_thread(session_id)
-            if not thread_id:
-                return None
-
+            thread_id = (
+                self.smart_memory.get_history_thread(session_id)
+                if session_id
+                else None
+            )
+            active_project = getattr(self, "_active_project_id", None)
             package = self.smart_memory.assemble_context(
                 thread_id,
                 query,
+                project_id=active_project,
                 max_characters=6000,
                 recent_messages=0,
             )
@@ -2256,8 +2419,6 @@ class NexusApplication:
             session_id = None
 
         if history_enabled:
-            if self._active_conversation_provider != self.selected_provider:
-                session_id = None
 
             if session_id is None:
                 title = message.strip().replace("\\n", " ")[:200]
@@ -2447,6 +2608,7 @@ class NexusApplication:
                     response.content,
                     response.provider,
                     response.model,
+                    allow_cross_provider=True,
                 )
             except Exception:
                 if created_session:
@@ -2471,16 +2633,43 @@ class NexusApplication:
                             message.strip().replace("\\n", " ")[:200]
                             or "Percakapan"
                         )
-                        thread_id = (
-                            self.smart_memory.get_or_create_history_thread(
-                                session_id, title
+                        active_project = getattr(self, "_active_project_id", None)
+                        if active_project is not None:
+                            thread_id = (
+                                self.smart_memory.get_or_create_history_thread(
+                                    session_id,
+                                    title,
+                                    project_id=active_project,
+                                )
                             )
-                        )
+                        else:
+                            thread_id = (
+                                self.smart_memory.get_or_create_history_thread(
+                                    session_id,
+                                    title,
+                                )
+                            )
+                        if active_project is not None and hasattr(self.smart_memory, "link_thread_project"):
+                            info = self.smart_memory.get_history_thread_info(session_id)
+                            if info and info.get("project_id") != active_project:
+                                self.smart_memory.link_thread_project(thread_id, active_project)
                         self.smart_memory.update_summary_from_history(
                             thread_id,
                             saved_messages,
                             keep_recent=8,
                         )
+                        if hasattr(self.smart_memory, "detect_memory_candidates"):
+                            detected = self.smart_memory.detect_memory_candidates(
+                                message,
+                                role="user",
+                                project_id=active_project,
+                                source_ref=session_id,
+                            )
+                            if detected:
+                                smart_memory_warning = (
+                                    f"💡 {len(detected)} kandidat memori baru terdeteksi. "
+                                    "Ketik '/ingat daftar' untuk meninjau."
+                                )
                     except Exception:
                         smart_memory_warning = (
                             "PERINGATAN: Ringkasan Smart Memory gagal "
@@ -2562,29 +2751,51 @@ class NexusApplication:
             return
 
         if action == "daftar":
-            candidates = memory.pending_candidates()
+            candidates = list(memory.pending_candidates())
+            self._last_candidate_list = candidates
             if not candidates:
                 self.output("Tidak ada kandidat ingatan yang tertunda.")
                 return
 
-            for candidate in candidates:
+            for idx, candidate in enumerate(candidates, 1):
                 self.output(
-                    f"{candidate.candidate_id} | "
-                    f"{candidate.category} | {candidate.content}"
+                    f"[{idx}] {candidate.category.upper()} | {candidate.content}"
                 )
+            self.output("Gunakan '/ingat setujui NOMOR' atau '/ingat tolak NOMOR'.")
             return
+
+        def _resolve_candidate_id(ref):
+            candidates = list(memory.pending_candidates())
+            if ref.isdigit():
+                cached = getattr(self, "_last_candidate_list", None) or candidates
+                idx = int(ref) - 1
+                if 0 <= idx < len(cached):
+                    return cached[idx].candidate_id
+            return ref
 
         if action == "setujui":
             if not value:
-                raise ValidationError("ID kandidat wajib diberikan.")
+                raise ValidationError("ID atau nomor kandidat wajib diberikan.")
+            if value.lower() == "semua":
+                candidates = list(memory.pending_candidates())
+                if not candidates:
+                    self.output("Tidak ada kandidat ingatan yang tertunda.")
+                    return
+                for cand in candidates:
+                    memory.approve_memory(cand.candidate_id)
+                self._last_candidate_list = []
+                self.output(f"{len(candidates)} kandidat disetujui dan disimpan.")
+                return
 
+            target_id = _resolve_candidate_id(value)
             try:
-                memory_id = memory.approve_memory(value)
+                memory_id = memory.approve_memory(target_id)
             except NotFoundError as exc:
                 raise ValidationError(
                     "Kandidat tidak ditemukan atau sudah diproses."
                 ) from exc
 
+            self._last_candidate_list = list(memory.pending_candidates())
             self.output(
                 f"Kandidat disetujui dan disimpan terenkripsi: {memory_id}"
             )
@@ -2592,17 +2803,45 @@ class NexusApplication:
 
         if action == "tolak":
             if not value:
-                raise ValidationError("ID kandidat wajib diberikan.")
+                raise ValidationError("ID atau nomor kandidat wajib diberikan.")
+            if value.lower() == "semua":
+                candidates = list(memory.pending_candidates())
+                if not candidates:
+                    self.output("Tidak ada kandidat ingatan yang tertunda.")
+                    return
+                for cand in candidates:
+                    memory.reject_memory(cand.candidate_id)
+                self._last_candidate_list = []
+                self.output(f"{len(candidates)} kandidat ditolak.")
+                return
 
-            if not memory.reject_memory(value):
+            target_id = _resolve_candidate_id(value)
+            if not memory.reject_memory(target_id):
                 raise ValidationError("Kandidat tidak ditemukan atau sudah diproses.")
 
+            self._last_candidate_list = list(memory.pending_candidates())
             self.output("Kandidat ditolak dan dihapus dari antrean.")
             return
 
         raise ValidationError("Operasi Smart Memory tidak dikenal.")
 
-    def _history_command(self, action, session_id=None):
+    def _resolve_session_id(self, ref):
+        if ref is None:
+            return None
+        ref = str(ref).strip()
+        if not ref:
+            return None
+        if ref.isdigit():
+            cached = getattr(self, "_last_history_list", None) or []
+            if not cached and self.session_manager is not None:
+                cached = self.session_manager.list_sessions()
+                self._last_history_list = list(cached)
+            idx = int(ref) - 1
+            if 0 <= idx < len(cached):
+                return cached[idx]["id"]
+        return ref
+
+    def _history_command(self, action, session_id=None, extra=None):
         if self.session_manager is None or self.history_manager is None:
             raise ValidationError(
                 "History belum tersedia pada engine yang diinjeksi. "
@@ -2617,92 +2856,284 @@ class NexusApplication:
 
         if action == "list":
             sessions = self.session_manager.list_sessions()
+            self._last_history_list = list(sessions)
             if not sessions:
                 self.output("Belum ada riwayat percakapan.")
                 return
 
-            for item in sessions:
+            memory = getattr(self, "smart_memory", None)
+            for idx, item in enumerate(sessions, 1):
+                when = self._format_short_time(item.get("updated_at"))
+                active_mark = " (Aktif)" if item["id"] == self._active_conversation_id else ""
+                proj_label = ""
+                snippet = ""
+                if memory is not None and hasattr(memory, "get_history_thread_info"):
+                    try:
+                        info = memory.get_history_thread_info(item["id"])
+                        if info:
+                            if info.get("project_id"):
+                                proj_label = f" · Proyek: {self._project_label(info['project_id'])}"
+                            summary_txt = info.get("summary") or ""
+                            if summary_txt:
+                                one_line = " ".join(summary_txt.split())
+                                snippet = one_line if len(one_line) <= 100 else one_line[:97] + "..."
+                    except Exception:
+                        pass
+
                 self.output(
-                    f"{item['id']} | {item['provider']} | "
-                    f"{item['title']} | {item['message_count']} pesan | "
-                    f"{item['updated_at']}"
+                    f"[{idx}] {item['title']}{active_mark} | "
+                    f"{item['message_count']} pesan | {when}{proj_label}"
                 )
+                if snippet:
+                    self.output(f"    Ringkasan: {snippet}")
             return
 
         if action == "show":
-            session = self.session_manager.get(session_id)
+            target_id = self._resolve_session_id(session_id)
+            session = self.session_manager.get(target_id) if target_id else None
             if session is None:
                 raise ValidationError("Sesi percakapan tidak ditemukan.")
 
             self.output(
-                f"Sesi {session['id']} | {session['provider']} | "
-                f"{session['title']}"
+                f"Sesi: {session['title']} ({self._format_short_time(session.get('updated_at'))})"
             )
-            for item in self.history_manager.get_messages(session_id):
+            for item in self.history_manager.get_messages(target_id):
                 label = (
                     "Pengguna"
                     if item["role"] == "user"
-                    else "Assistant"
+                    else f"Assistant ({item.get('provider', '-')})"
                 )
                 self.output(
-                    f"[{item['created_at']}] {label}: {item['content']}"
+                    f"[{self._format_short_time(item.get('created_at'))}] {label}: {item['content']}"
                 )
             return
 
         if action == "continue":
-            session = self.session_manager.get(session_id)
+            target_id = self._resolve_session_id(session_id)
+            session = self.session_manager.get(target_id) if target_id else None
             if session is None:
                 raise ValidationError("Sesi percakapan tidak ditemukan.")
 
-            if session["provider"] not in self.engine.list_providers():
-                raise ValidationError(
-                    "Provider sesi tidak tersedia pada aplikasi ini."
-                )
-
-            if self.selected_provider != session["provider"]:
-                raise ValidationError(
-                    f"Sesi ini milik provider '{session['provider']}'. "
-                    f"Pilih dahulu dengan /provider select "
-                    f"{session['provider']}."
-                )
-
-            latest_model = self.history_manager.latest_model(session_id)
-            if latest_model:
-                verified_models = self._verified_models_for(
-                    self.selected_provider
-                )
-                if (
-                    verified_models is not None
-                    and latest_model not in verified_models
-                ):
-                    raise ValidationError(
-                        f"Model sesi {self.selected_provider} tidak lagi "
-                        "terverifikasi; pilih model terverifikasi sebelum "
-                        "melanjutkan."
+            if (
+                self.selected_provider == session["provider"]
+                and self.selected_provider in self.engine.list_providers()
+            ):
+                latest_model = self.history_manager.latest_model(target_id)
+                if latest_model:
+                    verified_models = self._verified_models_for(
+                        self.selected_provider
                     )
+                    if (
+                        verified_models is not None
+                        and latest_model not in verified_models
+                    ):
+                        raise ValidationError(
+                            f"Model sesi {self.selected_provider} tidak lagi "
+                            "terverifikasi; pilih model terverifikasi sebelum "
+                            "melanjutkan."
+                        )
+                    self.selected_model = latest_model
+                    self.config.update(default_model=latest_model)
 
-                self.selected_model = latest_model
-                self.config.update(default_model=latest_model)
+            self._active_conversation_id = target_id
+            self._active_conversation_provider = self.selected_provider
+            self.output(f"Sesi dilanjutkan: {session['title']}")
+            return
 
-            self._active_conversation_id = session_id
-            self._active_conversation_provider = session["provider"]
-            self.output(f"Sesi dilanjutkan: {session_id}")
+        if action == "rename":
+            target_id = self._resolve_session_id(session_id)
+            if not target_id or not extra:
+                raise ValidationError("Gunakan /history rename NOMOR JUDUL_BARU.")
+            updated = self.session_manager.rename(target_id, extra)
+            self._last_history_list = self.session_manager.list_sessions()
+            self.output(f"Judul sesi diperbarui: {updated['title']}")
             return
 
         if action == "delete":
-            deleted = self.session_manager.delete(session_id)
-            if not deleted:
+            refs = [r.strip() for r in str(session_id or "").split(",") if r.strip()]
+            if not refs:
+                raise ValidationError("Nomor atau ID sesi wajib diberikan.")
+
+            memory = getattr(self, "smart_memory", None)
+            deleted_titles = []
+            for ref in refs:
+                target_id = self._resolve_session_id(ref)
+                if not target_id:
+                    continue
+                session = self.session_manager.get(target_id)
+                deleted = self.session_manager.delete(target_id)
+                if not deleted:
+                    continue
+                if memory is not None and hasattr(memory, "delete_history_thread"):
+                    try:
+                        memory.delete_history_thread(target_id)
+                    except Exception:
+                        pass
+                if self._active_conversation_id == target_id:
+                    self._active_conversation_id = None
+                    self._active_conversation_provider = None
+                deleted_titles.append(session["title"] if session else target_id)
+
+            if not deleted_titles:
                 self.output("Sesi tidak ditemukan.")
                 return
 
-            if self._active_conversation_id == session_id:
-                self._active_conversation_id = None
-                self._active_conversation_provider = None
-
-            self.output("Sesi dan seluruh pesannya telah dihapus.")
+            self._last_history_list = self.session_manager.list_sessions()
+            self.output(
+                f"{len(deleted_titles)} sesi dihapus (termasuk data sesi di Smart Memory): "
+                + ", ".join(deleted_titles)
+            )
             return
 
         raise ValidationError("Operasi History tidak dikenal.")
+
+    def _project_command(self, action, value=None):
+        memory = self._memory_manager_require_ready()
+        active_id = getattr(self, "_active_project_id", None)
+
+        if action == "status":
+            if not active_id:
+                self.output("Belum ada proyek aktif. Gunakan '/project list' atau '/project create NAMA | TUJUAN'.")
+                return
+            proj = memory.get_project(active_id)
+            self.output(f"Proyek Aktif: {proj['name']} ({proj['status']})")
+            self.output(f"Tujuan      : {proj['purpose']}")
+            if proj.get("constraints"):
+                self.output("Batasan     : " + "; ".join(proj["constraints"]))
+            if proj.get("decisions"):
+                self.output("Keputusan   :")
+                for idx, d in enumerate(proj["decisions"], 1):
+                    self.output(f"  {idx}. {d}")
+            if proj.get("pending_tasks"):
+                self.output("Tugas       :")
+                for idx, t in enumerate(proj["pending_tasks"], 1):
+                    self.output(f"  {idx}. {t}")
+            return
+
+        if action == "list":
+            projects = memory.list_projects()
+            self._last_project_list = list(projects)
+            if not projects:
+                self.output("Belum ada proyek. Buat dengan '/project create NAMA | TUJUAN'.")
+                return
+            for idx, p in enumerate(projects, 1):
+                mark = " (Aktif)" if p["project_id"] == active_id else ""
+                self.output(f"[{idx}] {p['name']}{mark} — {p['purpose']}")
+            return
+
+        if action == "clear":
+            self._active_project_id = None
+            self.output("Proyek aktif dinonaktifkan (kembali ke mode Global).")
+            return
+
+        if action == "create":
+            if "|" in value:
+                name, purpose = [part.strip() for part in value.split("|", 1)]
+            else:
+                name, purpose = value.strip(), value.strip()
+            pid = memory.create_project(name, purpose or name)
+            self._active_project_id = pid
+            self._last_project_list = memory.list_projects()
+            if self._active_conversation_id:
+                tid = memory.get_or_create_history_thread(
+                    self._active_conversation_id, name, project_id=pid
+                )
+                memory.link_thread_project(tid, pid)
+            self.output(f"Proyek '{name}' dibuat dan diaktifkan.")
+            return
+
+        def _resolve_pid(ref):
+            projects = getattr(self, "_last_project_list", None) or memory.list_projects()
+            if str(ref).isdigit():
+                idx = int(ref) - 1
+                if 0 <= idx < len(projects):
+                    return projects[idx]["project_id"]
+            return ref
+
+        if action == "select":
+            pid = _resolve_pid(value)
+            proj = memory.get_project(pid)
+            self._active_project_id = proj["project_id"]
+            if self._active_conversation_id:
+                tid = memory.get_or_create_history_thread(
+                    self._active_conversation_id, proj["name"], project_id=proj["project_id"]
+                )
+                memory.link_thread_project(tid, proj["project_id"])
+            self.output(f"Proyek aktif: {proj['name']}")
+            return
+
+        if action == "delete":
+            pid = _resolve_pid(value)
+            proj = memory.get_project(pid)
+            memory.delete_project(pid, approved=True)
+            if self._active_project_id == pid:
+                self._active_project_id = None
+            self._last_project_list = memory.list_projects()
+            self.output(f"Proyek dihapus: {proj['name']}")
+            return
+
+        if not active_id:
+            raise ValidationError("Pilih atau buat proyek aktif terlebih dahulu (/project select atau /project create).")
+
+        if action == "decide":
+            memory.update_project(active_id, decision=value)
+            if self._active_conversation_id:
+                tid = memory.get_or_create_history_thread(
+                    self._active_conversation_id, "Percakapan", project_id=active_id
+                )
+                memory.add_ledger_item(tid, "DECISION", value)
+            self.output(f"Keputusan proyek dicatat: {value}")
+            return
+
+        if action == "task":
+            memory.update_project(active_id, pending_task=value)
+            self.output(f"Tugas proyek ditambahkan: {value}")
+            return
+
+        if action == "done":
+            proj = memory.get_project(active_id)
+            tasks = proj.get("pending_tasks", [])
+            if str(value).isdigit():
+                idx = int(value) - 1
+                if not 0 <= idx < len(tasks):
+                    raise ValidationError("Nomor tugas tidak ditemukan.")
+                task_text = tasks[idx]
+            else:
+                task_text = value
+            memory.update_project(active_id, remove_task=task_text)
+            self.output(f"Tugas selesai: {task_text}")
+            return
+
+        if action == "ask":
+            if not self._active_conversation_id:
+                raise ValidationError("Mulai atau pilih sesi percakapan dulu untuk mencatat pertanyaan.")
+            tid = memory.get_or_create_history_thread(
+                self._active_conversation_id, "Percakapan", project_id=active_id
+            )
+            memory.add_question(tid, value)
+            self.output(f"Pertanyaan terbuka dicatat: {value}")
+            return
+
+        if action == "resolve":
+            if not self._active_conversation_id:
+                raise ValidationError("Mulai atau pilih sesi percakapan dulu.")
+            tid = memory.get_history_thread(self._active_conversation_id)
+            if not tid:
+                raise ValidationError("Belum ada pertanyaan pada sesi ini.")
+            conv = memory.conversation(tid)
+            open_qs = [q for q in conv.get("questions", []) if q.get("status") == "open"]
+            if str(value).isdigit():
+                idx = int(value) - 1
+                if not 0 <= idx < len(open_qs):
+                    raise ValidationError("Nomor pertanyaan tidak ditemukan.")
+                qid = open_qs[idx]["question_id"]
+            else:
+                qid = value
+            memory.resolve_question(qid)
+            self.output("Pertanyaan ditandai selesai.")
+            return
+
+        raise ValidationError("Operasi proyek tidak dikenal.")
 
     def _copy_last_response(self):
         content = self._last_response_content
@@ -2914,6 +3345,12 @@ class NexusApplication:
                 self._select_model(args[1])
         elif command.name == "vault":
             self._vault_command(*args)
+        elif command.name == "new":
+            self._active_conversation_id = None
+            self._active_conversation_provider = None
+            self.output("Sesi percakapan baru siap dimulai.")
+        elif command.name == "project":
+            self._project_command(*args)
         elif command.name == "history":
             self._history_command(*args)
         elif command.name == "ingat":

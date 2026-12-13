@@ -11,6 +11,7 @@ from .store import EncryptedStore, _contains_secret_like
 import math
 
 _WORD = re.compile(r"[\w'-]{2,}", re.UNICODE)
+_UNSET = object()
 
 def _id(prefix): return f"{prefix}_{uuid.uuid4().hex}"
 
@@ -335,6 +336,34 @@ class SmartMemory:
         return {"project_id":project_id,**r["payload"],"updated_at":r["updated_at"]}
 
     @_synchronized
+    def list_projects(self, *, status: str | None = None):
+        if status is not None:
+            status = _text(status, "status", 100).casefold()
+        records = self.store.list("project")
+        projects = []
+        for r in records:
+            payload = r["payload"]
+            if status is not None and str(payload.get("status", "")).casefold() != status:
+                continue
+            projects.append({
+                "project_id": r["record_id"],
+                **payload,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            })
+        projects.sort(key=lambda x: (x.get("updated_at") or "", x["project_id"]), reverse=True)
+        return projects
+
+    @_synchronized
+    def delete_project(self, project_id: str, *, approved: bool = False) -> bool:
+        if approved is not True:
+            raise ApprovalRequiredError("Explicit approval is required to delete a project")
+        r = self.store.get(project_id)
+        if not r or r["kind"] != "project":
+            raise NotFoundError("Project not found")
+        return self.store.delete(project_id, expected_version=r["version"])
+
+    @_synchronized
     def update_project(self, project_id: str, *, status=None, decision=None, milestone=None, pending_task=None, remove_task=None):
         r=self.store.get(project_id)
         if not r or r["kind"]!="project": raise NotFoundError("Project not found")
@@ -448,6 +477,90 @@ class SmartMemory:
             },
         ])
         return thread_id
+
+    @_synchronized
+    def get_history_thread_info(self, history_session_id: str):
+        """Return lightweight summary/project metadata for a linked HISTORY session."""
+        thread_id = self.get_history_thread(history_session_id)
+        if thread_id is None:
+            return None
+        thread = self.store.get(thread_id)
+        if not thread or thread["kind"] != "thread":
+            return None
+        payload = thread["payload"]
+        return {
+            "thread_id": thread_id,
+            "project_id": thread.get("project_id"),
+            "title": payload.get("title"),
+            "summary": payload.get("summary"),
+            "current_topics": list(payload.get("current_topics", [])),
+            "updated_at": thread.get("updated_at"),
+        }
+
+    @_synchronized
+    def link_thread_project(self, thread_id: str, project_id: str | None) -> None:
+        """Associate an existing thread and its tracking records with a project."""
+        thread = self.store.get(thread_id)
+        if not thread or thread["kind"] != "thread":
+            raise NotFoundError("Conversation not found")
+        if project_id is not None:
+            self.get_project(project_id)
+        self.store.put(
+            thread_id,
+            "thread",
+            thread["payload"],
+            project_id=project_id,
+            thread_id=thread_id,
+            created_at=thread["created_at"],
+            version=thread["version"] + 1,
+        )
+        for kind in ("ledger", "question"):
+            for item in self.store.list(kind, thread_id=thread_id):
+                self.store.put(
+                    item["record_id"],
+                    kind,
+                    item["payload"],
+                    project_id=project_id,
+                    thread_id=thread_id,
+                    created_at=item["created_at"],
+                    version=item["version"] + 1,
+                )
+
+    @_synchronized
+    def delete_history_thread(self, history_session_id: str) -> bool:
+        """Delete the Smart Memory thread, tracking items, and pending candidates for a HISTORY session."""
+        session_id = _text(history_session_id, "HISTORY session ID", 128)
+        digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        link_id = "hlink_" + digest
+        record = self.store.get(link_id)
+
+        thread_id = None
+        if record is not None and record.get("kind") == "history_link":
+            payload = record.get("payload") or {}
+            if isinstance(payload.get("thread_id"), str):
+                thread_id = payload["thread_id"]
+
+        refs_to_clear = {session_id, f"history:{session_id}"}
+        if thread_id:
+            refs_to_clear.add(thread_id)
+        for cid in [
+            c.candidate_id
+            for c in self._pending.values()
+            if c.source_ref in refs_to_clear
+        ]:
+            self._pending.pop(cid, None)
+
+        if record is None:
+            return False
+
+        if thread_id:
+            for kind in ("ledger", "question"):
+                for item in self.store.list(kind, thread_id=thread_id):
+                    self.store.delete(item["record_id"])
+            self.store.delete(thread_id)
+
+        self.store.delete(link_id)
+        return True
 
     @_synchronized
     def update_summary_from_history(
@@ -826,28 +939,36 @@ class SmartMemory:
         rules=[
             (re.compile(
                 r"\b(i prefer|i prefer that|i like to|i usually|i always prefer|"
-                r"saya lebih suka|aku lebih suka|saya biasanya|saya selalu memilih)\b", re.I
+                r"saya lebih suka|aku lebih suka|saya biasanya|saya selalu memilih|"
+                r"saya suka pakai|aku pakai|biasanya pakai)\b", re.I
             ),"preference"),
             (re.compile(
                 r"\b(i decided|we decided|our decision is|we have decided|"
-                r"saya memutuskan|kita memutuskan|kami sepakat|kita sepakat|keputusan kita adalah)\b", re.I
+                r"saya memutuskan|kita memutuskan|kami sepakat|kita sepakat|keputusan kita adalah|"
+                r"kita pakai .+ saja|pakai .+ saja|gunakan .+ sebagai)\b", re.I
             ),"decision"),
             (re.compile(
                 r"\b(from now on|going forward|must always|must never|do not change|"
-                r"mulai sekarang|ke depannya|selanjutnya|harus selalu|jangan pernah|tidak boleh diubah)\b", re.I
+                r"mulai sekarang|mulai hari ini|ke depannya|selanjutnya|harus selalu|jangan pernah|tidak boleh diubah|jangan lupa)\b", re.I
             ),"constraint"),
             (re.compile(
                 r"\b(project|roadmap|milestone|proyek)\b.*\b(uses|will use|completed|finished|pending|must|"
-                r"menggunakan|akan menggunakan|selesai|rampung|tertunda|harus)\b", re.I
+                r"menggunakan|akan menggunakan|selesai|rampung|tertunda|harus|fokus)\b", re.I
             ),"project"),
         ]
+        existing_memories = {
+            m.content.casefold() for m in self.all_memories()
+        }
         candidates=[]
         for sentence in re.split(r"(?<=[.!?])\s+|\n+",content):
             sentence=sentence.strip()
             if not sentence: continue
+            norm = sentence.casefold()
+            if norm in existing_memories:
+                continue
             for pattern,category in rules:
                 if pattern.search(sentence):
-                    if any(c.content.casefold()==sentence.casefold() for c in self._pending.values()): break
+                    if any(c.content.casefold()==norm for c in self._pending.values()): break
                     candidates.append(self.propose_memory(sentence,category=category,project_id=project_id,source_ref=source_ref))
                     break
         return tuple(candidates)
@@ -968,7 +1089,7 @@ class SmartMemory:
         ]
 
     @_synchronized
-    def update_memory(self, memory_id: str, new_content: str, *, approved: bool=False) -> None:
+    def update_memory(self, memory_id: str, new_content: str, *, category: str | None=None, project_id: Any=_UNSET, approved: bool=False) -> None:
         if approved is not True: raise ApprovalRequiredError("Explicit approval is required to update an approved memory")
         r=self.store.get(memory_id)
         if not r or r["kind"]!="memory": raise NotFoundError("Memory not found")
@@ -979,7 +1100,14 @@ class SmartMemory:
         history.append({"content":p["content"],"updated_at":utc_now(),"version":r["version"]})
         p["history"] = history[-self.MAX_HISTORY_ITEMS:]
         p["content"]=content
-        self.store.put(memory_id,"memory",p,project_id=r["project_id"],created_at=r["created_at"],version=r["version"]+1)
+        if category is not None:
+            p["category"] = _text(category, "category", 100)
+        next_project_id = r["project_id"]
+        if project_id is not _UNSET:
+            if project_id is not None:
+                self.get_project(project_id)
+            next_project_id = project_id
+        self.store.put(memory_id,"memory",p,project_id=next_project_id,created_at=r["created_at"],version=r["version"]+1)
 
     @_synchronized
     def delete_memory(self, memory_id: str, *, approved: bool=False) -> bool:
@@ -1110,21 +1238,38 @@ class SmartMemory:
         ]
 
     @_synchronized
-    def assemble_context(self, thread_id: str, query: str, *, max_characters=12000, recent_messages=8):
+    def assemble_context(self, thread_id: str | None, query: str, *, project_id: str | None=None, max_characters=12000, recent_messages=8):
         if isinstance(max_characters, bool) or not isinstance(max_characters, int) or not 500 <= max_characters <= 100000:
             raise ValidationError("max_characters must be 500..100000")
         if isinstance(recent_messages, bool) or not isinstance(recent_messages, int) or not 0 <= recent_messages <= 50:
             raise ValidationError("recent_messages must be an integer from 0 to 50")
 
-        conv = self.conversation(thread_id)
-        thread = self.store.get(thread_id)
-        project_id = thread["project_id"]
+        if thread_id is not None:
+            conv = self.conversation(thread_id)
+            thread = self.store.get(thread_id)
+            effective_project_id = project_id if project_id is not None else thread["project_id"]
+            messages = conv["messages"][-recent_messages:] if recent_messages else []
+        else:
+            conv = {
+                "summary": None,
+                "current_topics": [],
+                "unresolved_questions": [],
+                "questions": [],
+                "decisions": [],
+                "decision_records": [],
+                "ledger": [],
+            }
+            effective_project_id = project_id
+            messages = []
 
-        messages = conv["messages"][-recent_messages:] if recent_messages else []
-        memories = self.retrieve(query, project_id=project_id, limit=12)
-        project = self.get_project(project_id) if project_id else None
+        if effective_project_id is not None:
+            project = self.get_project(effective_project_id)
+        else:
+            project = None
 
-        # Gabungkan tracking lama dan Question records baru tanpa duplikasi.
+        memories = self.retrieve(query, project_id=effective_project_id, limit=12)
+
+        # Gabungkan tracking thread aktif + lintas sesi dalam proyek yang sama tanpa duplikasi.
         unresolved = list(conv.get("unresolved_questions", []))
         seen_questions = {item.casefold() for item in unresolved}
         for item in conv.get("questions", []):
@@ -1133,6 +1278,14 @@ class SmartMemory:
                 if text.casefold() not in seen_questions:
                     unresolved.append(text)
                     seen_questions.add(text.casefold())
+        if effective_project_id is not None:
+            for item in self.store.list("question", project_id=effective_project_id):
+                q_payload = item.get("payload") or {}
+                text = q_payload.get("text")
+                if q_payload.get("status") == "open" and isinstance(text, str):
+                    if text.casefold() not in seen_questions:
+                        unresolved.append(text)
+                        seen_questions.add(text.casefold())
         unresolved = unresolved[-12:]
 
         decisions = list(conv.get("decisions", []))
@@ -1141,19 +1294,39 @@ class SmartMemory:
             for item in conv.get("decision_records", [])
             if item.get("status") == "confirmed"
         )
+        if project:
+            for d in project.get("decisions", []):
+                if d not in decisions:
+                    decisions.append(d)
 
         # Hanya item aktif yang relevan untuk konteks. Jenis dan status
         # dipertahankan agar saran tidak tertukar dengan keputusan.
         active_statuses = {"OPEN", "PROPOSED", "DECIDED", "CONFIRMED"}
-        continuity = [
-            {
-                "kind": item["kind"],
-                "text": item["text"],
-                "status": item["status"],
-            }
-            for item in conv.get("ledger", [])
-            if item.get("status") in active_statuses
-        ][-12:]
+        continuity = []
+        seen_ledger = set()
+        for item in conv.get("ledger", []):
+            if item.get("status") in active_statuses:
+                key = (item.get("kind"), str(item.get("text", "")).casefold())
+                if key not in seen_ledger:
+                    seen_ledger.add(key)
+                    continuity.append({
+                        "kind": item["kind"],
+                        "text": item["text"],
+                        "status": item["status"],
+                    })
+        if effective_project_id is not None:
+            for item in self.store.list("ledger", project_id=effective_project_id):
+                lp = item.get("payload") or {}
+                if lp.get("status") in active_statuses:
+                    key = (lp.get("kind"), str(lp.get("text", "")).casefold())
+                    if key not in seen_ledger:
+                        seen_ledger.add(key)
+                        continuity.append({
+                            "kind": lp["kind"],
+                            "text": lp["text"],
+                            "status": lp["status"],
+                        })
+        continuity = continuity[-12:]
 
         tasks = project.get("pending_tasks", []) if project else []
 
@@ -1200,8 +1373,8 @@ class SmartMemory:
             raise ValidationError("Context metadata exceeds the configured size limit")
 
         return ContextPackage(
-            thread_id,
-            project_id,
+            thread_id or "",
+            effective_project_id,
             tuple(package["recent_messages"]),
             package["previous_summary"],
             tuple(package["current_topics"]),

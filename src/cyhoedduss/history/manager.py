@@ -89,6 +89,27 @@ class SessionManager:
             item["title"] = self._cipher.decrypt(item["title"])
         return results
 
+    def rename(self, session_id, title):
+        session_id = _required_text(session_id, "ID sesi", 64)
+        title = _required_text(title, "Judul sesi", 200)
+        encrypted_title = self._cipher.encrypt(title)
+        now = utc_now().isoformat()
+
+        try:
+            with self._database.transaction() as db:
+                cursor = db.execute(
+                    "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                    (encrypted_title, now, session_id),
+                )
+                if cursor.rowcount == 0:
+                    raise ValidationError("Sesi percakapan tidak ditemukan.")
+        except ValidationError:
+            raise
+        except Exception as exc:
+            raise StorageError("Gagal mengubah judul sesi percakapan.") from exc
+
+        return self.get(session_id)
+
     def delete(self, session_id):
         session_id = _required_text(session_id, "ID sesi", 64)
         try:
@@ -115,7 +136,14 @@ class HistoryManager:
         self._cipher.prepare()
 
     def add_exchange(
-        self, conversation_id, user_content, assistant_content, provider, model
+        self,
+        conversation_id,
+        user_content,
+        assistant_content,
+        provider,
+        model,
+        *,
+        allow_cross_provider=False,
     ):
         conversation_id = _required_text(
             conversation_id, "ID sesi", 64
@@ -139,7 +167,7 @@ class HistoryManager:
                 ).fetchone()
                 if session is None:
                     raise ValidationError("Sesi percakapan tidak ditemukan.")
-                if session[0] != provider:
+                if not allow_cross_provider and session[0] != provider:
                     raise ValidationError(
                         "Provider pesan tidak sesuai dengan provider sesi."
                     )

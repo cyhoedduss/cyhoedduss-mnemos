@@ -126,7 +126,7 @@ def test_manager_list_shows_full_memory_and_searches():
     app._memory_manager_list()
 
     assert any("Isi memory awal" in line for line in app.output_lines)
-    assert any("mem_test123" in line for line in app.output_lines)
+    assert any("[1]" in line for line in app.output_lines)
 
 
 def test_manager_edit_requires_confirmation():
