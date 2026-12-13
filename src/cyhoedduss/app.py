@@ -1816,12 +1816,14 @@ class NexusApplication:
                 self.handle_line(line)
                 return
 
-            if not line.isdigit():
-                self.output("Masukkan nomor perintah, atau /back untuk kembali.")
+            tokens = line.split(None, 1)
+            if not tokens[0].isdigit():
+                self.output("Masukkan nomor perintah (atau NOMOR ARGUMEN), atau /back untuk kembali.")
                 self._pause_menu_result()
                 continue
 
-            number = int(line)
+            number = int(tokens[0])
+            inline_arg = tokens[1].strip() if len(tokens) > 1 else ""
             if number < 1 or number > len(entries):
                 self.output("Nomor perintah tidak tersedia.")
                 self._pause_menu_result()
@@ -1829,23 +1831,36 @@ class NexusApplication:
 
             command = entries[number - 1][0]
             parts = command.split()
+            placeholder_idx = next(
+                (idx for idx, tok in enumerate(parts) if idx > 0 and (tok.isupper() or "|" in tok)),
+                None,
+            )
 
-            if parts[-1] in ("ID", "NAMA", "TEKS"):
-                label = parts[-1]
-                try:
-                    argument = self.input_fn(
-                        f"Masukkan {label} untuk {command}: "
-                    ).strip()
-                except (EOFError, KeyboardInterrupt, StopIteration):
-                    self.output("")
-                    return
+            if placeholder_idx is not None:
+                if inline_arg:
+                    command = " ".join(parts[:placeholder_idx] + [inline_arg])
+                else:
+                    collected = []
+                    cancelled = False
+                    for label in parts[placeholder_idx:]:
+                        try:
+                            argument = self.input_fn(
+                                f"Masukkan {label} untuk {command}: "
+                            ).strip()
+                        except (EOFError, KeyboardInterrupt, StopIteration):
+                            self.output("")
+                            return
 
-                if not argument:
-                    self.output(f"{label} tidak boleh kosong.")
-                    self._pause_menu_result()
-                    continue
+                        if not argument:
+                            self.output(f"{label} tidak boleh kosong.")
+                            self._pause_menu_result()
+                            cancelled = True
+                            break
+                        collected.append(argument)
 
-                command = " ".join(parts[:-1] + [argument])
+                    if cancelled:
+                        continue
+                    command = " ".join(parts[:placeholder_idx] + collected)
 
             try:
                 self.handle_line(command)
