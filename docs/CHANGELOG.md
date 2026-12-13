@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-13 — Reusable Skills / SKILL.md (Opsi 3)
+
+- Menambahkan `src/cyhoedduss/skills.py` (`SkillManager`) untuk mengelola panduan prosedur *reusable* (`SKILL.md` dengan frontmatter YAML) di `<config_dir>/skills/<nama>/SKILL.md`, lengkap dengan validasi slug, batas ukuran, dan antrean persetujuan kandidat (`propose`/`approve`/`reject`).
+- Menambahkan perintah `/skill` (`list`, `create`, `show`, `use`, `clear`, `pending`, `approve`, `reject`, `delete`) di `commands.py` & `app.py`, serta menyisipkan katalog ringkas skill saat `/agent on` dan instruksi skill aktif saat `/skill use`.
+- Menambahkan tool `skill_view` dan `skill_propose` di `src/cyhoedduss/agent_tools.py` serta pengujian di `tests/test_skills.py` (786 passed, 3 skipped; terverifikasi langsung dengan `powerbrain`).
+
+## 2026-12-13 — Toolset Bawaan Aman untuk Termux (Opsi 2A)
+
+- Menambahkan `src/cyhoedduss/agent_tools.py` dengan 6 tool *read-only* aman (`web_search`, `read_url`, `memory_search`, `history_search`, `list_workspace_files`, dan `read_workspace_file`) beserta proteksi SSRF, *anti-path-traversal*, blokir file sensitif (`vault.json`, `*.db`, `.env*`, `*.key`), serta penghormatan izin `/provider memory on`.
+- Menghubungkan daftar `Sumber:` otomatis dari `web_search` / `read_url` ke tampilan chat di `app.py` dan menambahkan `tests/test_agent_tools.py` (784 passed, 3 skipped).
+
 ## 2026-12-13 — Agent Tool Loop (Opsi 1)
 
 - Menambahkan `src/cyhoedduss/agent_loop.py` (`ToolSpec`, `ToolRegistry`, `parse_tool_call`, dan `AgentLoopRunner`) untuk mendukung eksekusi *multi-turn tool calling* lintas provider dengan `max_steps=4` dan gerbang `requires_confirmation`.
