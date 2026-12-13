@@ -1,69 +1,37 @@
 import io
-import json
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.request import Request, urlopen
 import zipfile
 
 from cyhoedduss.agent_tools import build_readonly_agent_registry
 from cyhoedduss.commands import CommandProcessor
 from cyhoedduss.errors import ValidationError
-from cyhoedduss.storage.file_storage import FileStorageManager, MAX_STORAGE_FILE_BYTES
-from cyhoedduss.web_chat.handlers import create_handler
-from cyhoedduss.web_chat.server import LocalWebChatServer
+from cyhoedduss.storage.file_storage import FileStorageManager
 
 
 class TestFileStorage(unittest.TestCase):
-    def test_upload_list_download_and_duplicate_suffix(self):
+    def test_list_and_resolve_files_with_traversal_protection(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "storage"
-            src_dir = Path(tmp) / "src"
-            dl_dir = Path(tmp) / "dl"
-            src_dir.mkdir()
-            dl_dir.mkdir()
-
-            sample = src_dir / "catatan.txt"
-            sample.write_text("Halo CYHOEDDUSS", encoding="utf-8")
-
+            root = Path(tmp) / "cyhoedduss-storage"
             mgr = FileStorageManager(root)
-            res1 = mgr.upload_from_path(str(sample))
-            res2 = mgr.upload_from_path(str(sample))
+            mgr.ensure_ready()
 
-            self.assertEqual(res1["name"], "catatan.txt")
-            self.assertEqual(res2["name"], "catatan_1.txt")
+            (root / "catatan.txt").write_text("Halo CYHOEDDUSS", encoding="utf-8")
+            (root / "laporan.md").write_text("# Laporan", encoding="utf-8")
 
             files = mgr.list_files()
-            self.assertEqual(len(files), 2)
-            self.assertEqual(files[0]["name"], "catatan.txt")
-
-            dl = mgr.download_to_path("1", str(dl_dir))
-            self.assertEqual((dl_dir / "catatan.txt").read_text(encoding="utf-8"), "Halo CYHOEDDUSS")
-            self.assertEqual(dl["name"], "catatan.txt")
-
-    def test_rejects_unsupported_extension_and_oversize_and_traversal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "storage"
-            mgr = FileStorageManager(root, max_file_bytes=100)
-
-            with self.assertRaises(ValidationError):
-                mgr.save_stream("malware.exe", io.BytesIO(b"abc"), content_length=3)
-
-            with self.assertRaises(ValidationError):
-                mgr.save_stream("besar.txt", io.BytesIO(b"x" * 101), content_length=101)
-
-            with self.assertRaises(ValidationError):
-                mgr.save_stream("besar_stream.txt", io.BytesIO(b"x" * 150))
+            self.assertEqual([f["name"] for f in files], ["catatan.txt", "laporan.md"])
+            self.assertEqual(mgr.resolve_file("1").name, "catatan.txt")
+            self.assertEqual(mgr.resolve_file("laporan.md").name, "laporan.md")
 
             with self.assertRaises(ValidationError):
                 mgr.resolve_file("../rahasia.txt")
 
-            self.assertEqual(MAX_STORAGE_FILE_BYTES, 50 * 1024 * 1024)
-
     def test_read_for_agent_text_zip_targz_and_image(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "storage"
+            root = Path(tmp) / "cyhoedduss-storage"
             mgr = FileStorageManager(root)
             mgr.ensure_ready()
 
@@ -92,18 +60,20 @@ class TestFileStorage(unittest.TestCase):
         self.assertEqual(proc.parse("/storage list").args, ("list",))
         self.assertEqual(proc.parse("/storage info").args, ("info",))
         self.assertEqual(proc.parse("/storage access on").args, ("access", "on"))
-        with self.assertRaises(ValidationError):
-            proc.parse("/storage upload 1")
+        self.assertEqual(proc.parse("/storage access off").args, ("access", "off"))
+        self.assertEqual(proc.parse("/storage access status").args, ("access", "status"))
 
         with self.assertRaises(ValidationError):
             proc.parse("/storage access maybe")
+        with self.assertRaises(ValidationError):
+            proc.parse("/storage upload 1")
 
     def test_agent_storage_tools_respect_user_permission(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "storage"
+            root = Path(tmp) / "cyhoedduss-storage"
             mgr = FileStorageManager(root)
             mgr.ensure_ready()
-            (root / "catatan.md").write_text("Rahasia penting", encoding="utf-8")
+            (root / "catatan.md").write_text("Dokumen kerja", encoding="utf-8")
 
             allowed = {"flag": False}
             reg = build_readonly_agent_registry(
@@ -120,58 +90,8 @@ class TestFileStorage(unittest.TestCase):
             ok_list = reg.get("list_storage_files").handler({})
             self.assertEqual(ok_list["count"], 1)
             ok_read = reg.get("read_storage_file").handler({"name": "catatan.md"})
-            self.assertEqual(ok_read, "Rahasia penting")
+            self.assertEqual(ok_read, "Dokumen kerja")
 
-    def test_web_chat_storage_upload_list_download(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "storage"
-            static_dir = Path(tmp) / "static"
-            static_dir.mkdir()
-            (static_dir / "index.html").write_text("<html>__SESSION_TOKEN__ __PROVIDER_LABEL__</html>", encoding="utf-8")
-
-            mgr = FileStorageManager(root)
-            token = "test-token-123"
-            handler = create_handler(token, static_dir, file_storage=mgr)
-
-            with LocalWebChatServer(handler, token=token) as server:
-                host, port = server.address
-                base = f"http://{host}:{port}"
-
-                req = Request(
-                    f"{base}/api/storage/upload?token={token}",
-                    data=b"hello web storage",
-                    headers={"X-Filename": "halo.txt", "Origin": base},
-                    method="POST",
-                )
-                with urlopen(req) as resp:
-                    up_data = json.loads(resp.read().decode("utf-8"))
-                self.assertTrue(up_data["ok"])
-                self.assertEqual(up_data["file"]["name"], "halo.txt")
-
-                with urlopen(f"{base}/api/storage?token={token}") as resp:
-                    list_data = json.loads(resp.read().decode("utf-8"))
-                self.assertEqual(len(list_data["files"]), 1)
-                self.assertEqual(list_data["files"][0]["name"], "halo.txt")
-
-                with urlopen(f"{base}/api/storage/download/halo.txt?token={token}") as resp:
-                    body = resp.read()
-                    disp = resp.headers.get("Content-Disposition", "")
-                self.assertEqual(body, b"hello web storage")
-                self.assertIn("attachment;", disp)
-
-
-    def test_list_upload_candidates_skips_storage_and_hidden(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "storage"
-            dl = Path(tmp) / "Download"
-            dl.mkdir()
-            (dl / "baru.txt").write_text("abc", encoding="utf-8")
-            (dl / ".rahasia.txt").write_text("hid", encoding="utf-8")
-            (dl / "skip.exe").write_text("bin", encoding="utf-8")
-            mgr = FileStorageManager(root)
-            mgr.ensure_ready()
-            cands = mgr.list_upload_candidates(search_dirs=[root, dl])
-            self.assertEqual([c["name"] for c in cands], ["baru.txt"])
 
 if __name__ == "__main__":
     unittest.main()

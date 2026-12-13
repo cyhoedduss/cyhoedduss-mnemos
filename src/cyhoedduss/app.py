@@ -1356,7 +1356,6 @@ class NexusApplication:
                 f"{self.selected_provider} · {self.selected_model}"
             ),
             suggestions=self._conversation_suggestions(),
-            file_storage=self.file_storage,
         )
         server = LocalWebChatServer(handler, token=token)
 
