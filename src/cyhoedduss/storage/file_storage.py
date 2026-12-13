@@ -31,8 +31,8 @@ ALLOWED_EXTENSIONS = (
 
 def resolve_default_storage_dir() -> Path:
     """Resolve the default Android/Termux storage directory."""
-    primary = Path("/sdcard/Download/cyhodduss")
-    lowercase = Path("/sdcard/download/cyhodduss")
+    primary = Path("/sdcard/Download/cyhoedduss-storage")
+    lowercase = Path("/sdcard/download/cyhoedduss-storage")
     if lowercase.exists() and not primary.exists():
         return lowercase
     if Path("/sdcard/download").exists() and not Path("/sdcard/Download").exists():
@@ -73,7 +73,7 @@ def _classify_kind(ext: str) -> str:
 
 
 class FileStorageManager:
-    """Manage unencrypted user files in /sdcard/Download/cyhodduss."""
+    """Manage unencrypted user files in /sdcard/Download/cyhoedduss-storage."""
 
     def __init__(
         self,

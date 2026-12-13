@@ -441,7 +441,7 @@ def build_readonly_agent_registry(
 
         registry.register(ToolSpec(
             name="list_storage_files",
-            description="Melihat daftar file yang tersimpan di folder storage cyhoedduss (/sdcard/Download/cyhodduss). Memerlukan izin `/storage access on`.",
+            description="Melihat daftar file yang tersimpan di folder storage cyhoedduss (/sdcard/Download/cyhoedduss-storage). Memerlukan izin `/storage access on`.",
             parameters={"type": "object", "properties": {}},
             handler=_list_storage_files,
         ))
