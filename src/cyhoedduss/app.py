@@ -1758,6 +1758,7 @@ class NexusApplication:
             ("/skill clear", "Lepas skill aktif"),
             ("/skill create NAMA|DESK|ISI", "Buat skill baru"),
             ("/skill pending", "Lihat usulan skill"),
+            ("/compact", "Statistik kompresi konteks"),
             ("/exit", "Keluar"),
         )
 
@@ -2575,6 +2576,24 @@ class NexusApplication:
             self.output(f"Skill '{spec.name}' berhasil disimpan.")
             return
 
+    def _show_compact_status(self):
+        from .context_compression import compress_history_context
+
+        session_id = getattr(self, "_active_conversation_id", None)
+        if not session_id or self.history_manager is None or not getattr(self.vault, "is_unlocked", False):
+            self.output("Kompresi Konteks: aktif otomatis (belum ada riwayat sesi aktif atau Vault terkunci).")
+            return
+        context = self.history_manager.get_context(session_id, limit=30)
+        res = compress_history_context(context, max_chars=12_000, keep_recent=6)
+        self.output("Statistik Kompresi Konteks Sesi Aktif:")
+        self.output(f"- Total pesan dianalisis : {res.total_messages}")
+        self.output(f"- Giliran awal diringkas : {res.summarized_count}")
+        self.output(f"- Giliran terbaru utuh   : {res.kept_recent_count}")
+        self.output(
+            f"- Ukuran konteks         : {res.original_chars} -> {res.compressed_chars} karakter "
+            f"(hemat {res.saved_percent}%)"
+        )
+
     def _chat(self, message):
         web_search_requested = self._search_pending
         self._search_pending = False
@@ -2633,34 +2652,21 @@ class NexusApplication:
                 session_id = session["id"]
                 created_session = True
             else:
+                from .context_compression import compress_history_context
+
                 context = self.history_manager.get_context(
-                    session_id, limit=20
+                    session_id, limit=30
                 )
-                transcript = []
-                remaining = 12000
-
-                for item in context:
-                    content = item["content"]
-                    if len(content) > remaining:
-                        content = content[-remaining:]
-                    if not content:
-                        continue
-
-                    label = (
-                        "Pengguna"
-                        if item["role"] == "user"
-                        else "Assistant"
-                    )
-                    transcript.append(label + ": " + content)
-                    remaining -= len(content)
-                    if remaining <= 0:
-                        break
-
-                if transcript:
+                compressed = compress_history_context(
+                    context,
+                    max_chars=12_000,
+                    keep_recent=6,
+                )
+                if compressed.rendered:
                     prompt = (
-                        "Riwayat percakapan sebelumnya:\\n"
-                        + "\\n\\n".join(transcript)
-                        + "\\n\\nPesan terbaru pengguna:\\n"
+                        "Riwayat percakapan sebelumnya:\n"
+                        + compressed.rendered
+                        + "\n\nPesan terbaru pengguna:\n"
                         + message
                     )
                     if len(prompt) > ProviderRequest.MAX_MESSAGE_LENGTH:
@@ -3721,6 +3727,8 @@ class NexusApplication:
                 self.output("Mode Agent Tool Loop dinonaktifkan.")
         elif command.name == "skill":
             self._handle_skill_command(args)
+        elif command.name == "compact":
+            self._show_compact_status()
         elif command.name == "help":
             self._help()
         elif command.name == "status":

@@ -1,0 +1,173 @@
+"""Deterministic, zero-token context compression for long chats and agent loops."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+from typing import Any, Mapping, Sequence
+
+
+def _summarize_turn_text(text: str, max_len: int = 180) -> str:
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return ""
+    if len(cleaned) <= max_len:
+        return cleaned
+    sentence_end = re.search(r"[.!?](?:\s|$)", cleaned[:max_len])
+    if sentence_end and sentence_end.end() >= 45:
+        return cleaned[:sentence_end.end()].strip()
+    return cleaned[:max_len - 3].rstrip() + "..."
+
+
+@dataclass(frozen=True)
+class CompressionResult:
+    rendered: str
+    original_chars: int
+    compressed_chars: int
+    total_messages: int
+    summarized_count: int
+    kept_recent_count: int
+
+    @property
+    def saved_percent(self) -> int:
+        if self.original_chars <= 0 or self.compressed_chars >= self.original_chars:
+            return 0
+        return round(
+            (self.original_chars - self.compressed_chars) * 100 / self.original_chars
+        )
+
+
+def compress_history_context(
+    messages: Sequence[Mapping[str, Any]],
+    *,
+    max_chars: int = 12_000,
+    keep_recent: int = 6,
+) -> CompressionResult:
+    """Compress older conversation turns while keeping the most recent turns intact."""
+    valid = [
+        {
+            "role": item.get("role", "user"),
+            "content": str(item.get("content", "")).strip(),
+        }
+        for item in messages
+        if isinstance(item, Mapping) and str(item.get("content", "")).strip()
+    ]
+    if not valid:
+        return CompressionResult("", 0, 0, 0, 0, 0)
+
+    original_chars = sum(len(item["content"]) for item in valid)
+
+    def _format_item(item: Mapping[str, str]) -> str:
+        label = "Pengguna" if item["role"] == "user" else "Assistant"
+        return f"{label}: {item['content']}"
+
+    full_blocks = [_format_item(item) for item in valid]
+    full_text = "\n\n".join(full_blocks)
+    if len(full_text) <= max_chars:
+        return CompressionResult(
+            rendered=full_text,
+            original_chars=original_chars,
+            compressed_chars=len(full_text),
+            total_messages=len(valid),
+            summarized_count=0,
+            kept_recent_count=len(valid),
+        )
+
+    keep_n = max(1, min(keep_recent, len(valid)))
+    older = valid[:-keep_n]
+    recent = valid[-keep_n:]
+
+    summary_budget = max(800, int(max_chars * 0.30)) if older else 0
+    summary_lines: list[str] = []
+    used_summary = 0
+    summarized_count = 0
+
+    for item in older:
+        label = "Pengguna" if item["role"] == "user" else "Assistant"
+        gist = _summarize_turn_text(item["content"], max_len=180)
+        if not gist:
+            continue
+        line = f"- {label}: {gist}"
+        if used_summary + len(line) + 1 > summary_budget:
+            break
+        summary_lines.append(line)
+        used_summary += len(line) + 1
+        summarized_count += 1
+
+    summary_block = ""
+    if summary_lines:
+        summary_block = "[Ringkasan Percakapan Awal]\n" + "\n".join(summary_lines)
+
+    recent_budget = max(1_000, max_chars - (len(summary_block) + 2 if summary_block else 0))
+    kept_blocks: list[str] = []
+    used_recent = 0
+    for item in reversed(recent):
+        block = _format_item(item)
+        if len(block) > recent_budget and not kept_blocks:
+            block = block[-recent_budget:]
+        if used_recent + len(block) + (2 if kept_blocks else 0) > recent_budget:
+            continue
+        kept_blocks.append(block)
+        used_recent += len(block) + (2 if kept_blocks else 0)
+
+    kept_blocks.reverse()
+    parts = [p for p in (summary_block, *kept_blocks) if p]
+    rendered = "\n\n".join(parts)
+
+    return CompressionResult(
+        rendered=rendered,
+        original_chars=original_chars,
+        compressed_chars=len(rendered),
+        total_messages=len(valid),
+        summarized_count=summarized_count,
+        kept_recent_count=len(kept_blocks),
+    )
+
+
+def compact_tool_working_message(
+    original_message: str,
+    tool_steps: Sequence[tuple[str, str, str]],
+    *,
+    max_chars: int = 24_000,
+) -> str:
+    """Keep the original user prompt and latest tool output intact while compacting older steps."""
+    if not tool_steps:
+        return original_message
+
+    def _render_step(name: str, args_json: str, result: str, compact: bool) -> str:
+        if compact:
+            gist = _summarize_turn_text(result, max_len=240)
+            return f"[Ringkasan tool sebelumnya: {name}({args_json}) -> {gist}]"
+        return (
+            f"[TOOL_CALL: {name}({args_json})]\n"
+            f"[TOOL_RESULT for {name}]:\n{result}"
+        )
+
+    full_steps = [_render_step(n, a, r, compact=False) for n, a, r in tool_steps]
+    candidate = (
+        f"{original_message}\n\n"
+        + "\n\n".join(full_steps)
+        + "\n\nGunakan hasil tool di atas untuk menjawab pengguna atau panggil tool lain jika masih diperlukan."
+    )
+    if len(candidate) <= max_chars:
+        return candidate
+
+    compacted = [
+        _render_step(n, a, r, compact=True) for n, a, r in tool_steps[:-1]
+    ]
+    compacted.append(_render_step(*tool_steps[-1], compact=False))
+    candidate = (
+        f"{original_message}\n\n"
+        + "\n\n".join(compacted)
+        + "\n\nGunakan hasil tool di atas untuk menjawab pengguna atau panggil tool lain jika masih diperlukan."
+    )
+    if len(candidate) <= max_chars:
+        return candidate
+
+    header = f"{original_message}\n\n"
+    footer = "\n\nGunakan hasil tool di atas untuk menjawab pengguna atau panggil tool lain jika masih diperlukan."
+    older_text = "\n\n".join(compacted[:-1])
+    available_for_latest = max(1_000, max_chars - len(header) - len(footer) - len(older_text) - 4)
+    latest_trimmed = compacted[-1][:available_for_latest]
+    parts = [p for p in (older_text, latest_trimmed) if p]
+    return header + "\n\n".join(parts) + footer

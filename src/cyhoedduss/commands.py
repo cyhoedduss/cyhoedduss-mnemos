@@ -16,6 +16,7 @@ class CommandProcessor:
     COMMANDS = {
         "help": None,
         "copy": None,
+        "compact": None,
         "search": {"": 0, "status": 0, "off": 0},
         "agent": {"": 0, "on": 0, "off": 0, "status": 0},
         "skill": {

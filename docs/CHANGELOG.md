@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-14 — Context Compression & Micro-Compaction (Opsi 4)
+
+- Menambahkan `src/cyhoedduss/context_compression.py` (`compress_history_context` dan `compact_tool_working_message`) untuk kompresi konteks deterministik tanpa biaya token tambahan.
+- Memperbarui `app.py::_chat` agar menjaga 6 giliran terbaru tetap utuh dan meringkas giliran awal ke `[Ringkasan Percakapan Awal]` saat ukuran riwayat melewati `12.000` karakter, serta menambahkan perintah `/compact` untuk memantau statistik penghematan.
+- Memperbarui `AgentLoopRunner` (`src/cyhoedduss/agent_loop.py`) agar pertanyaan asli pengguna dan hasil tool terbaru tidak terpotong saat terjadi multi-langkah tool calling.
+- Menambahkan `tests/test_context_compression.py` (790 passed, 3 skipped; terverifikasi langsung di Termux).
+
 ## 2026-12-13 — Reusable Skills / SKILL.md (Opsi 3)
 
 - Menambahkan `src/cyhoedduss/skills.py` (`SkillManager`) untuk mengelola panduan prosedur *reusable* (`SKILL.md` dengan frontmatter YAML) di `<config_dir>/skills/<nama>/SKILL.md`, lengkap dengan validasi slug, batas ukuran, dan antrean persetujuan kandidat (`propose`/`approve`/`reject`).

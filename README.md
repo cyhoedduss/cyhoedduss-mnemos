@@ -81,8 +81,9 @@ Pilih **`6. Bantuan`** di Menu Utama atau ketik `/help` di dalam chat untuk meli
 - **`/ingat daftar`**, **`/ingat setujui NOMOR`**, **`/ingat patch NOMOR TEKS`**, **`/ingat ekstrak`** — meninjau kandidat memori, memperbarui memori lama, atau mengekstrak fakta berbantuan AI.
 - **`/agent on`** / **`/agent off`** / **`/agent status`** — mengaktifkan, mematikan, atau mengecek mode Agent Tool Loop (beserta tool *read-only* web, memori, history, dan workspace).
 - **`/skill list`**, **`/skill create NAMA|DESK|ISI`**, **`/skill use NOMOR`**, **`/skill pending`** — mengelola SOP/skill *reusable* (`SKILL.md`).
+- **`/compact`** — memeriksa statistik kompresi konteks otomatis pada sesi aktif.
 - **`/new`** & **`/back`** — memulai sesi percakapan baru atau kembali ke Menu Utama.
 
 ## Status Verifikasi Terbaru (2026-12-13)
-- Suite pengujian lengkap: **786 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- Suite pengujian lengkap: **790 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.

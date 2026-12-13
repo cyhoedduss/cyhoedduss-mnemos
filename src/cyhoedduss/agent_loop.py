@@ -198,6 +198,9 @@ class AgentLoopRunner:
         if not tool_prompt:
             return await self.send_fn(request)
 
+        from .context_compression import compact_tool_working_message
+
+        tool_steps = []
         working_message = request.message
         system_with_tools = self._append_system(request.system_instruction, tool_prompt)
 
@@ -224,11 +227,15 @@ class AgentLoopRunner:
                     pass
 
             tool_output = await self._execute_tool(tool_name, arguments)
-            working_message = (
-                f"{working_message}\n\n"
-                f"[TOOL_CALL: {tool_name}({json.dumps(arguments, ensure_ascii=False)})]\n"
-                f"[TOOL_RESULT for {tool_name}]:\n{tool_output}\n\n"
-                "Gunakan hasil tool di atas untuk menjawab pengguna atau panggil tool lain jika masih diperlukan."
+            tool_steps.append((
+                tool_name,
+                json.dumps(arguments, ensure_ascii=False),
+                tool_output,
+            ))
+            working_message = compact_tool_working_message(
+                request.message,
+                tool_steps,
+                max_chars=24_000,
             )
 
         final_msg = (
