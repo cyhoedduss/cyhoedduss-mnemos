@@ -46,6 +46,41 @@ Status ketersediaan model dapat berubah sewaktu-waktu sesuai kebijakan masing-ma
 
        cd ~/MNEMOS && git pull
 
+## Tata Cara Penggunaan
+
+Ikuti urutan langkah berikut setelah menjalankan `cyhoedduss`:
+
+### 1. Membuat atau Membuka Vault
+1. Dari Menu Utama, pilih **`2. Vault`**.
+2. **Pengguna baru:** pilih **`2. Buat Vault`**, lalu buat passphrase (minimal 10 karakter) sebagai kunci enkripsi Vault, History, dan Smart Memory.
+3. **Pengguna lama:** pilih **`3. Buka Vault`**, lalu masukkan passphrase Anda hingga status header berubah menjadi `Vault: TERBUKA`.
+
+### 2. Memasukkan Kredensial Provider
+1. Pastikan Vault dalam keadaan terbuka (`2. Vault`).
+2. Pilih **`5. Simpan kredensial provider`**, tentukan provider target (`gemini`, `groq`, `openrouter`, `zai`, `cloudflare`, atau `aihorde`), lalu masukkan API key/token (untuk `cloudflare`, masukkan Account ID dan API token).
+3. Pilih **`7. Daftar credential`** untuk mengecek kredensial tersimpan, atau **`6. Hapus kredensial provider`** untuk menghapusnya.
+4. Provider **`powerbrain`** dan **`aihorde`** (mode anonim) dapat langsung digunakan tanpa menyimpan API key.
+
+### 3. Mengaktifkan Smart Memory
+1. Dari Menu Utama (dengan Vault terbuka), pilih **`4. Smart Memory`** → **`2. Aktifkan Smart Memory`**.
+2. Di menu yang sama tersedia **`4. Kelola memori`** (lihat/cari/hapus memori), **`5. Backup Smart Memory (Terenkripsi)`**, **`6. Restore Smart Memory (Terenkripsi)`**, dan **`7. Auto-Ekstrak AI`** (opsional, default `OFF`).
+3. Untuk mengizinkan provider membaca konteks Smart Memory saat chat, jalankan `/provider memory on` di dalam percakapan.
+
+### 4. Memilih Provider & Memulai Percakapan
+- **Lewat Menu:** pilih **`3. Provider`** untuk menentukan provider dan model aktif, lalu pilih **`1. Mulai percakapan`** (Anda dapat melanjutkan sesi tersimpan atau memulai sesi baru).
+- **Lewat Chat:** gunakan `/provider list` → `/provider select ID`, serta `/model list` → `/model select NAMA`.
+
+### 5. Opsi Bantuan & Perintah Penting
+Pilih **`6. Bantuan`** di Menu Utama atau ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
+
+- **`/help`** — menampilkan seluruh perintah yang tersedia secara terkelompok.
+- **`/status`** — memeriksa status provider, model, Vault, Smart Memory, dan antarmuka aktif.
+- **`/search`** / **`/search off`** — mengaktifkan atau menonaktifkan pencarian web *client-side* untuk giliran chat berikutnya.
+- **`/history list`**, **`/history continue NOMOR`**, **`/history search TEKS`** — melihat daftar sesi lokal, melanjutkan sesi, atau mencari pesan lintas sesi.
+- **`/project`** — mengelola konteks proyek lintas sesi (`/project create`, `/project decide`, `/project task`).
+- **`/ingat daftar`**, **`/ingat setujui NOMOR`**, **`/ingat patch NOMOR TEKS`**, **`/ingat ekstrak`** — meninjau kandidat memori, memperbarui memori lama, atau mengekstrak fakta berbantuan AI.
+- **`/new`** & **`/back`** — memulai sesi percakapan baru atau kembali ke Menu Utama.
+
 ## Status Verifikasi Terbaru (2026-12-13)
-- Suite pengujian lengkap: **774 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- Suite pengujian lengkap: **777 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.
