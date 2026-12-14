@@ -460,3 +460,121 @@ class FileStorageManager:
             )
 
         return f"File: {target.name} ({format_size(size)})"
+
+    def write_for_agent(
+        self,
+        filename: str,
+        content: str,
+        *,
+        mode: str = "overwrite",
+    ) -> dict:
+        """Create, overwrite, or append a UTF-8 text/code file in storage."""
+        if not isinstance(content, str):
+            raise ValidationError("Isi file harus berupa teks.")
+        norm_mode = (mode or "overwrite").strip().lower()
+        if norm_mode not in ("create", "overwrite", "append"):
+            raise ValidationError("Mode tulis tidak valid. Gunakan create, overwrite, atau append.")
+
+        clean_name = self.sanitize_filename(filename)
+        _, ext = _split_name_and_ext(clean_name)
+        if ext not in TEXT_CODE_EXTENSIONS:
+            raise ValidationError(
+                f"Penulisan hanya diizinkan untuk file teks/kode ({ext} tidak didukung)."
+            )
+
+        root = self.ensure_ready().resolve()
+        dest = root / clean_name
+        if dest.is_symlink():
+            raise ValidationError("Symlink tidak diizinkan di folder storage.")
+        resolved_dest = dest.resolve()
+        if resolved_dest == root or root not in resolved_dest.parents:
+            raise ValidationError("Akses file di luar folder storage ditolak.")
+
+        if norm_mode == "create" and dest.exists():
+            raise ValidationError(
+                f"File '{clean_name}' sudah ada. Gunakan mode 'overwrite' atau 'append'."
+            )
+        if dest.exists() and not dest.is_file():
+            raise ValidationError(f"Target '{clean_name}' bukan file.")
+
+        payload = content.encode("utf-8")
+        if norm_mode == "append" and dest.exists():
+            existing_bytes = dest.stat().st_size
+            if existing_bytes + len(payload) > self.max_file_bytes:
+                raise ValidationError(
+                    f"Ukuran akhir melebihi batas maksimal {format_size(self.max_file_bytes)}."
+                )
+            with dest.open("ab") as handle:
+                handle.write(payload)
+        else:
+            if len(payload) > self.max_file_bytes:
+                raise ValidationError(
+                    f"Ukuran file ({format_size(len(payload))}) melebihi batas maksimal "
+                    f"{format_size(self.max_file_bytes)}."
+                )
+            dest.write_bytes(payload)
+
+        final_size = dest.stat().st_size
+        return {
+            "name": clean_name,
+            "mode": norm_mode,
+            "size_bytes": final_size,
+            "size_human": format_size(final_size),
+            "path": str(dest),
+        }
+
+    def edit_for_agent(
+        self,
+        name_or_index: str,
+        old_text: str,
+        new_text: str,
+        *,
+        replace_all: bool = False,
+    ) -> dict:
+        """Edit an existing UTF-8 text/code file in storage by replacing target text."""
+        if not isinstance(old_text, str) or not old_text:
+            raise ValidationError("Parameter 'old_text' tidak boleh kosong.")
+        if not isinstance(new_text, str):
+            raise ValidationError("Parameter 'new_text' harus berupa teks.")
+
+        target = self.resolve_file(name_or_index)
+        _, ext = _split_name_and_ext(target.name)
+        if ext not in TEXT_CODE_EXTENSIONS:
+            raise ValidationError(
+                f"Edit hanya diizinkan untuk file teks/kode ({ext} tidak didukung)."
+            )
+
+        try:
+            current = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValidationError(f"File '{target.name}' bukan teks UTF-8 yang valid.") from exc
+
+        count = current.count(old_text)
+        if count == 0:
+            raise ValidationError(f"Teks target tidak ditemukan di '{target.name}'.")
+        if count > 1 and not replace_all:
+            raise ValidationError(
+                f"Teks target ditemukan {count} kali di '{target.name}'. "
+                "Perjelas old_text agar unik atau aktifkan replace_all."
+            )
+
+        if replace_all:
+            updated = current.replace(old_text, new_text)
+            replacements = count
+        else:
+            updated = current.replace(old_text, new_text, 1)
+            replacements = 1
+
+        payload = updated.encode("utf-8")
+        if len(payload) > self.max_file_bytes:
+            raise ValidationError(
+                f"Ukuran file hasil edit melebihi batas maksimal {format_size(self.max_file_bytes)}."
+            )
+
+        target.write_bytes(payload)
+        return {
+            "name": target.name,
+            "replacements": replacements,
+            "size_bytes": len(payload),
+            "size_human": format_size(len(payload)),
+        }

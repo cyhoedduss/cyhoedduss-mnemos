@@ -93,5 +93,58 @@ class TestFileStorage(unittest.TestCase):
             self.assertEqual(ok_read, "Dokumen kerja")
 
 
+    def test_write_and_edit_for_agent_and_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "cyhoedduss-storage"
+            mgr = FileStorageManager(root)
+            mgr.ensure_ready()
+
+            created = mgr.write_for_agent("catatan.md", "Baris 1\n", mode="create")
+            self.assertEqual(created["name"], "catatan.md")
+            with self.assertRaises(ValidationError):
+                mgr.write_for_agent("catatan.md", "Baru", mode="create")
+
+            mgr.write_for_agent("catatan.md", "Baris 2\n", mode="append")
+            self.assertEqual(mgr.read_for_agent("catatan.md"), "Baris 1\nBaris 2\n")
+
+            edited = mgr.edit_for_agent("catatan.md", "Baris 2", "Baris Dua")
+            self.assertEqual(edited["replacements"], 1)
+            self.assertIn("Baris Dua", mgr.read_for_agent("catatan.md"))
+
+            with self.assertRaises(ValidationError):
+                mgr.write_for_agent("foto.png", "not-png")
+            with self.assertRaises(ValidationError):
+                mgr.edit_for_agent("catatan.md", "TidakAda", "X")
+
+            allowed = {"flag": False}
+            reg = build_readonly_agent_registry(
+                file_storage=mgr,
+                storage_access_checker=lambda: allowed["flag"],
+            )
+            self.assertIn("belum aktif", reg.get("write_storage_file").handler({"name": "a.txt", "content": "hi"}))
+            self.assertIn("belum aktif", reg.get("edit_storage_file").handler({"name": "catatan.md", "old_text": "Baris 1", "new_text": "B1"}))
+
+            allowed["flag"] = True
+            w_res = reg.get("write_storage_file").handler({"name": "a.txt", "content": "Halo Dunia", "mode": "create"})
+            self.assertEqual(w_res["name"], "a.txt")
+            e_res = reg.get("edit_storage_file").handler({"name": "a.txt", "old_text": "Dunia", "new_text": "MNEMOS"})
+            self.assertEqual(e_res["replacements"], 1)
+            self.assertEqual(mgr.read_for_agent("a.txt"), "Halo MNEMOS")
+            mismatch = reg.get("edit_storage_file").handler({"name": "a.txt", "old_text": "Salah", "new_text": "X"})
+            self.assertIn("Teks target tidak ditemukan", mismatch)
+            self.assertIn("Halo MNEMOS", mismatch)
+
+    def test_storage_read_and_write_slash_commands(self):
+        proc = CommandProcessor()
+        self.assertEqual(proc.parse("/storage read 1").args, ("read", "1"))
+        self.assertEqual(proc.parse("/storage read catatan.md").args, ("read", "catatan.md"))
+        self.assertEqual(proc.parse("/storage write catatan.md|Halo semua").args, ("write", "catatan.md", "Halo semua"))
+
+        with self.assertRaises(ValidationError):
+            proc.parse("/storage read")
+        with self.assertRaises(ValidationError):
+            proc.parse("/storage write catatan.md")
+
+
 if __name__ == "__main__":
     unittest.main()

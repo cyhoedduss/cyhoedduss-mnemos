@@ -95,7 +95,7 @@ class CommandProcessor:
             "list": 0,
         },
         "ingat": {"": 0, "daftar": 0, "setujui": 1, "tolak": 1, "ekstrak": 0, "patch": 2},
-        "storage": {"": 0, "list": 0, "info": 0, "access": {"on": 0, "off": 0, "status": 0}},
+        "storage": {"": 0, "list": 0, "info": 0, "read": 1, "write": 1, "access": {"on": 0, "off": 0, "status": 0}},
     }
 
     MAX_INPUT_LENGTH = 4096
@@ -381,11 +381,24 @@ class CommandProcessor:
                 if len(parsed) != 1:
                     raise ValidationError(f"Gunakan /storage {sub}.")
                 return Command(name, (sub,))
+            if sub == "read":
+                target = raw[len(parsed[0]):].strip()
+                if not target:
+                    raise ValidationError("Gunakan /storage read NAMA_ATAU_NOMOR.")
+                return Command(name, ("read", target))
+            if sub == "write":
+                payload = raw[len(parsed[0]):].strip()
+                if "|" not in payload:
+                    raise ValidationError("Gunakan /storage write NAMA_FILE|ISI_TEKS.")
+                fname, content = payload.split("|", 1)
+                if not fname.strip():
+                    raise ValidationError("Nama file tidak boleh kosong.")
+                return Command(name, ("write", fname.strip(), content))
             if sub == "access":
                 if len(parsed) != 2 or parsed[1].lower() not in ("on", "off", "status"):
                     raise ValidationError("Gunakan /storage access on, off, atau status.")
                 return Command(name, ("access", parsed[1].lower()))
-            raise ValidationError("Subperintah /storage tidak dikenal. Gunakan list, info, atau access.")
+            raise ValidationError("Subperintah /storage tidak dikenal. Gunakan list, info, read, write, atau access.")
 
         if name == "provider" and args and args[0] == "memory":
             if len(args) != 2 or args[1] not in ("status", "on", "off"):

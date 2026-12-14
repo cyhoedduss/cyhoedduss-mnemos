@@ -764,10 +764,12 @@ class NexusApplication:
             self.output(f"Akses Agent ke Storage : {'ON' if access else 'OFF'}")
             self.output("")
             self.output("1. Status Akses Storage")
-            self.output("2. Aktifkan Akses Agent ke Storage")
+            self.output("2. Aktifkan Akses Agent ke Storage (Baca & Tulis)")
             self.output("3. Nonaktifkan Akses Agent ke Storage")
             self.output("4. Daftar File di Storage")
-            self.output("5. Info Folder Storage")
+            self.output("5. Baca Isi File di Storage")
+            self.output("6. Tulis / Buat File di Storage")
+            self.output("7. Info Folder Storage")
             self.output("0. Kembali")
 
             try:
@@ -796,6 +798,22 @@ class NexusApplication:
                     self.handle_line("/storage list")
                     self._pause_menu_result()
                 elif choice == "5":
+                    self._refresh_menu_screen()
+                    self.handle_line("/storage list")
+                    target = self.input_fn("Nama atau nomor file > ").strip()
+                    if target:
+                        self._refresh_menu_screen()
+                        self.handle_line(f"/storage read {target}")
+                        self._pause_menu_result()
+                elif choice == "6":
+                    self._refresh_menu_screen()
+                    fname = self.input_fn("Nama file (misal catatan.md) > ").strip()
+                    if fname:
+                        content = self.input_fn("Isi teks > ")
+                        self._refresh_menu_screen()
+                        self.handle_line(f"/storage write {fname}|{content}")
+                        self._pause_menu_result()
+                elif choice == "7":
                     self._refresh_menu_screen()
                     self.handle_line("/storage info")
                     self._pause_menu_result()
@@ -2574,8 +2592,10 @@ class NexusApplication:
             ("/schedule resume NOMOR", "Aktifkan kembali jadwal"),
             ("/schedule delete NOMOR", "Hapus tugas terjadwal"),
             ("/storage list", "Daftar file di folder kerja storage"),
+            ("/storage read NAMA|NOMOR", "Baca isi file di folder kerja storage"),
+            ("/storage write NAMA|ISI", "Buat atau timpa file teks di storage"),
             ("/storage info", "Status folder kerja storage"),
-            ("/storage access on|off|status", "Atur izin baca storage untuk Agent"),
+            ("/storage access on|off|status", "Atur izin baca & tulis storage untuk Agent"),
             ("/ui plain", "Ganti ke antarmuka teks biasa"),
             ("/ui curses", "Ganti ke antarmuka terminal penuh"),
             ("/ui web", "Ganti ke antarmuka Web Chat"),
@@ -3566,22 +3586,36 @@ class NexusApplication:
             for item in files:
                 self.output(f"  {item['index']}. {item['name']} ({item['size_human']}, {item['kind']})")
             return
+        if sub == "read":
+            target = args[1]
+            content = self.file_storage.read_for_agent(target)
+            self.output(content)
+            return
+        if sub == "write":
+            fname, content = args[1], args[2]
+            res = self.file_storage.write_for_agent(fname, content, mode="overwrite")
+            self.output(f"File '{res['name']}' disimpan ke storage ({res['size_human']}).")
+            return
         if sub == "info":
             ready = self.file_storage.try_ensure_ready()
             access = bool(self.config.get("storage_agent_access"))
             self.output(f"Lokasi folder kerja: {self.file_storage.root_dir}")
             self.output(f"Status folder: {'Siap' if ready else 'Tidak dapat diakses'}")
-            self.output(f"Izin baca Agent: {'ON' if access else 'OFF'}")
+            self.output(f"Izin baca & tulis Agent: {'ON' if access else 'OFF'}")
+            self.output(
+                "Tool Agent storage: list_storage_files, read_storage_file, "
+                "write_storage_file, edit_storage_file"
+            )
             return
         if sub == "access":
             mode = args[1]
             if mode == "status":
                 access = bool(self.config.get("storage_agent_access"))
-                self.output(f"Izin baca storage oleh Agent: {'ON' if access else 'OFF'}")
+                self.output(f"Izin baca & tulis storage oleh Agent: {'ON' if access else 'OFF'}")
                 return
             enabled = mode == "on"
             self.config.update(storage_agent_access=enabled)
-            self.output(f"Izin baca storage oleh Agent: {'ON' if enabled else 'OFF'}")
+            self.output(f"Izin baca & tulis storage oleh Agent: {'ON' if enabled else 'OFF'}")
             return
 
     def _handle_schedule_command(self, args):

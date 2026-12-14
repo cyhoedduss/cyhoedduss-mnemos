@@ -456,4 +456,85 @@ def build_readonly_agent_registry(
             handler=_read_storage_file,
         ))
 
+        def _write_storage_file(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return (
+                    "Izin akses storage oleh Agent belum aktif. "
+                    "Aktifkan terlebih dahulu dengan perintah `/storage access on`."
+                )
+            name = str(args.get("name") or args.get("filename") or "").strip()
+            if not name:
+                return "Parameter 'name' wajib diisi."
+            content = args.get("content")
+            if not isinstance(content, str):
+                return "Parameter 'content' wajib berupa teks."
+            mode = str(args.get("mode") or "overwrite").strip().lower()
+            return file_storage.write_for_agent(name, content, mode=mode)
+
+        def _edit_storage_file(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return (
+                    "Izin akses storage oleh Agent belum aktif. "
+                    "Aktifkan terlebih dahulu dengan perintah `/storage access on`."
+                )
+            target = str(args.get("name") or args.get("target") or "").strip()
+            if not target:
+                return "Parameter 'name' wajib diisi (nama file atau nomor urut)."
+            old_text = args.get("old_text")
+            new_text = args.get("new_text")
+            if not isinstance(old_text, str) or not old_text:
+                return "Parameter 'old_text' wajib diisi dan tidak boleh kosong."
+            if not isinstance(new_text, str):
+                return "Parameter 'new_text' wajib berupa teks."
+            replace_all = bool(args.get("replace_all", False))
+            try:
+                return file_storage.edit_for_agent(
+                    target,
+                    old_text,
+                    new_text,
+                    replace_all=replace_all,
+                )
+            except Exception as exc:
+                msg = str(exc)
+                if "Teks target tidak ditemukan" in msg:
+                    try:
+                        preview = file_storage.read_for_agent(target, max_chars=2500)
+                        return (
+                            f"{msg} Gunakan isi persis berikut untuk memanggil "
+                            f"edit_storage_file lagi (atau write_storage_file):\n\n{preview}"
+                        )
+                    except Exception:
+                        pass
+                raise
+
+        registry.register(ToolSpec(
+            name="write_storage_file",
+            description="Membuat, menimpa, atau menambah isi file teks/kode di folder storage cyhoedduss (/sdcard/Download/cyhoedduss-storage). Memerlukan izin `/storage access on`.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Nama file dengan ekstensi teks/kode (misal catatan.md, script.py)."},
+                    "content": {"type": "string", "description": "Isi teks UTF-8 yang akan ditulis."},
+                    "mode": {"type": "string", "enum": ["create", "overwrite", "append"], "description": "Mode penulisan: create, overwrite (default), atau append."},
+                },
+                "required": ["name", "content"],
+            },
+            handler=_write_storage_file,
+        ))
+        registry.register(ToolSpec(
+            name="edit_storage_file",
+            description="Mengedit bagian teks tertentu (old_text -> new_text) pada file teks/kode yang sudah ada di folder storage cyhoedduss. Panggil read_storage_file terlebih dahulu agar old_text persis sama dengan isi file. Memerlukan izin `/storage access on`.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Nama file persis atau nomor urut dari list_storage_files."},
+                    "old_text": {"type": "string", "description": "Teks lama persis yang akan diganti."},
+                    "new_text": {"type": "string", "description": "Teks baru pengganti."},
+                    "replace_all": {"type": "boolean", "description": "True untuk mengganti semua kemunculan old_text."},
+                },
+                "required": ["name", "old_text", "new_text"],
+            },
+            handler=_edit_storage_file,
+        ))
+
     return registry
