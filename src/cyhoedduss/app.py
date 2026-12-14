@@ -177,7 +177,7 @@ class NexusApplication:
         self._search_pending = False
         self._agent_enabled = False
         from .skills import SkillManager
-        self.skill_manager = SkillManager(self.config.path.parent / "skills")
+        self.skill_manager = SkillManager(self.config.path.parent / "skills", include_builtins=True)
         self._active_skill_name = None
         self._last_skill_list = []
         self._last_skill_pending = []
@@ -3385,7 +3385,8 @@ class NexusApplication:
             self.output("Daftar Skill:")
             for idx, s in enumerate(skills, 1):
                 mark = " (aktif)" if s.name == self._active_skill_name else ""
-                self.output(f"[{idx}] {s.name}{mark} — {s.description}")
+                tag = " [bawaan]" if getattr(s, "builtin", False) else ""
+                self.output(f"[{idx}] {s.name}{tag}{mark} — {s.description}")
             return
 
         if sub == "clear":

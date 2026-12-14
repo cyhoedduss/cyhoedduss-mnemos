@@ -130,3 +130,33 @@ def test_skill_commands_and_agent_progressive_disclosure(tmp_path=None):
     assert any("catatan-rilis" in line for line in output)
     app.handle_line("/skill approve 1")
     assert app.skill_manager.get("catatan-rilis").body == "Tulis poin perubahan."
+
+
+def test_builtin_skills_present_and_readonly(tmp_path=None):
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as td:
+            return test_builtin_skills_present_and_readonly(Path(td))
+
+    sm = SkillManager(tmp_path / "skills", include_builtins=True)
+    names = [s.name for s in sm.list_skills()]
+    for expected in (
+        "riset-web-terverifikasi",
+        "tinjau-kode-dan-bug",
+        "ringkas-dokumen-storage",
+        "susun-rencana-harian",
+        "buat-draf-pesan-profesional",
+    ):
+        assert expected in names
+        spec = sm.get(expected)
+        assert spec.builtin is True
+
+    for fn in (
+        lambda: sm.create("riset-web-terverifikasi", "ubah", "ubah", overwrite=True),
+        lambda: sm.propose("tinjau-kode-dan-bug", "ubah", "ubah"),
+        lambda: sm.delete("susun-rencana-harian"),
+    ):
+        try:
+            fn()
+            assert False, "Skill bawaan seharusnya tidak bisa diubah atau dihapus"
+        except ValidationError:
+            pass

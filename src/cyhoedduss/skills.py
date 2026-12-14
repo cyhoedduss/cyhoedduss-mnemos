@@ -15,6 +15,55 @@ MAX_SKILL_BODY_CHARS = 8_000
 MAX_SKILL_DESC_CHARS = 240
 
 
+BUILTIN_SKILLS: tuple[tuple[str, str, str], ...] = (
+    (
+        "riset-web-terverifikasi",
+        "Riset topik terkini lewat web search dan verifikasi langsung isi sumber.",
+        (
+            "1. Gunakan tool 'web_search' dengan kueri spesifik dan bahasa yang sesuai topik.\n"
+            "2. Buka halaman sumber utama menggunakan 'read_url' sebelum mengutip angka, tanggal, atau klaim penting.\n"
+            "3. Sajikan ringkasan yang padat, sebutkan sumbernya, dan nyatakan jelas jika ada fakta yang belum terverifikasi."
+        ),
+    ),
+    (
+        "tinjau-kode-dan-bug",
+        "Analisis kode untuk menemukan bug, edge case, dan risiko keamanan.",
+        (
+            "1. Baca konteks kode terlebih dahulu ('read_workspace_file' atau 'read_storage_file' bila file ada).\n"
+            "2. Periksa alur error, validasi input, path traversal, dan potensi regresi.\n"
+            "3. Jelaskan akar masalah secara ringkas lalu berikan perbaikan paling minimal dan aman."
+        ),
+    ),
+    (
+        "ringkas-dokumen-storage",
+        "Baca dan rangkum file kerja dari folder cyhoedduss-storage secara terstruktur.",
+        (
+            "1. Periksa daftar file dengan 'list_storage_files' bila nama file belum pasti.\n"
+            "2. Baca isi file relevan menggunakan 'read_storage_file'.\n"
+            "3. Rangkum poin utama, angka/tanggal penting, serta daftar tindak lanjut secara jelas."
+        ),
+    ),
+    (
+        "susun-rencana-harian",
+        "Susun prioritas tugas, jadwal harian, dan langkah kerja yang realistis.",
+        (
+            "1. Kelompokkan tugas berdasarkan urgensi dan ketergantungan.\n"
+            "2. Buat langkah konkret yang bisa langsung dikerjakan beserta estimasi waktunya.\n"
+            "3. Sesuaikan dengan proyek aktif atau jadwal yang sudah ada bila relevan."
+        ),
+    ),
+    (
+        "buat-draf-pesan-profesional",
+        "Tulis satu draf pesan, email, atau laporan singkat siap kirim.",
+        (
+            "1. Pahami tujuan pesan, penerima, dan nada yang diminta (formal atau santai).\n"
+            "2. Hasilkan satu draf terbaik yang langsung siap pakai tanpa basa-basi pembuka.\n"
+            "3. Pastikan inti pesan jelas di awal dan ajakan tindak lanjutnya spesifik."
+        ),
+    ),
+)
+
+
 def _validate_slug(name: str) -> str:
     if not isinstance(name, str):
         raise ValidationError("Nama skill harus berupa teks.")
@@ -41,6 +90,7 @@ class SkillSpec:
     description: str
     body: str
     path: Path
+    builtin: bool = False
 
 
 @dataclass(frozen=True)
@@ -51,11 +101,24 @@ class SkillCandidate:
     body: str
 
 
-class SkillManager:
-    """Manages local SKILL.md files and pending AI-proposed skill candidates."""
+_BUILTIN_SKILL_MAP: dict[str, SkillSpec] = {
+    name: SkillSpec(
+        name=name,
+        description=description,
+        body=body,
+        path=Path(f"<builtin:{name}>"),
+        builtin=True,
+    )
+    for name, description, body in BUILTIN_SKILLS
+}
 
-    def __init__(self, skills_dir: Path | str):
+
+class SkillManager:
+    """Manages local SKILL.md files, read-only built-in skills, and pending AI proposals."""
+
+    def __init__(self, skills_dir: Path | str, *, include_builtins: bool = False):
         self.skills_dir = Path(skills_dir).resolve()
+        self.include_builtins = bool(include_builtins)
         self._pending: dict[str, SkillCandidate] = {}
 
     def _skill_file(self, name: str) -> Path:
@@ -92,6 +155,7 @@ class SkillManager:
             description=description or "(Tanpa deskripsi)",
             body=body,
             path=path,
+            builtin=False,
         )
 
     @staticmethod
@@ -107,6 +171,8 @@ class SkillManager:
 
     def create(self, name: str, description: str, body: str, *, overwrite: bool = False) -> SkillSpec:
         slug = _validate_slug(name)
+        if slug in _BUILTIN_SKILL_MAP:
+            raise ValidationError(f"Skill bawaan '{slug}' tidak dapat diubah atau ditimpa.")
         desc = _validate_text(description, "Deskripsi skill", MAX_SKILL_DESC_CHARS)
         content = _validate_text(body, "Isi skill", MAX_SKILL_BODY_CHARS)
         target = self._skill_file(slug)
@@ -114,34 +180,43 @@ class SkillManager:
             raise ValidationError(f"Skill '{slug}' sudah ada.")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(self._render_skill_md(slug, desc, content), encoding="utf-8")
-        return SkillSpec(name=slug, description=desc, body=content, path=target)
+        return SkillSpec(name=slug, description=desc, body=content, path=target, builtin=False)
 
     def list_skills(self) -> tuple[SkillSpec, ...]:
-        if not self.skills_dir.is_dir():
-            return ()
         items: list[SkillSpec] = []
-        for entry in sorted(self.skills_dir.iterdir()):
-            if not entry.is_dir():
-                continue
-            skill_md = entry / "SKILL.md"
-            if not skill_md.is_file():
-                continue
-            try:
-                raw = skill_md.read_text(encoding="utf-8")
-                items.append(self._parse_skill_md(raw, entry.name, skill_md))
-            except Exception:
-                continue
+        if self.skills_dir.is_dir():
+            for entry in sorted(self.skills_dir.iterdir()):
+                if not entry.is_dir():
+                    continue
+                if entry.name in _BUILTIN_SKILL_MAP:
+                    continue
+                skill_md = entry / "SKILL.md"
+                if not skill_md.is_file():
+                    continue
+                try:
+                    raw = skill_md.read_text(encoding="utf-8")
+                    items.append(self._parse_skill_md(raw, entry.name, skill_md))
+                except Exception:
+                    continue
+        if self.include_builtins:
+            items.extend(_BUILTIN_SKILL_MAP.values())
         return tuple(items)
 
     def get(self, name: str) -> SkillSpec:
-        target = self._skill_file(name)
+        slug = _validate_slug(name)
+        if self.include_builtins and slug in _BUILTIN_SKILL_MAP:
+            return _BUILTIN_SKILL_MAP[slug]
+        target = self._skill_file(slug)
         if not target.is_file():
             raise ValidationError(f"Skill '{name}' tidak ditemukan.")
         raw = target.read_text(encoding="utf-8")
         return self._parse_skill_md(raw, target.parent.name, target)
 
     def delete(self, name: str) -> bool:
-        target = self._skill_file(name)
+        slug = _validate_slug(name)
+        if slug in _BUILTIN_SKILL_MAP:
+            raise ValidationError(f"Skill bawaan '{slug}' tidak dapat dihapus.")
+        target = self._skill_file(slug)
         if not target.is_file():
             raise ValidationError(f"Skill '{name}' tidak ditemukan.")
         target.unlink()
@@ -153,6 +228,8 @@ class SkillManager:
 
     def propose(self, name: str, description: str, body: str) -> SkillCandidate:
         slug = _validate_slug(name)
+        if slug in _BUILTIN_SKILL_MAP:
+            raise ValidationError(f"Skill bawaan '{slug}' tidak dapat diubah atau diusulkan ulang.")
         desc = _validate_text(description, "Deskripsi skill", MAX_SKILL_DESC_CHARS)
         content = _validate_text(body, "Isi skill", MAX_SKILL_BODY_CHARS)
         cid = f"skc_{uuid4().hex[:12]}"
