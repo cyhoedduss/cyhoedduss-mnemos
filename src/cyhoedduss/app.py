@@ -2073,6 +2073,18 @@ class NexusApplication:
                     replayed = self._replay_active_session_messages(ui=ui)
                     if not replayed:
                         ui.write("Belum ada pesan di sesi ini.")
+                elif action == "rename_session":
+                    sid = payload.get("session_id")
+                    title = payload.get("title")
+                    if not isinstance(sid, str) or not sid.strip():
+                        raise ValueError("session_id tidak valid.")
+                    if not isinstance(title, str) or not title.strip():
+                        raise ValueError("Judul sesi tidak boleh kosong.")
+                    if getattr(self, "session_manager", None) is None:
+                        raise ValueError("Manajer sesi tidak tersedia.")
+                    updated = self.session_manager.rename(sid.strip(), title.strip())
+                    if not updated:
+                        raise ValueError("Sesi tidak ditemukan.")
                 elif action == "select_provider":
                     pid = payload.get("provider")
                     if not isinstance(pid, str) or not pid.strip():

@@ -475,26 +475,98 @@
                 sessionList.appendChild(empty);
             } else {
                 sessions.forEach(item => {
-                    const btn = document.createElement("button");
-                    btn.type = "button";
-                    btn.className = "session-item" + (item.active ? " active" : "");
+                    const row = document.createElement("div");
+                    row.className = "session-row" + (item.active ? " active" : "");
 
-                    const title = document.createElement("span");
-                    title.className = "session-title";
-                    title.textContent = item.title || "Sesi";
-                    btn.appendChild(title);
+                    const renderNormalRow = () => {
+                        row.replaceChildren();
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "session-item";
 
-                    if (item.active) {
-                        const dot = document.createElement("span");
-                        dot.className = "session-dot";
-                        btn.appendChild(dot);
-                    }
+                        const title = document.createElement("span");
+                        title.className = "session-title";
+                        title.textContent = item.title || "Sesi";
+                        btn.appendChild(title);
 
-                    btn.addEventListener("click", async () => {
-                        await runAction({ action: "select_session", session_id: item.id });
-                        closeSidebar();
-                    });
-                    sessionList.appendChild(btn);
+                        if (item.active) {
+                            const dot = document.createElement("span");
+                            dot.className = "session-dot";
+                            btn.appendChild(dot);
+                        }
+
+                        btn.addEventListener("click", async () => {
+                            await runAction({ action: "select_session", session_id: item.id });
+                            closeSidebar();
+                        });
+
+                        const editBtn = document.createElement("button");
+                        editBtn.type = "button";
+                        editBtn.className = "session-edit-btn";
+                        editBtn.title = "Ubah nama sesi";
+                        editBtn.setAttribute("aria-label", "Ubah nama sesi");
+                        editBtn.textContent = "✎";
+                        editBtn.addEventListener("click", (ev) => {
+                            ev.stopPropagation();
+                            renderRenameRow();
+                        });
+
+                        row.appendChild(btn);
+                        row.appendChild(editBtn);
+                    };
+
+                    const renderRenameRow = () => {
+                        row.replaceChildren();
+                        const renameForm = document.createElement("form");
+                        renameForm.className = "session-rename-form";
+
+                        const renameInput = document.createElement("input");
+                        renameInput.type = "text";
+                        renameInput.className = "session-rename-input";
+                        renameInput.value = item.title || "";
+                        renameInput.setAttribute("aria-label", "Judul sesi baru");
+
+                        const saveBtn = document.createElement("button");
+                        saveBtn.type = "submit";
+                        saveBtn.className = "session-rename-btn";
+                        saveBtn.title = "Simpan";
+                        saveBtn.textContent = "✓";
+
+                        const cancelBtn = document.createElement("button");
+                        cancelBtn.type = "button";
+                        cancelBtn.className = "session-rename-btn";
+                        cancelBtn.title = "Batal";
+                        cancelBtn.textContent = "✕";
+                        cancelBtn.addEventListener("click", renderNormalRow);
+
+                        renameInput.addEventListener("keydown", (ev) => {
+                            if (ev.key === "Escape") {
+                                ev.preventDefault();
+                                renderNormalRow();
+                            }
+                        });
+
+                        renameForm.addEventListener("submit", async (ev) => {
+                            ev.preventDefault();
+                            const newTitle = renameInput.value.trim();
+                            if (!newTitle) return;
+                            await runAction({
+                                action: "rename_session",
+                                session_id: item.id,
+                                title: newTitle,
+                            });
+                        });
+
+                        renameForm.appendChild(renameInput);
+                        renameForm.appendChild(saveBtn);
+                        renameForm.appendChild(cancelBtn);
+                        row.appendChild(renameForm);
+                        renameInput.focus();
+                        renameInput.select();
+                    };
+
+                    renderNormalRow();
+                    sessionList.appendChild(row);
                 });
             }
         }

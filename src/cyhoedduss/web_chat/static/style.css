@@ -255,13 +255,26 @@ select {
     gap: 6px;
 }
 
+.session-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.session-row.active {
+    background: #1F170A;
+    border: 1px solid var(--bronze-border);
+    border-radius: 10px;
+}
+
 .session-item {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 9px 11px;
+    padding: 9px 10px;
     border: 1px solid transparent;
     border-radius: 10px;
     background: transparent;
@@ -271,13 +284,51 @@ select {
     cursor: pointer;
 }
 
-.session-item:hover {
+.session-row:not(.active) .session-item:hover {
     background: #171410;
 }
 
-.session-item.active {
-    background: #1F170A;
+.session-edit-btn,
+.session-rename-btn {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.session-edit-btn:hover,
+.session-rename-btn:hover {
+    color: var(--gold);
     border-color: var(--bronze-border);
+    background: #171410;
+}
+
+.session-rename-form {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 4px;
+}
+
+.session-rename-input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--bronze);
+    border-radius: 8px;
+    background: #141210;
+    color: var(--text);
+    font-size: 13px;
+    outline: 0;
 }
 
 .session-title {
