@@ -510,19 +510,25 @@ class NexusApplication:
             f"Storage      : {self._paint(storage_label, MINT if storage_label == 'ON' else off_color)}"
         )
         self.output("")
-        self.output("1. Mulai percakapan")
-        self.output("2. Vault")
-        self.output("3. Provider")
-        self.output("4. Smart Memory")
-        self.output("5. Status sistem")
-        self.output("6. Bantuan")
-        self.output("7. Antarmuka Percakapan")
-        self.output("8. Riwayat & Sesi (History)")
-        self.output("9. Agent & Web Search")
-        self.output("10. Storage")
-        self.output("11. Project & Persona")
-        self.output("12. Skill & Schedule")
-        self.output("0. Keluar")
+        self.output(self._paint("[Percakapan & Sesi]", AMBER_GOLD))
+        self.output(" 1. Mulai percakapan")
+        self.output(" 2. Riwayat & Sesi (History)")
+        self.output(" 3. Antarmuka Percakapan")
+        self.output("")
+        self.output(self._paint("[Model, Memori & Alat]", AMBER_GOLD))
+        self.output(" 4. Provider")
+        self.output(" 5. Smart Memory")
+        self.output(" 6. Agent & Web Search")
+        self.output(" 7. Storage")
+        self.output(" 8. Project & Persona")
+        self.output(" 9. Skill & Schedule")
+        self.output("")
+        self.output(self._paint("[Keamanan & Sistem]", AMBER_GOLD))
+        self.output("10. Vault")
+        self.output("11. Status Sistem")
+        self.output("12. Bantuan")
+        self.output(" 0. Keluar")
+        self.output("")
 
     def _replay_active_session_messages(self, *, ui=None, limit=20):
         conv_id = getattr(self, "_active_conversation_id", None)
@@ -4860,7 +4866,7 @@ class NexusApplication:
                 self.render_header()
                 self._show_main_menu()
                 try:
-                    prompt = f"{AMBER_GOLD}Pilihan > " if self.color else "Pilihan > "
+                    prompt = f"{AMBER_GOLD}Pilihan [0-12] > " if self.color else "Pilihan [0-12] > "
                     try:
                         choice = self.input_fn(prompt).strip()
                     finally:
@@ -4875,32 +4881,32 @@ class NexusApplication:
                     if choice == "1":
                         self._conversation()
                     elif choice == "2":
-                        self._clear_screen()
-                        self._menu_vault()
+                        self._menu_history()
                     elif choice == "3":
+                        self._menu_conversation_ui()
+                    elif choice == "4":
                         self._clear_screen()
                         self._menu_provider()
-                    elif choice == "4":
-                        self._menu_smart_memory()
                     elif choice == "5":
+                        self._menu_smart_memory()
+                    elif choice == "6":
+                        self._menu_agent_and_search()
+                    elif choice == "7":
+                        self._menu_storage()
+                    elif choice == "8":
+                        self._menu_project_and_persona()
+                    elif choice == "9":
+                        self._menu_skill_and_schedule()
+                    elif choice == "10":
+                        self._clear_screen()
+                        self._menu_vault()
+                    elif choice == "11":
                         self._refresh_menu_screen()
                         self._status()
                         self._pause_menu_result()
-                    elif choice == "6":
+                    elif choice == "12":
                         self._clear_screen()
                         self._help_menu()
-                    elif choice == "7":
-                        self._menu_conversation_ui()
-                    elif choice == "8":
-                        self._menu_history()
-                    elif choice == "9":
-                        self._menu_agent_and_search()
-                    elif choice == "10":
-                        self._menu_storage()
-                    elif choice == "11":
-                        self._menu_project_and_persona()
-                    elif choice == "12":
-                        self._menu_skill_and_schedule()
                     elif choice == "0":
                         self.running = False
                     elif choice.startswith("/"):

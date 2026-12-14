@@ -1,4 +1,4 @@
-# CYHOEDDUSS NEXUS
+# CYHOEDDUSS-MNEMOS
 **Intelligent & Secure AI Provider Gateway**
 
 CYHOEDDUSS bukan AI. CYHOEDDUSS adalah jembatan aman antara pengguna dan berbagai AI provider melalui Termux dengan pilihan antarmuka terminal, browser lokal, maupun Telegram Bot.

@@ -52,14 +52,22 @@ class SetupFlowTests(unittest.TestCase):
             for expected in (
                 "Agent        :",
                 "Storage      :",
-                "1. Mulai percakapan",
-                "7. Antarmuka Percakapan",
-                "8. Riwayat & Sesi (History)",
-                "9. Agent & Web Search",
-                "10. Storage",
-                "11. Project & Persona",
-                "12. Skill & Schedule",
-                "0. Keluar",
+                "[Percakapan & Sesi]",
+                " 1. Mulai percakapan",
+                " 2. Riwayat & Sesi (History)",
+                " 3. Antarmuka Percakapan",
+                "[Model, Memori & Alat]",
+                " 4. Provider",
+                " 5. Smart Memory",
+                " 6. Agent & Web Search",
+                " 7. Storage",
+                " 8. Project & Persona",
+                " 9. Skill & Schedule",
+                "[Keamanan & Sistem]",
+                "10. Vault",
+                "11. Status Sistem",
+                "12. Bantuan",
+                " 0. Keluar",
             ):
                 self.assertIn(expected, rendered)
 
@@ -75,7 +83,7 @@ class SetupFlowTests(unittest.TestCase):
 
     def test_menu_agent_and_search_toggles_agent_default(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            app, output = _make_app(tmp_dir, inputs=["9", "2", "", "0", "0"])
+            app, output = _make_app(tmp_dir, inputs=["6", "2", "", "0", "0"])
             app.run()
             self.assertTrue(app._agent_enabled)
             self.assertTrue(app.config.get("agent_default_enabled"))
@@ -134,7 +142,7 @@ class SetupFlowTests(unittest.TestCase):
             app.run_cli(setup=True)
             rendered = "\n".join(output)
             self.assertIn("1. Buka Vault", rendered)
-            self.assertIn("8. Riwayat & Sesi (History)", rendered)
+            self.assertIn(" 2. Riwayat & Sesi (History)", rendered)
 
     def test_main_cli_arg_routing(self):
         with patch("cyhoedduss.app.NexusApplication") as cls:

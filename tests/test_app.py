@@ -436,14 +436,22 @@ def test_main_menu_contains_numbered_options(tmp_path):
     app._show_main_menu()
     rendered = "\\n".join(output)
     for item in (
-        "1. Mulai percakapan",
-        "2. Vault",
-        "3. Provider",
-        "4. Smart Memory",
-        "5. Status sistem",
-        "6. Bantuan",
-        "7. Antarmuka Percakapan",
-        "0. Keluar",
+        "[Percakapan & Sesi]",
+        " 1. Mulai percakapan",
+        " 2. Riwayat & Sesi (History)",
+        " 3. Antarmuka Percakapan",
+        "[Model, Memori & Alat]",
+        " 4. Provider",
+        " 5. Smart Memory",
+        " 6. Agent & Web Search",
+        " 7. Storage",
+        " 8. Project & Persona",
+        " 9. Skill & Schedule",
+        "[Keamanan & Sistem]",
+        "10. Vault",
+        "11. Status Sistem",
+        "12. Bantuan",
+        " 0. Keluar",
     ):
         assert item in rendered
 
@@ -671,7 +679,7 @@ def test_groq_chat_rejects_unverified_legacy_model(tmp_path):
 def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("6", "6", "", "/back", "0"),
+        lines=("12", "6", "", "/back", "0"),
     )
     app.run()
     rendered = "\n".join(output)
@@ -686,7 +694,7 @@ def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
 def test_help_menu_executes_history_list_command(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("6", "17", "", "/back", "0"),
+        lines=("12", "17", "", "/back", "0"),
     )
 
     app.run()
@@ -707,7 +715,7 @@ def test_help_menu_exit_command_stops_application(tmp_path):
 def test_vault_menu_stays_open_until_back_selection(tmp_path):
     app, output = make_app(
         tmp_path,
-        lines=("2", "1", "", "7", "", "0", "0"),
+        lines=("10", "1", "", "7", "", "0", "0"),
     )
     app.vault.is_unlocked = True
     app.vault.state.value = "UNLOCKED"
