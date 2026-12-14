@@ -14,7 +14,7 @@ echo "=========================================="
 if command -v pkg >/dev/null 2>&1; then
     echo "[1/4] Memperbarui paket Termux..."
     pkg update -y
-    pkg install -y python git openssl libffi clang
+    pkg install -y python python-cryptography git
 else
     echo "[1/4] Melewati pkg (bukan Termux), memeriksa python3 & git..."
     command -v python3 >/dev/null 2>&1 || { echo "Error: python3 tidak ditemukan."; exit 1; }
@@ -33,10 +33,10 @@ fi
 echo "[3/4] Menyiapkan virtual environment & dependensi..."
 PY_BIN="$(command -v python3 || command -v python)"
 if [ ! -d "$VENV_DIR" ]; then
-    "$PY_BIN" -m venv "$VENV_DIR"
+    "$PY_BIN" -m venv --system-site-packages "$VENV_DIR"
 fi
 "$VENV_DIR/bin/python" -m pip install --upgrade pip setuptools wheel
-"$VENV_DIR/bin/pip" install -e "$INSTALL_DIR"
+"$VENV_DIR/bin/pip" install --retries 5 --timeout 60 -e "$INSTALL_DIR"
 
 echo "[4/4] Memasang launcher ke $PREFIX_BIN/cyhoedduss..."
 mkdir -p "$PREFIX_BIN"
