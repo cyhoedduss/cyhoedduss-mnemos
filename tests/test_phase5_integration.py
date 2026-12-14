@@ -146,7 +146,7 @@ def test_persona_permission_is_checked_again_after_provider_switch(tmp_path):
 
     second_session_id = app._active_conversation_id
     assert second_session_id is not None
-    assert second_session_id != first_session_id
+    assert second_session_id == first_session_id
 
     # Persona global tetap sama meskipun provider berubah.
     assert persona_manager.active().id == SYSTEM_PERSONA_ID
@@ -157,7 +157,7 @@ def test_persona_permission_is_checked_again_after_provider_switch(tmp_path):
         ).fetchall()
 
     assert (first_session_id, "echo") in sessions
-    assert (second_session_id, "alternate") in sessions
+    assert len(sessions) == 1
 
 
 def test_history_resume_reapplies_system_persona(tmp_path):

@@ -16,6 +16,7 @@ DEFAULTS = {
     "conversation_ui": "web",
     "telegram_allowed_user_id": None,
     "smart_memory_ai_extract": False,
+    "global_smart_memory": False,
     "setup_completed": False,
     "agent_default_enabled": False,
     "smart_memory_providers": [],
@@ -182,6 +183,9 @@ class ConfigManager:
 
         if not isinstance(result["agent_default_enabled"], bool):
             raise ConfigError("Invalid agent_default_enabled setting.")
+
+        if not isinstance(result["global_smart_memory"], bool):
+            raise ConfigError("Invalid smart_memory_enabled setting.")
 
         providers_mem = result["smart_memory_providers"]
         if not isinstance(providers_mem, list) or any(

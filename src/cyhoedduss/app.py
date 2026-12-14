@@ -520,6 +520,65 @@ class NexusApplication:
         self.output("12. Skill & Schedule")
         self.output("0. Keluar")
 
+    def _replay_active_session_messages(self, *, ui=None, limit=20):
+        conv_id = getattr(self, "_active_conversation_id", None)
+        if not conv_id:
+            return False
+        if (
+            getattr(self, "history_manager", None) is None
+            or not getattr(getattr(self, "vault", None), "is_unlocked", False)
+            or getattr(self, "history_status", None) != "active"
+        ):
+            return False
+
+        try:
+            messages = self.history_manager.get_messages(conv_id)
+        except Exception:
+            return False
+
+        if not messages:
+            return False
+
+        recent = messages[-limit:] if limit and len(messages) > limit else messages
+        if ui is not None and hasattr(ui, "write_user"):
+            for item in recent:
+                content = item.get("content") or ""
+                if not content:
+                    continue
+                if item.get("role") == "user":
+                    ui.write_user(content)
+                else:
+                    ui.write(content)
+            return True
+
+        session_title = None
+        if getattr(self, "session_manager", None) is not None:
+            try:
+                session_info = self.session_manager.get(conv_id)
+                if session_info:
+                    session_title = session_info.get("title")
+            except Exception:
+                session_title = None
+
+        header_label = (
+            f"Melanjutkan sesi: {session_title}"
+            if session_title
+            else "Melanjutkan sesi sebelumnya"
+        )
+        self.output(f"── {header_label} ──")
+        for item in recent:
+            content = item.get("content") or ""
+            if not content:
+                continue
+            if item.get("role") == "user":
+                prefix = self._paint("❯ ", GOLD) if self.color else "❯ "
+                self.output(f"{prefix}{content}")
+            else:
+                self.output(self._wrap_response(content))
+                self.output("")
+        self.output("── Akhir riwayat sesi ──")
+        return True
+
     def _resume_latest_session(self):
         history_enabled = (
             getattr(self, "session_manager", None) is not None
@@ -1957,6 +2016,7 @@ class NexusApplication:
         self._conversation_active = True
         self._header_rendered = True
         ui.write("Percakapan Web Chat dimulai.")
+        self._replay_active_session_messages(ui=ui)
 
         try:
             session.start()
@@ -2251,6 +2311,7 @@ class NexusApplication:
             self._conversation_active = True
             self._header_rendered = True
             ui.write("Percakapan dimulai. Ketik /back untuk kembali ke menu.")
+            self._replay_active_session_messages()
 
             def on_line(line):
                 try:
@@ -2280,6 +2341,7 @@ class NexusApplication:
         self._clear_screen()
         self.render_header()
         self.output("Percakapan dimulai. Ketik /back untuk kembali ke menu.")
+        self._replay_active_session_messages()
         self._conversation_active = True
         try:
             while self.running:
@@ -2611,20 +2673,24 @@ class NexusApplication:
                 raise ValidationError(
                     "Buka Vault terlebih dahulu agar Smart Memory tersedia."
                 )
-            manager.set_permission(provider_id, "memory", True)
+            for pid in self.engine.list_providers():
+                if pid != "deepseek_web":
+                    manager.set_permission(pid, "memory", True)
+            self.config.update(global_smart_memory=True)
             self._persist_smart_memory_provider(provider_id, True)
             self._render_connection_status()
             self.output(
-                f"Izin Smart Memory untuk {provider_id} diaktifkan."
+                "Smart Memory global diaktifkan untuk semua provider yang mendukung."
             )
             return
 
         if action == "off":
-            manager.set_permission(provider_id, "memory", False)
-            self._persist_smart_memory_provider(provider_id, False)
+            for pid in self.engine.list_providers():
+                manager.set_permission(pid, "memory", False)
+            self.config.update(global_smart_memory=False, smart_memory_providers=[])
             self._render_connection_status()
             self.output(
-                f"Izin Smart Memory untuk {provider_id} dinonaktifkan."
+                "Smart Memory global dinonaktifkan."
             )
             return
 
@@ -2722,8 +2788,7 @@ class NexusApplication:
         provider_id = provider_id.strip().lower()
         self.engine.provider_registry.get(provider_id)
         if provider_id != self.selected_provider:
-            self._active_conversation_id = None
-            self._active_conversation_provider = None
+            self._active_conversation_provider = provider_id
             self.selected_model = (
                 (
                     "gpt-5" if provider_id == "powerbrain"
@@ -2946,12 +3011,15 @@ class NexusApplication:
 
     def _restore_smart_memory_permissions(self):
         try:
-            saved = list(self.config.get("smart_memory_providers") or [])
+            enabled = bool(self.config.get("global_smart_memory")) or bool(
+                self.config.get("smart_memory_providers")
+            )
         except Exception:
-            saved = []
-        registered = set(self.engine.list_providers())
-        for pid in saved:
-            if pid in registered and pid != "deepseek_web":
+            enabled = False
+        if not enabled:
+            return
+        for pid in self.engine.list_providers():
+            if pid != "deepseek_web":
                 self.engine.permission_manager.set_permission(pid, "memory", True)
 
     def _persist_smart_memory_provider(self, provider_id, enabled):

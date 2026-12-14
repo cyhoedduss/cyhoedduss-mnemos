@@ -153,5 +153,83 @@ class SetupFlowTests(unittest.TestCase):
             restarted._open_smart_memory()
             self.assertTrue(restarted._memory_status_enabled())
 
+    def test_run_cli_replays_resumed_session_messages_in_terminal(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            app, output = _make_app(tmp_dir, inputs=["/exit"])
+            app.config.update(setup_completed=True)
+            app.vault.initialize("test-passphrase-1234", "test-passphrase-1234")
+            app.history_status = app.history_cipher.prepare()
+            s1 = app.session_manager.create("powerbrain", "Sesi Lama")
+            app.history_manager.add_exchange(
+                s1["id"],
+                "Halo partner, kemarin sampai mana?",
+                "Kemarin kita selesai merapikan menu setup.",
+                "powerbrain",
+                "gpt-5",
+            )
+
+            app.run_cli()
+            rendered = "\n".join(output)
+            self.assertIn("Melanjutkan sesi: Sesi Lama", rendered)
+            self.assertIn("Halo partner, kemarin sampai mana?", rendered)
+            self.assertIn("Kemarin kita selesai merapikan menu setup.", rendered)
+
+    def test_web_chat_ui_replay_emits_user_and_assistant_bubbles(self):
+        from cyhoedduss.web_chat.conversation_ui import WebChatConversationUI
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            app, _ = _make_app(tmp_dir)
+            app.vault.initialize("test-passphrase-1234", "test-passphrase-1234")
+            app.history_status = app.history_cipher.prepare()
+            s1 = app.session_manager.create("powerbrain", "Web Sesi")
+            app.history_manager.add_exchange(
+                s1["id"],
+                "Pertanyaan lama",
+                "Jawaban lama",
+                "powerbrain",
+                "gpt-5",
+            )
+            app._active_conversation_id = s1["id"]
+
+            ui = WebChatConversationUI()
+            replayed = app._replay_active_session_messages(ui=ui)
+            self.assertTrue(replayed)
+            events = ui.drain(100)
+            self.assertEqual(
+                [(e["type"], e["text"]) for e in events],
+                [
+                    ("user_message", "Pertanyaan lama"),
+                    ("output", "Jawaban lama"),
+                ],
+            )
+
+    def test_provider_switch_preserves_active_session(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            app, _ = _make_app(tmp_dir)
+            app.vault.initialize("test-passphrase-1234", "test-passphrase-1234")
+            app.history_status = app.history_cipher.prepare()
+            s1 = app.session_manager.create("powerbrain", "Sesi Lintas Provider")
+            app._active_conversation_id = s1["id"]
+
+            app.handle_line("/provider select gemini")
+            self.assertEqual(app._active_conversation_id, s1["id"])
+            self.assertEqual(app.selected_provider, "gemini")
+
+    def test_smart_memory_global_enable_applies_to_all_supported_providers(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            app, _ = _make_app(tmp_dir)
+            app.vault.initialize("test-passphrase-1234", "test-passphrase-1234")
+            app._open_smart_memory()
+            app.handle_line("/provider memory on")
+
+            self.assertTrue(app.config.get("global_smart_memory"))
+            self.assertTrue(app.engine.permission_manager.is_allowed("powerbrain", "memory"))
+            self.assertTrue(app.engine.permission_manager.is_allowed("gemini", "memory"))
+            self.assertTrue(app.engine.permission_manager.is_allowed("openrouter", "memory"))
+            self.assertFalse(app.engine.permission_manager.is_allowed("deepseek_web", "memory"))
+
+            app.handle_line("/provider select gemini")
+            self.assertTrue(app._memory_status_enabled())
+
 if __name__ == "__main__":
     unittest.main()

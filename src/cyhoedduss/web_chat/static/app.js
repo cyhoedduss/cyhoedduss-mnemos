@@ -122,6 +122,13 @@
         if (!event || typeof event.type !== "string") return;
 
         switch (event.type) {
+            case "user_message":
+                addMessage(
+                    typeof event.text === "string" ? event.text : "",
+                    "user-message"
+                );
+                break;
+
             case "output":
                 appendAssistant(
                     typeof event.text === "string" ? event.text : "",

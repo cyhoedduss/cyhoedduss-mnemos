@@ -53,6 +53,17 @@ class WebChatConversationUI:
         "Token:",
     )
 
+    def write_user(self, value=""):
+        if value is None or not str(value):
+            return
+
+        cleaned = self._clean(value)
+        with self._lock:
+            self._publish_locked({
+                "type": "user_message",
+                "text": cleaned,
+            })
+
     def write(self, value="", compact=False):
         if value is None or not str(value):
             return
