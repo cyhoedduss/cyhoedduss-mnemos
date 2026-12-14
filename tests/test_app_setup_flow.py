@@ -83,9 +83,14 @@ class SetupFlowTests(unittest.TestCase):
 
     def test_run_cli_first_run_opens_setup_and_marks_completed(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            app, output = _make_app(tmp_dir, inputs=["0"])
+            app, output = _make_app(
+                tmp_dir,
+                inputs=["1", "0"],
+                secrets=["test-passphrase-1234", "test-passphrase-1234"],
+            )
             self.assertFalse(app.config.get("setup_completed"))
             app.run_cli()
+            self.assertTrue(app.vault.path.exists())
             self.assertTrue(app.config.get("setup_completed"))
             self.assertIn("Setup awal CYHOEDDUSS NEXUS", "\n".join(output))
 
@@ -116,10 +121,20 @@ class SetupFlowTests(unittest.TestCase):
 
     def test_run_cli_setup_flag_opens_menu_even_after_completed(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            app, output = _make_app(tmp_dir, inputs=["0"])
+            setup_app, _ = _make_app(tmp_dir)
+            setup_app.vault.initialize("test-passphrase-1234", "test-passphrase-1234")
+            setup_app.vault.close()
+
+            app, output = _make_app(
+                tmp_dir,
+                inputs=["1", "0"],
+                secrets=["test-passphrase-1234"],
+            )
             app.config.update(setup_completed=True)
             app.run_cli(setup=True)
-            self.assertIn("8. Riwayat & Sesi (History)", "\n".join(output))
+            rendered = "\n".join(output)
+            self.assertIn("1. Buka Vault", rendered)
+            self.assertIn("8. Riwayat & Sesi (History)", rendered)
 
     def test_main_cli_arg_routing(self):
         with patch("cyhoedduss.app.NexusApplication") as cls:
@@ -230,6 +245,33 @@ class SetupFlowTests(unittest.TestCase):
 
             app.handle_line("/provider select gemini")
             self.assertTrue(app._memory_status_enabled())
+
+    def test_vault_gate_wrong_passphrase_returns_to_options_and_exit_quits(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            init_app, _ = _make_app(tmp_dir)
+            init_app.vault.initialize("test-passphrase-1234", "test-passphrase-1234")
+            init_app.vault.close()
+
+            app, output = _make_app(
+                tmp_dir,
+                inputs=["1", "", "2"],
+                secrets=["wrong-passphrase-999"],
+            )
+            app.config.update(setup_completed=True)
+            app.run_cli()
+            rendered = "\n".join(output)
+            self.assertGreaterEqual(rendered.count("1. Buka Vault"), 2)
+            self.assertIn("Error:", rendered)
+            self.assertNotIn("Percakapan dimulai.", rendered)
+
+    def test_vault_gate_requires_vault_creation_before_setup(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            app, output = _make_app(tmp_dir, inputs=["2"])
+            app.run_cli(setup=True)
+            rendered = "\n".join(output)
+            self.assertIn("1. Buat Vault", rendered)
+            self.assertIn("2. Keluar", rendered)
+            self.assertNotIn("8. Riwayat & Sesi (History)", rendered)
 
 if __name__ == "__main__":
     unittest.main()

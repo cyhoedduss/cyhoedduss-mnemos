@@ -4801,42 +4801,77 @@ class NexusApplication:
             self.output("CYHOEDDUSS NEXUS ditutup.")
 
 
-    def _unlock_vault_if_needed(self):
-        if not self.vault.path.exists() or self.vault.is_unlocked:
-            return
-        for attempt in range(3):
+    def _ensure_vault_gate(self):
+        if getattr(self.vault, "is_unlocked", False):
+            self._open_smart_memory()
+            return True
+
+        while self.running:
+            self._clear_screen()
+            self.render_header()
+            vault_exists = self.vault.path.exists()
+            if not vault_exists:
+                self.output("Vault belum dibuat. Buat Vault terlebih dahulu sebelum melanjutkan.")
+                self.output("1. Buat Vault")
+                self.output("2. Keluar")
+            else:
+                self.output("Vault terkunci.")
+                self.output("1. Buka Vault")
+                self.output("2. Keluar")
+
             try:
-                phrase = self._secret_input(
-                    "Passphrase Vault (Enter untuk lewati): "
-                )
+                choice = self.input_fn("Pilihan > ").strip()
             except (EOFError, KeyboardInterrupt, StopIteration):
                 self.output("")
-                return
-            if not phrase:
-                return
+                return False
+
+            if choice == "2":
+                self.running = False
+                return False
+
+            if choice != "1":
+                self.output("Pilihan tidak valid. Masukkan 1 atau 2.")
+                self._pause_menu_result()
+                continue
+
             try:
-                self.vault.unlock(phrase)
-                self._open_smart_memory()
-                return
+                if not vault_exists:
+                    first = self._secret_input("Buat passphrase Vault: ")
+                    second = self._secret_input("Ulangi passphrase: ")
+                    self.vault.initialize(first, second)
+                    self._open_smart_memory()
+                    self.output("Vault berhasil dibuat dan dibuka.")
+                else:
+                    phrase = self._secret_input("Passphrase Vault: ")
+                    self.vault.unlock(phrase)
+                    self._open_smart_memory()
+                    self.output("Vault berhasil dibuka.")
+                return True
             except (CyhoeddussError, ValueError) as exc:
                 self.output(f"Error: {exc}")
-                if attempt == 2:
-                    self.output("Melanjutkan tanpa membuka Vault.")
+                self._pause_menu_result()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return False
+
+        return False
 
     def run_cli(self, *, setup=False, new_session=False):
         try:
+            if not self._ensure_vault_gate():
+                return
+
             first_setup = not bool(self.config.get("setup_completed"))
             if setup or first_setup:
                 if first_setup:
                     self.output(
-                        "Setup awal CYHOEDDUSS NEXUS: atur Vault, Provider, "
+                        "Setup awal CYHOEDDUSS NEXUS: atur Provider, "
                         "Smart Memory, Agent, Storage, dan UI lalu pilih 1."
                     )
                 self.run()
                 self.config.update(setup_completed=True)
                 return
 
-            self._unlock_vault_if_needed()
             while self.running:
                 try:
                     self._conversation(
@@ -4857,7 +4892,6 @@ class NexusApplication:
                 self._close_smart_memory()
             finally:
                 self.vault.close()
-
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
