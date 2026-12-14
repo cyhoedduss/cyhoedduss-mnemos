@@ -2,14 +2,30 @@
 
 (() => {
     const status = document.getElementById("connection-status");
+    const providerLabel = document.getElementById("provider-label");
     const messages = document.getElementById("messages");
-    const welcome = document.getElementById("welcome");
     const form = document.getElementById("message-form");
     const input = document.getElementById("message-input");
     const sendButton = document.getElementById("send-button");
     const backButton = document.getElementById("back-button");
     const fullscreenButton = document.getElementById("fullscreen-button");
     const suggestions = document.getElementById("suggestions");
+    const thinkingIndicator = document.getElementById("thinking-indicator");
+    const scrollBottomButton = document.getElementById("scroll-bottom-button");
+
+    const menuButton = document.getElementById("menu-button");
+    const sidebar = document.getElementById("sidebar");
+    const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+    const sidebarClose = document.getElementById("sidebar-close");
+    const newSessionButton = document.getElementById("new-session-button");
+    const sessionList = document.getElementById("session-list");
+    const providerSelect = document.getElementById("provider-select");
+    const modelSelect = document.getElementById("model-select");
+    const settingsToggle = document.getElementById("settings-toggle");
+    const settingsBody = document.getElementById("settings-body");
+    const settingAgent = document.getElementById("setting-agent");
+    const settingMemory = document.getElementById("setting-memory");
+    const settingStorage = document.getElementById("setting-storage");
 
     if (
         !status || !messages || !form || !input ||
@@ -28,40 +44,23 @@
     const endpoint = (path) =>
         `${path}?${new URLSearchParams({ token })}`;
 
-    // Sesuaikan layout dengan area layar yang benar-benar terlihat.
     function updateVisualViewport() {
         const viewport = window.visualViewport;
-
-        const height = viewport
-            ? viewport.height
-            : window.innerHeight;
-
-        const top = viewport
-            ? viewport.offsetTop
-            : 0;
+        const height = viewport ? viewport.height : window.innerHeight;
+        const top = viewport ? viewport.offsetTop : 0;
 
         document.documentElement.style.setProperty(
             "--app-height",
-            `${Math.max(1, Math.round(height))}px`
-        );
-
-        document.documentElement.style.setProperty(
-            "--app-top",
-            `${Math.max(0, Math.round(top))}px`
+            `${Math.max(1, Math.round(height))}px` ); document.documentElement.style.setProperty( "--app-top", `${Math.max(0, Math.round(top))}px`
         );
     }
 
     updateVisualViewport();
 
     if (window.visualViewport) {
-        window.visualViewport.addEventListener(
-            "resize", updateVisualViewport
-        );
-        window.visualViewport.addEventListener(
-            "scroll", updateVisualViewport
-        );
+        window.visualViewport.addEventListener("resize", updateVisualViewport);
+        window.visualViewport.addEventListener("scroll", updateVisualViewport);
     }
-
     window.addEventListener("resize", updateVisualViewport);
 
     let commands = [];
@@ -70,52 +69,318 @@
     let ending = false;
     let polling = false;
     let activeStream = null;
+    let cachedState = null;
 
     function setStatus(value) {
         status.textContent = value;
     }
 
-    function removeWelcome() {
-        if (welcome && welcome.isConnected) {
-            welcome.remove();
+    function updateThinking() {
+        if (!thinkingIndicator) return;
+        const show = busy && !ending && !activeStream;
+        thinkingIndicator.hidden = !show;
+    }
+
+    function isNearBottom() {
+        return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 72;
+    }
+
+    function scrollToBottom(force = false) {
+        if (force || isNearBottom()) {
+            messages.scrollTop = messages.scrollHeight;
+            if (scrollBottomButton) scrollBottomButton.hidden = true;
+        } else if (scrollBottomButton) {
+            scrollBottomButton.hidden = false;
         }
     }
 
-    function addMessage(text, className, compact = false) {
-        removeWelcome();
+    messages.addEventListener("scroll", () => {
+        if (!scrollBottomButton) return;
+        scrollBottomButton.hidden = isNearBottom();
+    });
 
-        const element = document.createElement("div");
-        element.className = className;
+    if (scrollBottomButton) {
+        scrollBottomButton.addEventListener("click", () => {
+            scrollToBottom(true);
+        });
+    }
 
-        if (compact) {
-            element.classList.add("compact");
+    function removeWelcome() {
+        const welcomeEl = document.getElementById("welcome");
+        if (welcomeEl && welcomeEl.isConnected) {
+            welcomeEl.remove();
+        }
+    }
+
+    function copyText(text, button) {
+        if (!navigator.clipboard || !text) return;
+        navigator.clipboard.writeText(text).then(() => {
+            if (!button) return;
+            const prev = button.textContent;
+            button.textContent = "Tersalin";
+            window.setTimeout(() => {
+                button.textContent = prev;
+            }, 1400);
+        }).catch(() => {});
+    }
+
+    function appendInlineFormatted(parent, text) {
+        const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/g;
+        let lastIndex = 0;
+        let match;
+
+        while ((match = tokenRegex.exec(text)) !== null) {
+            if (match.index > lastIndex) {
+                parent.appendChild(
+                    document.createTextNode(text.slice(lastIndex, match.index))
+                );
+            }
+
+            const tokenStr = match[0];
+            if (tokenStr.startsWith("**") && tokenStr.endsWith("**")) {
+                const strong = document.createElement("strong");
+                strong.textContent = tokenStr.slice(2, -2);
+                parent.appendChild(strong);
+            } else if (tokenStr.startsWith("*") && tokenStr.endsWith("*")) {
+                const em = document.createElement("em");
+                em.textContent = tokenStr.slice(1, -1);
+                parent.appendChild(em);
+            } else if (tokenStr.startsWith("`") && tokenStr.endsWith("`")) {
+                const code = document.createElement("code");
+                code.className = "inline-code";
+                code.textContent = tokenStr.slice(1, -1);
+                parent.appendChild(code);
+            } else if (tokenStr.startsWith("[")) {
+                const splitIdx = tokenStr.indexOf("](");
+                const label = tokenStr.slice(1, splitIdx);
+                const url = tokenStr.slice(splitIdx + 2, -1);
+                const link = document.createElement("a");
+                link.href = url;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.textContent = label;
+                parent.appendChild(link);
+            }
+
+            lastIndex = tokenRegex.lastIndex;
         }
 
-        element.textContent = text;
-        messages.appendChild(element);
-        messages.scrollTop = messages.scrollHeight;
+        if (lastIndex < text.length) {
+            parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+        }
+    }
 
-        return element;
+    function renderMarkdown(container, rawText) {
+        container.replaceChildren();
+        const text = String(rawText || "");
+        const lines = text.split("\n");
+        let i = 0;
+
+        while (i < lines.length) {
+            const line = lines[i];
+
+            if (line.trimStart().startsWith("```")) {
+                const lang = line.trimStart().slice(3).trim() || "kode";
+                const codeLines = [];
+                i += 1;
+                while (i < lines.length && !lines[i].trimStart().startsWith("```")) {
+                    codeLines.push(lines[i]);
+                    i += 1;
+                }
+                if (i < lines.length) i += 1;
+
+                const codeText = codeLines.join("\n");
+                const block = document.createElement("div");
+                block.className = "code-block";
+
+                const header = document.createElement("div");
+                header.className = "code-header";
+                const langEl = document.createElement("span");
+                langEl.textContent = lang;
+                const copyBtn = document.createElement("button");
+                copyBtn.type = "button";
+                copyBtn.className = "copy-button";
+                copyBtn.textContent = "Salin";
+                copyBtn.addEventListener("click", () => copyText(codeText, copyBtn));
+                header.appendChild(langEl);
+                header.appendChild(copyBtn);
+
+                const pre = document.createElement("pre");
+                pre.textContent = codeText;
+
+                block.appendChild(header);
+                block.appendChild(pre);
+                container.appendChild(block);
+                continue;
+            }
+
+            const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+            if (headingMatch) {
+                const level = headingMatch[1].length;
+                const h = document.createElement(`h${level}`);
+                appendInlineFormatted(h, headingMatch[2]);
+                container.appendChild(h);
+                i += 1;
+                continue;
+            }
+
+            if (/^\s*[-*]\s+/.test(line)) {
+                const ul = document.createElement("ul");
+                while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+                    const li = document.createElement("li");
+                    appendInlineFormatted(li, lines[i].replace(/^\s*[-*]\s+/, ""));
+                    ul.appendChild(li);
+                    i += 1;
+                }
+                container.appendChild(ul);
+                continue;
+            }
+
+            if (/^\s*\d+\.\s+/.test(line)) {
+                const ol = document.createElement("ol");
+                while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+                    const li = document.createElement("li");
+                    appendInlineFormatted(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+                    ol.appendChild(li);
+                    i += 1;
+                }
+                container.appendChild(ol);
+                continue;
+            }
+
+            if (!line.trim()) {
+                i += 1;
+                continue;
+            }
+
+            const pLines = [];
+            while (
+                i < lines.length &&
+                lines[i].trim() &&
+                !lines[i].trimStart().startsWith("```") &&
+                !/^(#{1,3})\s+/.test(lines[i]) &&
+                !/^\s*[-*]\s+/.test(lines[i]) &&
+                !/^\s*\d+\.\s+/.test(lines[i])
+            ) {
+                pLines.push(lines[i]);
+                i += 1;
+            }
+            const p = document.createElement("p");
+            pLines.forEach((pLine, idx) => {
+                if (idx > 0) p.appendChild(document.createElement("br"));
+                appendInlineFormatted(p, pLine);
+            });
+            container.appendChild(p);
+        }
+    }
+
+    function addUserMessage(text) {
+        removeWelcome();
+        const el = document.createElement("div");
+        el.className = "user-message";
+        el.textContent = text;
+        messages.appendChild(el);
+        scrollToBottom(true);
+        return el;
+    }
+
+    function isSystemNotice(text) {
+        const trimmed = String(text || "").trim();
+        return (
+            trimmed.startsWith("Model dipilih:") ||
+            trimmed.startsWith("Provider dipilih:") ||
+            trimmed.startsWith("Error:") ||
+            trimmed.startsWith("Sesi baru dimulai") ||
+            trimmed.startsWith("Belum ada pesan") ||
+            trimmed.startsWith("Pemberitahuan:") ||
+            trimmed.startsWith("Percakapan selesai.")
+        );
+    }
+
+    function createAssistantCard(text, compact = false, streaming = false) {
+        removeWelcome();
+        const notice = !streaming && isSystemNotice(text);
+        const card = document.createElement("div");
+        card.className = notice ? "assistant-card system-notice" : "assistant-card";
+
+        const body = document.createElement("div");
+        body.className = "assistant-message";
+        if (streaming) {
+            body.textContent = text;
+        } else {
+            renderMarkdown(body, text);
+        }
+        card.appendChild(body);
+
+        if (!compact && !streaming && !notice && text && text.trim()) {
+            const actions = document.createElement("div");
+            actions.className = "assistant-actions";
+            const copyBtn = document.createElement("button");
+            copyBtn.type = "button";
+            copyBtn.className = "copy-button";
+            copyBtn.textContent = "Salin";
+            copyBtn.addEventListener("click", () => copyText(text, copyBtn));
+            actions.appendChild(copyBtn);
+            card.appendChild(actions);
+        }
+
+        messages.appendChild(card);
+        scrollToBottom(false);
+        return { card, body, rawText: text || "", compact };
     }
 
     function appendAssistant(text, compact = false) {
         if (!text) return;
 
-        if (activeStream) {
-            activeStream.textContent += text;
-            messages.scrollTop = messages.scrollHeight;
+        if (text.trimStart().startsWith("⚙ ")) {
+            removeWelcome();
+            const chip = document.createElement("div");
+            chip.className = "tool-chip";
+            chip.textContent = text.trim();
+            messages.appendChild(chip);
+            scrollToBottom(false);
             return;
         }
 
-        addMessage(text, "assistant-message", compact);
+        if (activeStream) {
+            activeStream.rawText += text;
+            activeStream.body.textContent = activeStream.rawText;
+            scrollToBottom(false);
+            return;
+        }
+
+        createAssistantCard(text, compact, false);
     }
 
     function startStream(text) {
-        activeStream = addMessage(text || "", "assistant-message");
+        activeStream = createAssistantCard(text || "", false, true);
+        updateThinking();
     }
 
     function finishStream() {
+        if (!activeStream) return;
+        const { card, body, rawText } = activeStream;
         activeStream = null;
+        renderMarkdown(body, rawText);
+
+        if (rawText.trim() && !card.querySelector(".assistant-actions")) {
+            const actions = document.createElement("div");
+            actions.className = "assistant-actions";
+            const copyBtn = document.createElement("button");
+            copyBtn.type = "button";
+            copyBtn.className = "copy-button";
+            copyBtn.textContent = "Salin";
+            copyBtn.addEventListener("click", () => copyText(rawText, copyBtn));
+            actions.appendChild(copyBtn);
+            card.appendChild(actions);
+        }
+        updateThinking();
+        scrollToBottom(false);
+    }
+
+    function clearMessagesView() {
+        finishStream();
+        messages.replaceChildren();
     }
 
     function handleEvent(event) {
@@ -123,10 +388,7 @@
 
         switch (event.type) {
             case "user_message":
-                addMessage(
-                    typeof event.text === "string" ? event.text : "",
-                    "user-message"
-                );
+                addUserMessage(typeof event.text === "string" ? event.text : "");
                 break;
 
             case "output":
@@ -138,20 +400,29 @@
 
             case "stream_start":
                 finishStream();
-                startStream(
-                    typeof event.text === "string" ? event.text : ""
-                );
+                startStream(typeof event.text === "string" ? event.text : "");
                 break;
 
             case "stream_chunk":
                 if (activeStream && typeof event.text === "string") {
-                    activeStream.textContent += event.text;
-                    messages.scrollTop = messages.scrollHeight;
+                    activeStream.rawText += event.text;
+                    activeStream.body.textContent = activeStream.rawText;
+                    scrollToBottom(false);
                 }
                 break;
 
             case "stream_end":
                 finishStream();
+                break;
+
+            case "clear_messages":
+                clearMessagesView();
+                break;
+
+            case "provider_label":
+                if (providerLabel && typeof event.text === "string") {
+                    providerLabel.textContent = event.text;
+                }
                 break;
 
             case "status":
@@ -162,16 +433,200 @@
 
             case "vault_status":
             case "memory_status":
-                // Status internal tidak ditampilkan sebagai pesan chat.
                 break;
 
             case "event_gap":
                 finishStream();
-                appendAssistant(
-                    "Pemberitahuan: sebagian pembaruan percakapan terlewat."
-                );
+                appendAssistant("Pemberitahuan: sebagian pembaruan percakapan terlewat.", true);
                 break;
         }
+    }
+
+    function openSidebar() {
+        if (!sidebar || !sidebarBackdrop) return;
+        sidebar.classList.add("open");
+        sidebar.setAttribute("aria-hidden", "false");
+        sidebarBackdrop.hidden = false;
+        loadState();
+    }
+
+    function closeSidebar() {
+        if (!sidebar || !sidebarBackdrop) return;
+        sidebar.classList.remove("open");
+        sidebar.setAttribute("aria-hidden", "true");
+        sidebarBackdrop.hidden = true;
+    }
+
+    function renderState(state) {
+        if (!state || typeof state !== "object") return;
+        cachedState = state;
+
+        if (providerLabel && typeof state.provider_label === "string") {
+            providerLabel.textContent = state.provider_label;
+        }
+
+        if (sessionList) {
+            sessionList.replaceChildren();
+            const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+            if (!sessions.length) {
+                const empty = document.createElement("div");
+                empty.className = "session-empty";
+                empty.textContent = "Belum ada riwayat sesi.";
+                sessionList.appendChild(empty);
+            } else {
+                sessions.forEach(item => {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "session-item" + (item.active ? " active" : "");
+
+                    const title = document.createElement("span");
+                    title.className = "session-title";
+                    title.textContent = item.title || "Sesi";
+                    btn.appendChild(title);
+
+                    if (item.active) {
+                        const dot = document.createElement("span");
+                        dot.className = "session-dot";
+                        btn.appendChild(dot);
+                    }
+
+                    btn.addEventListener("click", async () => {
+                        await runAction({ action: "select_session", session_id: item.id });
+                        closeSidebar();
+                    });
+                    sessionList.appendChild(btn);
+                });
+            }
+        }
+
+        if (providerSelect && Array.isArray(state.providers)) {
+            providerSelect.replaceChildren();
+            state.providers.forEach(p => {
+                const opt = document.createElement("option");
+                opt.value = p.id;
+                opt.textContent = p.id;
+                if (p.id === state.provider) opt.selected = true;
+                providerSelect.appendChild(opt);
+            });
+        }
+
+        if (modelSelect && Array.isArray(state.providers)) {
+            modelSelect.replaceChildren();
+            const activeProv = state.providers.find(p => p.id === state.provider);
+            const models = activeProv && Array.isArray(activeProv.models)
+                ? activeProv.models
+                : [];
+            if (!models.length && state.model) {
+                const opt = document.createElement("option");
+                opt.value = state.model;
+                opt.textContent = state.model;
+                opt.selected = true;
+                modelSelect.appendChild(opt);
+            } else if (!models.length) {
+                const opt = document.createElement("option");
+                opt.value = "";
+                opt.textContent = "(default provider)";
+                modelSelect.appendChild(opt);
+            } else {
+                models.forEach(m => {
+                    const opt = document.createElement("option");
+                    opt.value = m;
+                    opt.textContent = m;
+                    if (m === state.model) opt.selected = true;
+                    modelSelect.appendChild(opt);
+                });
+            }
+        }
+
+        if (state.settings) {
+            if (settingAgent) settingAgent.checked = Boolean(state.settings.agent);
+            if (settingMemory) settingMemory.checked = Boolean(state.settings.smart_memory);
+            if (settingStorage) settingStorage.checked = Boolean(state.settings.storage);
+        }
+    }
+
+    async function loadState() {
+        try {
+            const response = await fetch(endpoint("/api/state"), {
+                method: "GET",
+                cache: "no-store",
+                credentials: "same-origin"
+            });
+            if (!response.ok) return;
+            const data = await response.json();
+            renderState(data);
+        } catch (_) {}
+    }
+
+    async function runAction(payload) {
+        try {
+            const response = await fetch(endpoint("/api/action"), {
+                method: "POST",
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            if (!response.ok) return null;
+            const data = await response.json();
+            if (data && data.state) {
+                renderState(data.state);
+            }
+            return data;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    if (menuButton) menuButton.addEventListener("click", openSidebar);
+    if (sidebarClose) sidebarClose.addEventListener("click", closeSidebar);
+    if (sidebarBackdrop) sidebarBackdrop.addEventListener("click", closeSidebar);
+
+    if (newSessionButton) {
+        newSessionButton.addEventListener("click", async () => {
+            await runAction({ action: "new_session" });
+            closeSidebar();
+        });
+    }
+
+    if (providerSelect) {
+        providerSelect.addEventListener("change", () => {
+            runAction({ action: "select_provider", provider: providerSelect.value });
+        });
+    }
+
+    if (modelSelect) {
+        modelSelect.addEventListener("change", () => {
+            if (modelSelect.value) {
+                runAction({ action: "select_model", model: modelSelect.value });
+            }
+        });
+    }
+
+    if (settingsToggle && settingsBody) {
+        settingsToggle.addEventListener("click", () => {
+            const expanded = settingsToggle.getAttribute("aria-expanded") === "true";
+            settingsToggle.setAttribute("aria-expanded", expanded ? "false" : "true");
+            settingsBody.hidden = expanded;
+        });
+    }
+
+    if (settingAgent) {
+        settingAgent.addEventListener("change", () => {
+            runAction({ action: "toggle_setting", key: "agent", value: settingAgent.checked });
+        });
+    }
+
+    if (settingMemory) {
+        settingMemory.addEventListener("change", () => {
+            runAction({ action: "toggle_setting", key: "smart_memory", value: settingMemory.checked });
+        });
+    }
+
+    if (settingStorage) {
+        settingStorage.addEventListener("change", () => {
+            runAction({ action: "toggle_setting", key: "storage", value: settingStorage.checked });
+        });
     }
 
     async function loadCommands() {
@@ -181,23 +636,16 @@
                 cache: "no-store",
                 credentials: "same-origin"
             });
-
             if (!response.ok) return;
-
             const data = await response.json();
-
             if (
                 data &&
                 Array.isArray(data.commands) &&
-                data.commands.every(
-                    item => typeof item === "string" && item.startsWith("/")
-                )
+                data.commands.every(item => typeof item === "string" && item.startsWith("/"))
             ) {
                 commands = data.commands;
             }
-        } catch (_) {
-            // Autocomplete tidak menghalangi percakapan.
-        }
+        } catch (_) {}
     }
 
     function hideSuggestions() {
@@ -215,7 +663,6 @@
 
     function updateSuggestions() {
         const value = input.value.trimStart();
-
         if (!value.startsWith("/") || !commands.length || busy || ending) {
             hideSuggestions();
             return;
@@ -234,24 +681,19 @@
         suggestions.hidden = false;
         selectedSuggestion = -1;
 
-        matches.forEach((command, index) => {
+        matches.forEach(command => {
             const item = document.createElement("button");
             item.type = "button";
             item.className = "suggestion-item";
             item.textContent = command;
             item.setAttribute("aria-selected", "false");
-
-            item.addEventListener("click", () => {
-                chooseSuggestion(command);
-            });
-
+            item.addEventListener("click", () => chooseSuggestion(command));
             suggestions.appendChild(item);
         });
     }
 
     function moveSuggestion(direction) {
         const items = suggestions.querySelectorAll(".suggestion-item");
-
         if (!items.length) return false;
 
         selectedSuggestion =
@@ -263,11 +705,7 @@
                 index === selectedSuggestion ? "true" : "false"
             );
         });
-
-        items[selectedSuggestion].scrollIntoView({
-            block: "nearest"
-        });
-
+        items[selectedSuggestion].scrollIntoView({ block: "nearest" });
         return true;
     }
 
@@ -282,14 +720,14 @@
         sendButton.disabled = value || ending;
         backButton.disabled = value || ending;
         if (value) hideSuggestions();
+        updateThinking();
     }
 
     async function sendMessage() {
         const message = input.value.trim();
-
         if (!message || busy || ending) return;
 
-        addMessage(message, "user-message");
+        addUserMessage(message);
         input.value = "";
         resizeInput();
         setBusy(true);
@@ -299,18 +737,14 @@
                 method: "POST",
                 credentials: "same-origin",
                 cache: "no-store",
-                headers: {
-                    "Content-Type": "application/json"
-                },
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ message })
             });
 
             if (!response.ok) {
                 let detail = "Pesan tidak dapat diproses.";
-
                 try {
                     const data = await response.json();
-
                     if (data.error === "session_busy") {
                         detail = "Sesi sedang sibuk. Coba lagi.";
                     } else if (data.error === "session_closing") {
@@ -319,14 +753,13 @@
                     } else if (data.error === "message_processing_failed") {
                         detail = "Terjadi kesalahan saat memproses pesan.";
                     }
-                } catch (_) {
-                    // Gunakan pesan aman bawaan.
-                }
-
-                appendAssistant(detail);
+                } catch (_) {}
+                appendAssistant(detail, true);
+            } else {
+                loadState();
             }
         } catch (_) {
-            appendAssistant("Koneksi ke server percakapan terputus.");
+            appendAssistant("Koneksi ke server percakapan terputus.", true);
             setStatus("Koneksi terputus");
         } finally {
             setBusy(false);
@@ -341,7 +774,7 @@
         input.disabled = true;
         sendButton.disabled = true;
         backButton.disabled = true;
-
+        updateThinking();
         setStatus("Mengakhiri sesi...");
 
         try {
@@ -357,13 +790,13 @@
                 sendButton.disabled = false;
                 backButton.disabled = false;
                 setStatus("Gagal mengakhiri sesi");
-                appendAssistant("Permintaan kembali ke menu gagal.");
+                appendAssistant("Permintaan kembali ke menu gagal.", true);
                 return;
             }
 
             finishStream();
             setStatus("Sesi berakhir · Kembali ke Termux");
-            appendAssistant("Percakapan selesai. Kamu dapat melanjutkan dari menu utama CYHOEDDUSS di Termux.");
+            appendAssistant("Percakapan selesai. Kamu dapat melanjutkan dari menu utama CYHOEDDUSS-MNEMOS di Termux.", true);
         } catch (_) {
             setStatus("Koneksi sesi berakhir");
         }
@@ -371,7 +804,6 @@
 
     async function pollEvents() {
         if (polling || ending) return;
-
         polling = true;
 
         try {
@@ -380,41 +812,26 @@
                 cache: "no-store",
                 credentials: "same-origin"
             });
-
-            if (!response.ok) {
-                throw new Error("event_poll_failed");
-            }
-
+            if (!response.ok) throw new Error("event_poll_failed");
             const data = await response.json();
-
             if (data && Array.isArray(data.events)) {
                 data.events.forEach(handleEvent);
             }
         } catch (_) {
-            if (!ending) {
-                setStatus("Menghubungkan kembali...");
-            }
+            if (!ending) setStatus("Menghubungkan kembali...");
         } finally {
             polling = false;
-
-            if (!ending) {
-                window.setTimeout(pollEvents, 250);
-            }
+            if (!ending) window.setTimeout(pollEvents, 250);
         }
     }
 
     form.addEventListener("submit", event => {
         event.preventDefault();
-
-        if (suggestions.querySelector(".suggestion-item[aria-selected='true']")) {
-            const item = suggestions.querySelector(
-                ".suggestion-item[aria-selected='true']"
-            );
-
-            chooseSuggestion(item.textContent);
+        const selected = suggestions.querySelector(".suggestion-item[aria-selected='true']");
+        if (selected) {
+            chooseSuggestion(selected.textContent);
             return;
         }
-
         sendMessage();
     });
 
@@ -432,75 +849,45 @@
             moveSuggestion(-1);
         } else if (event.key === "Escape") {
             hideSuggestions();
-        } else if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.isComposing
-        ) {
+            closeSidebar();
+        } else if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
-
-            const selected = suggestions.querySelector(
-                ".suggestion-item[aria-selected='true']"
-            );
-
+            const selected = suggestions.querySelector(".suggestion-item[aria-selected='true']");
             if (selected) {
                 chooseSuggestion(selected.textContent);
-            } else {
-                form.requestSubmit();
+                return;
             }
+            sendMessage();
         }
     });
 
-    async function toggleFullscreen() {
+    backButton.addEventListener("click", returnToMenu);
+
+    function updateFullscreenButton() {
+        const isFullscreen = Boolean(document.fullscreenElement);
+        fullscreenButton.textContent = isFullscreen ? "✕" : "⛶";
+        fullscreenButton.title = isFullscreen ? "Keluar layar penuh" : "Masuk layar penuh";
+        fullscreenButton.setAttribute("aria-label", fullscreenButton.title);
+    }
+
+    fullscreenButton.addEventListener("click", async () => {
         try {
             if (document.fullscreenElement) {
                 await document.exitFullscreen();
-                return;
+            } else {
+                await document.documentElement.requestFullscreen();
             }
+        } catch (_) {}
+    });
 
-            if (!document.documentElement.requestFullscreen) {
-                fullscreenButton.title = "Fullscreen tidak didukung browser";
-                return;
-            }
-
-            await document.documentElement.requestFullscreen();
-        } catch (_) {
-            fullscreenButton.title = "Fullscreen tidak dapat diaktifkan";
-        }
-    }
-
-    function updateFullscreenButton() {
-        const active = Boolean(document.fullscreenElement);
-
-        fullscreenButton.textContent = active ? "×" : "⛶";
-        fullscreenButton.title = active
-            ? "Keluar dari layar penuh"
-            : "Masuk layar penuh";
-        fullscreenButton.setAttribute(
-            "aria-label",
-            fullscreenButton.title
-        );
-    }
-
-    fullscreenButton.addEventListener("click", toggleFullscreen);
     document.addEventListener("fullscreenchange", updateFullscreenButton);
-    backButton.addEventListener("click", returnToMenu);
+    updateFullscreenButton();
 
-    async function initialize() {
-        setStatus("Menghubungkan...");
-        await loadCommands();
-
-        if (ending) return;
-
-        input.disabled = false;
-        sendButton.disabled = false;
-        backButton.disabled = false;
-
-        setStatus("Siap");
-        input.focus();
-
-        pollEvents();
-    }
-
-    initialize();
+    input.disabled = false;
+    sendButton.disabled = false;
+    backButton.disabled = false;
+    setStatus("Siap");
+    loadCommands();
+    loadState();
+    pollEvents();
 })();

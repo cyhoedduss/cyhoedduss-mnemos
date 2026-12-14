@@ -69,7 +69,10 @@ class WebChatConversationUI:
             return
 
         cleaned = self._clean(value)
-        if cleaned.lstrip().startswith(self._INTERNAL_PREFIXES):
+        stripped = cleaned.lstrip()
+        if stripped.startswith(self._INTERNAL_PREFIXES):
+            return
+        if re.fullmatch(r"[a-z0-9_]+\s*>", stripped.strip()):
             return
 
         with self._lock:
@@ -161,6 +164,25 @@ class WebChatConversationUI:
             self._publish_locked({
                 "type": "memory_status",
                 "text": self._clean(status),
+            })
+
+    def set_model(self, provider=None, model=None):
+        parts = [
+            self._clean(p).strip()
+            for p in (provider, model)
+            if p and self._clean(p).strip()
+        ]
+        with self._lock:
+            self._publish_locked({
+                "type": "provider_label",
+                "text": " · ".join(parts),
+            })
+
+    def clear_messages(self):
+        with self._lock:
+            self._streaming = False
+            self._publish_locked({
+                "type": "clear_messages",
             })
 
     def suspend_call(self, callback, *args, **kwargs):

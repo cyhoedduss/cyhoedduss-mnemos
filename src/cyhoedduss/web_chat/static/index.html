@@ -9,8 +9,79 @@
     <script src="/static/app.js?token=__SESSION_TOKEN__" defer></script>
 </head>
 <body>
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <aside id="sidebar" class="sidebar" aria-hidden="true">
+        <div class="sidebar-header">
+            <div class="sidebar-brand">CYHOEDDUSS-MNEMOS</div>
+            <button
+                id="sidebar-close"
+                class="icon-button"
+                type="button"
+                aria-label="Tutup menu samping"
+                title="Tutup"
+            >✕</button>
+        </div>
+
+        <button id="new-session-button" class="new-session-button" type="button">
+            + Sesi Baru
+        </button>
+
+        <div class="sidebar-scroll">
+            <section class="sidebar-section">
+                <div class="sidebar-label">SESI</div>
+                <div id="session-list" class="session-list"></div>
+            </section>
+
+            <section class="sidebar-section">
+                <div class="sidebar-label">PROVIDER &amp; MODEL</div>
+                <label class="field-label" for="provider-select">Provider</label>
+                <select id="provider-select" class="sidebar-select"></select>
+                <label class="field-label" for="model-select">Model</label>
+                <select id="model-select" class="sidebar-select"></select>
+            </section>
+
+            <section class="sidebar-section">
+                <button
+                    id="settings-toggle"
+                    class="settings-toggle"
+                    type="button"
+                    aria-expanded="false"
+                >
+                    <span>⚙ Setelan</span>
+                    <span id="settings-caret" class="settings-caret">▾</span>
+                </button>
+                <div id="settings-body" class="settings-body" hidden>
+                    <label class="setting-row">
+                        <span>Agent Mode</span>
+                        <input id="setting-agent" class="switch-input" type="checkbox">
+                        <span class="switch-track"></span>
+                    </label>
+                    <label class="setting-row">
+                        <span>Smart Memory</span>
+                        <input id="setting-memory" class="switch-input" type="checkbox">
+                        <span class="switch-track"></span>
+                    </label>
+                    <label class="setting-row">
+                        <span>Akses Storage</span>
+                        <input id="setting-storage" class="switch-input" type="checkbox">
+                        <span class="switch-track"></span>
+                    </label>
+                </div>
+            </section>
+        </div>
+    </aside>
+
     <main class="app">
         <header class="topbar">
+            <button
+                id="menu-button"
+                class="menu-button"
+                type="button"
+                aria-label="Buka menu samping"
+                title="Menu samping"
+            >☰</button>
+
             <div class="brand">
                 <div class="brand-mark">C</div>
                 <div class="brand-info">
@@ -51,6 +122,22 @@
                         Ruang percakapan CYHOEDDUSS-MNEMOS.
                     </p>
                 </div>
+            </div>
+
+            <button
+                id="scroll-bottom-button"
+                class="scroll-bottom-button"
+                type="button"
+                aria-label="Gulir ke bawah"
+                title="Gulir ke bawah"
+                hidden
+            >↓</button>
+
+            <div id="thinking-indicator" class="thinking-indicator" hidden>
+                <span class="thinking-dots" aria-hidden="true">
+                    <span></span><span></span><span></span>
+                </span>
+                <span>Sedang mengetik</span>
             </div>
 
             <div id="suggestions" class="suggestions" hidden></div>

@@ -2000,6 +2000,109 @@ class NexusApplication:
             except (CyhoeddussError, ValueError) as exc:
                 ui.write(f"Error: {exc}")
 
+        import threading
+
+        state_lock = threading.Lock()
+
+        def get_web_state():
+            providers = []
+            for pid in self.engine.list_providers():
+                models = list(self._verified_models_for(pid) or [])
+                if pid == "powerbrain" and not models:
+                    models = ["gpt-5"]
+                elif pid == "deepseek_web" and not models:
+                    models = ["deepseek-web"]
+                if pid == self.selected_provider and self.selected_model and self.selected_model not in models:
+                    models.insert(0, self.selected_model)
+                providers.append({"id": pid, "models": models})
+
+            sessions = []
+            if (
+                getattr(self, "session_manager", None) is not None
+                and getattr(getattr(self, "vault", None), "is_unlocked", False)
+                and getattr(self, "history_status", None) == "active"
+            ):
+                try:
+                    raw_sessions = self.session_manager.list_sessions(limit=25)
+                    active_id = getattr(self, "_active_conversation_id", None)
+                    for item in raw_sessions:
+                        sid = item.get("id")
+                        if not sid:
+                            continue
+                        sessions.append({
+                            "id": sid,
+                            "title": item.get("title") or "Sesi tanpa judul",
+                            "updated_at": item.get("updated_at") or "",
+                            "active": sid == active_id,
+                        })
+                except Exception:
+                    pass
+
+            parts = [
+                str(p).strip()
+                for p in (self.selected_provider, self.selected_model)
+                if p and str(p).strip()
+            ]
+            return {
+                "provider": self.selected_provider,
+                "model": self.selected_model,
+                "provider_label": " · ".join(parts),
+                "providers": providers,
+                "sessions": sessions,
+                "active_session_id": getattr(self, "_active_conversation_id", None),
+                "settings": {
+                    "agent": bool(getattr(self, "_agent_enabled", False)),
+                    "smart_memory": bool(self._memory_status_enabled()),
+                    "storage": bool(self.config.get("storage_agent_access")),
+                },
+            }
+
+        def apply_web_action(payload):
+            action = payload.get("action")
+            with state_lock:
+                if action == "new_session":
+                    self._active_conversation_id = None
+                    ui.clear_messages()
+                    ui.write("Sesi baru dimulai.")
+                elif action == "select_session":
+                    sid = payload.get("session_id")
+                    if not isinstance(sid, str) or not sid.strip():
+                        raise ValueError("session_id tidak valid.")
+                    self._active_conversation_id = sid.strip()
+                    ui.clear_messages()
+                    replayed = self._replay_active_session_messages(ui=ui)
+                    if not replayed:
+                        ui.write("Belum ada pesan di sesi ini.")
+                elif action == "select_provider":
+                    pid = payload.get("provider")
+                    if not isinstance(pid, str) or not pid.strip():
+                        raise ValueError("provider tidak valid.")
+                    self._select_provider(pid.strip())
+                    if self.selected_model is None:
+                        verified = self._verified_models_for(self.selected_provider)
+                        if verified:
+                            self._select_model(verified[0])
+                elif action == "select_model":
+                    mid = payload.get("model")
+                    if not isinstance(mid, str) or not mid.strip():
+                        raise ValueError("model tidak valid.")
+                    self._select_model(mid.strip())
+                elif action == "toggle_setting":
+                    key = payload.get("key")
+                    value = bool(payload.get("value"))
+                    if key == "agent":
+                        self._agent_enabled = value
+                        self.config.update(agent_default_enabled=value)
+                    elif key == "smart_memory":
+                        self._provider_memory_command("on" if value else "off")
+                    elif key == "storage":
+                        self.config.update(storage_agent_access=value)
+                    else:
+                        raise ValueError("Setelan tidak dikenal.")
+                else:
+                    raise ValueError("Aksi tidak dikenal.")
+                return {"ok": True, "state": get_web_state()}
+
         session = WebChatSession(on_message)
         token = secrets.token_urlsafe(32)
         static_dir = Path(__file__).resolve().parent / "web_chat" / "static"
@@ -2012,6 +2115,8 @@ class NexusApplication:
                 f"{self.selected_provider} · {self.selected_model}"
             ),
             suggestions=self._conversation_suggestions(),
+            get_state=get_web_state,
+            apply_action=apply_web_action,
         )
         server = LocalWebChatServer(handler, token=token)
 

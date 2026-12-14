@@ -14,7 +14,7 @@ MAX_BODY_SIZE = 16384
 MAX_MESSAGE_LENGTH = 4096
 
 
-def create_handler(token, static_dir, ui=None, session=None, provider_label=None, suggestions=None):
+def create_handler(token, static_dir, ui=None, session=None, provider_label=None, suggestions=None, get_state=None, apply_action=None):
     """Create a handler bound to one authenticated local chat session."""
 
     if not isinstance(token, str) or not token:
@@ -260,6 +260,44 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             self._reply_json(200, {"commands": commands})
 
+        def _get_state(self):
+            if get_state is None:
+                self._reply_json(503, {"error": "state_unavailable"})
+                return
+
+            try:
+                state = get_state()
+            except Exception:
+                self._reply_json(500, {"error": "state_read_failed"})
+                return
+
+            self._reply_json(200, state)
+
+        def _post_action(self):
+            if apply_action is None:
+                self._reply_json(503, {"error": "action_unavailable"})
+                return
+
+            payload, error = self._read_body()
+            if error:
+                self._reply_json(400, {"error": error})
+                return
+
+            if not isinstance(payload, dict) or not isinstance(payload.get("action"), str):
+                self._reply_json(400, {"error": "invalid_action_payload"})
+                return
+
+            try:
+                result = apply_action(payload)
+            except ValueError as exc:
+                self._reply_json(400, {"error": str(exc) or "invalid_action"})
+                return
+            except Exception:
+                self._reply_json(500, {"error": "action_failed"})
+                return
+
+            self._reply_json(200, result)
+
         def _post_exit(self):
             if session is None:
                 self._reply_json(503, {"error": "session_unavailable"})
@@ -305,6 +343,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                 self._get_commands()
                 return
 
+            if path == "/api/state":
+                self._get_state()
+                return
+
             self._serve_static()
 
         def do_HEAD(self):
@@ -327,6 +369,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             if path == "/api/exit":
                 self._post_exit()
+                return
+
+            if path == "/api/action":
+                self._post_action()
                 return
 
             self._reply_json(404, {"error": "not_found"})
