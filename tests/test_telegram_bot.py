@@ -261,9 +261,9 @@ def test_telegram_bot_client_sets_my_commands():
     assert len(captured) == 1
     names = [item["command"] for item in captured[0]["commands"]]
     assert "start" in names
-    assert "search" in names
-    assert "provider_list" in names
-    assert "provider_select" in names
+    assert "ingat_daftar" in names
+    assert "history_list" in names
+    assert "compact" in names
 
 
 def test_translate_telegram_command_handles_aliases_bot_mention_and_vault_guard():
@@ -295,12 +295,11 @@ def test_default_telegram_commands_are_valid_and_include_modern_features():
     for cmd, desc in DEFAULT_TELEGRAM_COMMANDS:
         assert re.fullmatch(r"[a-z0-9_]{1,32}", cmd)
         assert 3 <= len(desc) <= 256
-    for expected in (
-        "agent_on", "skill_list", "compact", "schedule_list",
-        "schedule_delete", "storage_list", "storage_access_on",
-        "project_list", "ingat_patch", "ingat_ekstrak", "persona_list",
-    ):
-        assert expected in names
+    assert names == {
+        "start", "status", "new", "history_list", "history_continue",
+        "ingat", "ingat_daftar", "ingat_setujui", "ingat_tolak",
+        "compact", "help",
+    }
     assert translate_telegram_command("/agent_on") == ("/agent on", None)
     assert translate_telegram_command("/schedule_delete 1") == ("/schedule delete 1", None)
     assert translate_telegram_command("/storage_access_on") == ("/storage access on", None)
