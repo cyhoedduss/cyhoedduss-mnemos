@@ -33,9 +33,11 @@ from .vault_session import VaultSessionManager
 from cyhoedduss_smart_memory.errors import NotFoundError
 
 
-MINT = "\033[38;2;112;221;181m"
-GOLD = "\033[38;2;240;198;106m"
-CYAN = "\033[38;2;85;199;232m"
+MINT = "\033[38;2;95;175;135m"
+GOLD = "\033[38;2;245;166;35m"
+AMBER_GOLD = "\033[38;2;245;166;35m"
+BRONZE_GOLD = "\033[38;2;215;135;0m"
+CYAN = "\033[38;2;215;135;0m"
 RESET = "\033[0m"
 
 
@@ -317,6 +319,8 @@ class NexusApplication:
             ui.set_memory_status(
                 "ON" if self._memory_status_enabled() else "OFF"
             )
+            if hasattr(ui, "set_model"):
+                ui.set_model(self.selected_provider, self.selected_model)
             return
 
         if getattr(self, "_conversation_active", False):
@@ -330,7 +334,7 @@ class NexusApplication:
                         64,
                     ),
                 )
-                title = "CYHOEDDUSS NEXUS"
+                title = "CYHOEDDUSS-MNEMOS"
                 label = self._connection_label()
                 label_color = (
                     MINT if self.connection_status == "ONLINE"
@@ -339,7 +343,7 @@ class NexusApplication:
                 )
                 spaces = max(1, width - len(title) - len(label))
                 header = (
-                    self._paint("\033[1m" + title + "\033[0m", MINT)
+                    self._paint("\033[1m" + title + "\033[0m", AMBER_GOLD)
                     + " " * spaces
                     + self._paint(label, label_color)
                 )
@@ -395,10 +399,10 @@ class NexusApplication:
                 else CYAN if self.connection_status == "CHECKING"
                 else "\033[38;2;220;110;110m"
             )
-            title = "CYHOEDDUSS NEXUS"
+            title = "CYHOEDDUSS-MNEMOS"
             spaces = max(1, width - len(title) - len(label))
             header = (
-                self._paint("\033[1m" + title + "\033[0m", MINT)
+                self._paint("\033[1m" + title + "\033[0m", AMBER_GOLD)
                 + " " * spaces
                 + self._paint(label, label_color)
             )
@@ -420,7 +424,7 @@ class NexusApplication:
             20,
             min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
         )
-        title = "CYHOEDDUSS NEXUS"
+        title = "CYHOEDDUSS-MNEMOS"
         label = self._connection_label()
         label_color = (
             MINT if self.connection_status == "ONLINE"
@@ -429,7 +433,7 @@ class NexusApplication:
         )
         spaces = max(1, width - len(title) - len(label))
         header = (
-            self._paint("\033[1m" + title + "\033[0m", MINT)
+            self._paint("\033[1m" + title + "\033[0m", AMBER_GOLD)
             + " " * spaces
             + self._paint(label, label_color)
         )
@@ -565,7 +569,7 @@ class NexusApplication:
             if session_title
             else "Melanjutkan sesi sebelumnya"
         )
-        self.output(f"── {header_label} ──")
+        self.output(self._paint(f"── {header_label} ──", BRONZE_GOLD))
         for item in recent:
             content = item.get("content") or ""
             if not content:
@@ -576,7 +580,7 @@ class NexusApplication:
             else:
                 self.output(self._wrap_response(content))
                 self.output("")
-        self.output("── Akhir riwayat sesi ──")
+        self.output(self._paint("── Akhir riwayat sesi ──", BRONZE_GOLD))
         return True
 
     def _resume_latest_session(self):
@@ -2294,16 +2298,26 @@ class NexusApplication:
                 if self.config.get("conversation_ui") == "plain"
                 else CursesConversationUI
             )
-            ui = ui_class(
-                status=self.connection_status,
-                vault_status=self._vault_status_label(),
-                memory_status=(
+            ui_kwargs = {
+                "status": self.connection_status,
+                "title": "CYHOEDDUSS-MNEMOS",
+                "vault_status": self._vault_status_label(),
+                "memory_status": (
                     "ON" if self._memory_status_enabled() else "OFF"
                 ),
-                suggestions=self._conversation_suggestions(),
-            )
+                "suggestions": self._conversation_suggestions(),
+            }
+            model_parts = [
+                str(p).strip()
+                for p in (self.selected_provider, self.selected_model)
+                if p and str(p).strip()
+            ]
+            ui_kwargs["model_label"] = " · ".join(model_parts)
+            ui = ui_class(**ui_kwargs)
             if self.config.get("conversation_ui") == "plain":
                 self._clear_screen()
+                if hasattr(ui, "render_header"):
+                    ui.render_header()
 
             previous_output = self.output
             self._conversation_ui = ui
@@ -2829,6 +2843,7 @@ class NexusApplication:
         self.connected_provider = None
         self.connected_model = None
         self.config.update(default_model=model)
+        self._render_connection_status()
         self.output(f"Model dipilih: {model}")
 
     def _list_gemini_models(self):
@@ -4728,7 +4743,7 @@ class NexusApplication:
                 self.render_header()
                 self._show_main_menu()
                 try:
-                    prompt = f"{MINT}Pilihan > " if self.color else "Pilihan > "
+                    prompt = f"{AMBER_GOLD}Pilihan > " if self.color else "Pilihan > "
                     try:
                         choice = self.input_fn(prompt).strip()
                     finally:
@@ -4811,16 +4826,22 @@ class NexusApplication:
             self.render_header()
             vault_exists = self.vault.path.exists()
             if not vault_exists:
-                self.output("Vault belum dibuat. Buat Vault terlebih dahulu sebelum melanjutkan.")
+                self.output(self._paint("Vault belum dibuat. Buat Vault terlebih dahulu sebelum melanjutkan.", AMBER_GOLD))
                 self.output("1. Buat Vault")
                 self.output("2. Keluar")
             else:
-                self.output("Vault terkunci.")
+                self.output(self._paint("Vault terkunci.", AMBER_GOLD))
                 self.output("1. Buka Vault")
                 self.output("2. Keluar")
 
+            prompt = f"{AMBER_GOLD}Pilihan > " if self.color else "Pilihan > "
             try:
-                choice = self.input_fn("Pilihan > ").strip()
+                try:
+                    choice = self.input_fn(prompt).strip()
+                finally:
+                    if self.color and self.interactive_terminal:
+                        sys.stdout.write(RESET)
+                        sys.stdout.flush()
             except (EOFError, KeyboardInterrupt, StopIteration):
                 self.output("")
                 return False
@@ -4865,7 +4886,7 @@ class NexusApplication:
             if setup or first_setup:
                 if first_setup:
                     self.output(
-                        "Setup awal CYHOEDDUSS NEXUS: atur Provider, "
+                        "Setup awal CYHOEDDUSS-MNEMOS: atur Provider, "
                         "Smart Memory, Agent, Storage, dan UI lalu pilih 1."
                     )
                 self.run()

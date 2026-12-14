@@ -3,7 +3,8 @@
 import sys
 
 
-GOLD = "\033[38;2;240;198;106m"
+GOLD = "\033[38;2;245;166;35m"
+BRONZE = "\033[38;2;215;135;0m"
 RESET = "\033[0m"
 
 
@@ -13,14 +14,16 @@ class PlainTerminalConversationUI:
     def __init__(
         self,
         status="OFFLINE",
-        title="CYHOEDDUSS NEXUS",
+        title="CYHOEDDUSS-MNEMOS",
         suggestions=None,
         vault_status="TERKUNCI",
         memory_status="OFF",
         color=None,
+        model_label="",
     ):
         self.status = str(status)
         self.title = title
+        self.model_label = str(model_label or "")
         self.suggestions = tuple(suggestions or ())
         self.vault_status = str(vault_status)
         self.memory_status = str(memory_status)
@@ -34,6 +37,28 @@ class PlainTerminalConversationUI:
 
     def set_memory_status(self, status):
         self.memory_status = str(status)
+
+    def set_model(self, provider=None, model=None):
+        parts = [str(p).strip() for p in (provider, model) if p and str(p).strip()]
+        self.model_label = " · ".join(parts)
+
+    def render_header(self):
+        import shutil
+
+        width = max(
+            20,
+            min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
+        )
+        title = self.title
+        model_part = f"  ·  {self.model_label}" if self.model_label else ""
+        if self.color:
+            header_line = f"\033[1m{GOLD}{title}{RESET}{BRONZE}{model_part}{RESET}"
+            divider = f"{BRONZE}{'─' * width}{RESET}"
+        else:
+            header_line = f"{title}{model_part}"
+            divider = "─" * width
+        self.write(header_line)
+        self.write(divider, compact=True)
 
     def write(self, value="", compact=False):
         if value is not None and str(value):

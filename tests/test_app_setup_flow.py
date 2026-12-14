@@ -92,7 +92,7 @@ class SetupFlowTests(unittest.TestCase):
             app.run_cli()
             self.assertTrue(app.vault.path.exists())
             self.assertTrue(app.config.get("setup_completed"))
-            self.assertIn("Setup awal CYHOEDDUSS NEXUS", "\n".join(output))
+            self.assertIn("Setup awal CYHOEDDUSS-MNEMOS", "\n".join(output))
 
     def test_run_cli_subsequent_run_skips_menu_and_resumes_latest_session(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -53,7 +53,7 @@ def test_header_uses_nexus_identity_and_hint(tmp_path):
     app, output = make_app(tmp_path)
     app.render_header()
     rendered = "\n".join(output)
-    assert "CYHOEDDUSS NEXUS" in rendered
+    assert "CYHOEDDUSS-MNEMOS" in rendered
     assert "Intelligent & Secure AI Provider Gateway" in rendered
     assert "Gunakan /help" in rendered
 

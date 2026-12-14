@@ -172,3 +172,10 @@ def test_escape_closes_suggestions_without_cancelling_input():
     ui.running = True
     ui._draw = lambda: None
     assert ui._read_input() == "/"
+
+
+def test_default_title_and_set_model():
+    ui = CursesConversationUI()
+    assert ui.title == "CYHOEDDUSS-MNEMOS"
+    ui.set_model("gemini", "gemini-3.5-flash-lite")
+    assert ui.model_label == "gemini · gemini-3.5-flash-lite"

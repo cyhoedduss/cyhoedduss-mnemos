@@ -15,15 +15,17 @@ class CursesConversationUI:
     def __init__(
         self,
         status="OFFLINE",
-        title="CYHOEDDUSS NEXUS",
+        title="CYHOEDDUSS-MNEMOS",
         suggestions=None,
         vault_status="TERKUNCI",
         memory_status="OFF",
+        model_label="",
     ):
         self.status = status
         self.vault_status = str(vault_status)
         self.memory_status = str(memory_status)
         self.title = title
+        self.model_label = str(model_label or "")
         self.lines = []
         self.line_colors = []
         self.color_pairs = {}
@@ -47,26 +49,35 @@ class CursesConversationUI:
         self.memory_status = str(status)
         self._draw()
 
+    def set_model(self, provider=None, model=None):
+        parts = [str(p).strip() for p in (provider, model) if p and str(p).strip()]
+        self.model_label = " · ".join(parts)
+        self._draw()
+
+    def _named_attr(self, name):
+        pair = self.color_pairs.get(name)
+        return curses.color_pair(pair) if pair else 0
+
     def _color_attr(self, rgb=None):
         if not self.color_pairs or rgb is None:
             return 0
 
         red, green, blue = rgb
-        if green >= red and green >= blue:
+        if abs(red - green) <= 25 and abs(green - blue) <= 25:
+            name = "muted" if red < 220 else "white"
+        elif green >= red and green >= blue:
             name = "mint"
         elif blue >= red and blue >= green:
-            name = "cyan"
+            name = "gold_warm"
         elif red >= blue and green >= blue:
-            name = "yellow"
+            name = "gold_bright"
         else:
             name = "red"
 
-        pair = self.color_pairs.get(name)
-        return curses.color_pair(pair) if pair else 0
+        return self._named_attr(name)
 
     def _neutral_attr(self):
-        pair = self.color_pairs.get("white")
-        return curses.color_pair(pair) if pair else 0
+        return self._named_attr("ivory") or self._named_attr("white")
 
     def _extract_color(self, value):
         match = re.search(
@@ -87,13 +98,30 @@ class CursesConversationUI:
             except curses.error:
                 pass
 
-            definitions = (
-                ("mint", curses.COLOR_GREEN),
-                ("cyan", curses.COLOR_CYAN),
-                ("white", curses.COLOR_WHITE),
-                ("yellow", curses.COLOR_YELLOW),
-                ("red", curses.COLOR_RED),
-            )
+            if getattr(curses, "COLORS", 8) >= 256:
+                definitions = (
+                    ("gold_bright", 214),
+                    ("gold_warm", 172),
+                    ("ivory", 252),
+                    ("muted", 244),
+                    ("mint", 71),
+                    ("cyan", 214),
+                    ("white", 255),
+                    ("yellow", 214),
+                    ("red", 167),
+                )
+            else:
+                definitions = (
+                    ("gold_bright", curses.COLOR_YELLOW),
+                    ("gold_warm", curses.COLOR_YELLOW),
+                    ("ivory", curses.COLOR_WHITE),
+                    ("muted", curses.COLOR_WHITE),
+                    ("mint", curses.COLOR_GREEN),
+                    ("cyan", curses.COLOR_YELLOW),
+                    ("white", curses.COLOR_WHITE),
+                    ("yellow", curses.COLOR_YELLOW),
+                    ("red", curses.COLOR_RED),
+                )
             for pair_id, (name, color) in enumerate(definitions, 1):
                 try:
                     curses.init_pair(pair_id, color, -1)
@@ -113,11 +141,12 @@ class CursesConversationUI:
         if not value:
             return
 
-        attr = (
-            self._neutral_attr()
-            if value.startswith("❯ ")
-            else self._color_attr(self._extract_color(raw))
-        )
+        if value.startswith("❯ "):
+            attr = self._named_attr("white") or self._neutral_attr()
+        elif value.startswith(("Waktu respons:", "Token:", "⚙")):
+            attr = self._named_attr("muted") or self._neutral_attr()
+        else:
+            attr = self._color_attr(self._extract_color(raw)) or self._neutral_attr()
 
         if self.lines and self.lines[-1] and not compact:
             self.lines.append("")
@@ -259,9 +288,11 @@ class CursesConversationUI:
                 else "cyan" if self.status == "CHECKING"
                 else "red"
             )
+            gold_bright_attr = self._named_attr("gold_bright")
+            gold_warm_attr = self._named_attr("gold_warm") or gold_bright_attr
             self._safe_add(
                 0, 0, title, len(title),
-                curses.A_BOLD | self._color_attr((112, 221, 181)),
+                curses.A_BOLD | gold_bright_attr,
             )
             self._safe_add(0, len(title), " " * gap, gap)
 
@@ -274,15 +305,20 @@ class CursesConversationUI:
                 0, len(title) + gap, status,
                 max(1, width - len(title) - gap - 1), status_attr,
             )
+            model_line = (
+                f"Model: {self.model_label}"
+                if getattr(self, "model_label", "")
+                else "Intelligent & Secure AI Provider Gateway"
+            )
             self._safe_add(
-                1, 0, "Intelligent & Secure AI Provider Gateway",
-                width - 1, self._color_attr((85, 199, 232)),
+                1, 0, model_line,
+                width - 1, gold_warm_attr,
             )
 
             red_pair = self.color_pairs.get("red")
             red_attr = curses.color_pair(red_pair) if red_pair else 0
-            mint_attr = self._color_attr((112, 221, 181))
-            label_attr = self._color_attr((85, 199, 232))
+            mint_attr = self._named_attr("mint")
+            label_attr = gold_warm_attr
             status_segments = (
                 ("Vault: ", label_attr),
                 (
@@ -306,7 +342,7 @@ class CursesConversationUI:
 
             self._safe_add(
                 3, 0, "─" * (width - 1), width - 1,
-                self._color_attr((85, 199, 232)),
+                gold_warm_attr,
             )
 
             input_width = width - 1
@@ -369,7 +405,7 @@ class CursesConversationUI:
                     if line.startswith("❯ "):
                         prompt_attr = (
                             curses.A_BOLD
-                            | self._color_attr((240, 198, 106))
+                            | gold_bright_attr
                         )
                         self._safe_add(y, 0, "❯ ", 2, prompt_attr)
 
@@ -397,11 +433,11 @@ class CursesConversationUI:
 
             self._safe_add(
                 separator_y, 0, "─" * (width - 1), width - 1,
-                self._color_attr((85, 199, 232)),
+                gold_warm_attr,
             )
 
             prompt_attr = (
-                curses.A_BOLD | self._color_attr((240, 198, 106))
+                curses.A_BOLD | gold_bright_attr
             )
             neutral_attr = self._neutral_attr()
             for index, line in enumerate(visible_input):
