@@ -1,9 +1,11 @@
 :root {
     color-scheme: dark;
     --background: #000000;
-    --user-bubble: #123B32;
-    --mint: #70DDB5;
-    --cyan: #55C7E8;
+    --user-bubble: #281C08;
+    --user-bubble-border: #4A3410;
+    --gold: #F5A623;
+    --bronze: #D78700;
+    --emerald: #5FAF87;
     --text: #EAEAEA;
     --muted: #929292;
 }
@@ -68,8 +70,8 @@ textarea {
 .welcome-mark {
     display: grid;
     place-items: center;
-    color: #06130E;
-    background: var(--mint);
+    color: #0B0905;
+    background: var(--gold);
     font-weight: 800;
 }
 
@@ -82,15 +84,15 @@ textarea {
 
 .brand h1 {
     margin: 0;
-    font-size: 15px;
-    letter-spacing: 1.2px;
+    font-size: 14px;
+    letter-spacing: 0.8px;
 }
 
 .brand p {
     margin: 3px 0 0;
-    color: var(--muted);
-    font-size: 9px;
-    letter-spacing: 0.8px;
+    color: var(--bronze);
+    font-size: 11px;
+    letter-spacing: 0.4px;
 }
 
 .connection {
@@ -108,7 +110,7 @@ textarea {
     height: 7px;
     flex-shrink: 0;
     border-radius: 50%;
-    background: var(--cyan);
+    background: var(--emerald);
 }
 
 .fullscreen-button,
@@ -119,9 +121,9 @@ textarea {
     display: grid;
     place-items: center;
     padding: 0;
-    border: 0;
+    border: 1px solid #2A2012;
     border-radius: 50%;
-    color: var(--cyan);
+    color: var(--bronze);
     background: #151515;
     font-size: 23px;
     cursor: pointer;
@@ -134,9 +136,9 @@ textarea {
     display: grid;
     place-items: center;
     padding: 0;
-    border: 0;
+    border: 1px solid #2A2012;
     border-radius: 50%;
-    color: var(--mint);
+    color: var(--bronze);
     background: #151515;
     font-size: 23px;
     cursor: pointer;
@@ -194,6 +196,7 @@ textarea {
     padding: 11px 15px;
     border-radius: 18px;
     background: var(--user-bubble);
+    border: 1px solid var(--user-bubble-border);
     color: var(--text);
     font-size: 14px;
     line-height: 1.5;
@@ -235,8 +238,8 @@ textarea {
 }
 
 .suggestion-item[aria-selected="true"] {
-    background: #252525;
-    color: var(--mint);
+    background: #251C0E;
+    color: var(--gold);
 }
 
 .composer {
@@ -248,6 +251,10 @@ textarea {
     border: 1px solid #303030;
     border-radius: 18px;
     background: #111111;
+}
+
+.composer:focus-within {
+    border-color: var(--bronze);
 }
 
 .composer textarea {
@@ -273,8 +280,8 @@ textarea {
     padding: 0 15px;
     border: 0;
     border-radius: 12px;
-    background: var(--mint);
-    color: #06130E;
+    background: var(--gold);
+    color: #0B0905;
     font-size: 13px;
     font-weight: 700;
     cursor: pointer;
@@ -315,11 +322,11 @@ textarea:disabled {
     }
 
     .brand h1 {
-        font-size: 12px;
+        font-size: 11px;
     }
 
     .brand p {
-        font-size: 8px;
+        font-size: 9px;
     }
 
     .connection {
