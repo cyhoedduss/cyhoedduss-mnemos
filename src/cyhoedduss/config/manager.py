@@ -16,6 +16,9 @@ DEFAULTS = {
     "conversation_ui": "web",
     "telegram_allowed_user_id": None,
     "smart_memory_ai_extract": False,
+    "setup_completed": False,
+    "agent_default_enabled": False,
+    "smart_memory_providers": [],
     "storage_agent_access": False,
 }
 
@@ -173,6 +176,22 @@ class ConfigManager:
 
         if not isinstance(result["smart_memory_ai_extract"], bool):
             raise ConfigError("Invalid smart_memory_ai_extract setting.")
+
+        if not isinstance(result["setup_completed"], bool):
+            raise ConfigError("Invalid setup_completed setting.")
+
+        if not isinstance(result["agent_default_enabled"], bool):
+            raise ConfigError("Invalid agent_default_enabled setting.")
+
+        providers_mem = result["smart_memory_providers"]
+        if not isinstance(providers_mem, list) or any(
+            not isinstance(item, str) or not item.strip() or len(item.strip()) > 64
+            for item in providers_mem
+        ):
+            raise ConfigError("Invalid smart_memory_providers setting.")
+        result["smart_memory_providers"] = list(dict.fromkeys(
+            item.strip().lower() for item in providers_mem
+        ))
 
         if not isinstance(result["storage_agent_access"], bool):
             raise ConfigError("Invalid storage_agent_access setting.")

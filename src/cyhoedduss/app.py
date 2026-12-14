@@ -203,10 +203,20 @@ class NexusApplication:
         self._header_rendered = False
         self._register_available_providers()
 
-        # PowerBrain selalu menjadi provider awal NEXUS.
-        # Konfigurasi provider lain tetap tersedia untuk pemilihan manual.
-        self.selected_provider = "powerbrain"
-        self.selected_model = "gpt-5"
+        self._agent_enabled = bool(self.config.get("agent_default_enabled"))
+
+        # PowerBrain menjadi provider awal bila belum ada default_provider tersimpan.
+        configured_provider = self.config.get("default_provider")
+        configured_model = self.config.get("default_model")
+        if (
+            configured_provider
+            and configured_provider in self.engine.list_providers()
+        ):
+            self.selected_provider = configured_provider
+            self.selected_model = configured_model
+        else:
+            self.selected_provider = "powerbrain"
+            self.selected_model = "gpt-5"
 
     def _register_available_providers(self):
         if "gemini" not in self.engine.list_providers():
@@ -483,6 +493,18 @@ class NexusApplication:
         self.output(
             f"Smart Memory : {self._paint(memory_label, MINT if memory_label == 'ON' else off_color)}"
         )
+        agent_label = "ON" if getattr(self, "_agent_enabled", False) else "OFF"
+        try:
+            storage_access = bool(self.config.get("storage_agent_access"))
+        except Exception:
+            storage_access = False
+        storage_label = "ON" if storage_access else "OFF"
+        self.output(
+            f"Agent        : {self._paint(agent_label, MINT if agent_label == 'ON' else off_color)}"
+        )
+        self.output(
+            f"Storage      : {self._paint(storage_label, MINT if storage_label == 'ON' else off_color)}"
+        )
         self.output("")
         self.output("1. Mulai percakapan")
         self.output("2. Vault")
@@ -491,7 +513,578 @@ class NexusApplication:
         self.output("5. Status sistem")
         self.output("6. Bantuan")
         self.output("7. Antarmuka Percakapan")
+        self.output("8. Riwayat & Sesi (History)")
+        self.output("9. Agent & Web Search")
+        self.output("10. Storage")
+        self.output("11. Project & Persona")
+        self.output("12. Skill & Schedule")
         self.output("0. Keluar")
+
+    def _resume_latest_session(self):
+        history_enabled = (
+            getattr(self, "session_manager", None) is not None
+            and getattr(self, "history_manager", None) is not None
+            and getattr(getattr(self, "vault", None), "is_unlocked", False)
+            and getattr(self, "history_status", None) == "active"
+        )
+        if not history_enabled:
+            return False
+
+        sessions = self.session_manager.list_sessions(limit=1)
+        if sessions:
+            self._active_conversation_id = sessions[0]["id"]
+            self._active_conversation_provider = self.selected_provider
+            return True
+
+        self._active_conversation_id = None
+        self._active_conversation_provider = None
+        return False
+
+    def _menu_history(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Riwayat & Sesi (History)")
+            self.output("1. Daftar sesi percakapan")
+            self.output("2. Lanjutkan sesi terakhir")
+            self.output("3. Lanjutkan sesi tertentu")
+            self.output("4. Mulai sesi baru")
+            self.output("5. Lihat isi sesi")
+            self.output("6. Ubah judul sesi")
+            self.output("7. Hapus sesi")
+            self.output("8. Cari pesan lintas sesi")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("History > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self._history_command("list")
+                    self._pause_menu_result()
+                elif choice == "2":
+                    if self._resume_latest_session():
+                        self._conversation(auto_resume=False)
+                        return
+                    self._refresh_menu_screen()
+                    self.output("Belum ada sesi tersimpan. Memulai sesi baru...")
+                    self._conversation(auto_resume=False, new_session=True)
+                    return
+                elif choice == "3":
+                    self._refresh_menu_screen()
+                    self._history_command("list")
+                    ref = self.input_fn("Nomor sesi > ").strip()
+                    if ref:
+                        self._history_command("continue", ref)
+                        self._conversation(auto_resume=False)
+                        return
+                elif choice == "4":
+                    self.handle_line("/new")
+                    self._conversation(auto_resume=False, new_session=True)
+                    return
+                elif choice == "5":
+                    self._refresh_menu_screen()
+                    self._history_command("list")
+                    ref = self.input_fn("Nomor sesi > ").strip()
+                    if ref:
+                        self._refresh_menu_screen()
+                        self._history_command("show", ref)
+                        self._pause_menu_result()
+                elif choice == "6":
+                    self._refresh_menu_screen()
+                    self._history_command("list")
+                    ref = self.input_fn("Nomor sesi > ").strip()
+                    if ref:
+                        title = self.input_fn("Judul baru > ").strip()
+                        self._history_command("rename", ref, title)
+                        self._pause_menu_result()
+                elif choice == "7":
+                    self._refresh_menu_screen()
+                    self._history_command("list")
+                    ref = self.input_fn("Nomor sesi yang dihapus > ").strip()
+                    if ref:
+                        self._history_command("delete", ref)
+                        self._pause_menu_result()
+                elif choice == "8":
+                    query = self.input_fn("Kata kunci pencarian > ").strip()
+                    if query:
+                        self._refresh_menu_screen()
+                        self._history_command("search", query)
+                        self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _menu_agent_and_search(self):
+        while self.running:
+            self._refresh_menu_screen()
+            agent_status = "ON" if self._agent_enabled else "OFF"
+            search_status = "ON (1 pesan)" if self._search_pending else "OFF"
+            self.output("Agent & Web Search")
+            self.output(f"Status Agent      : {agent_status}")
+            self.output(f"Status Web Search : {search_status}")
+            self.output("")
+            self.output("1. Status Agent")
+            self.output("2. Aktifkan Agent (Default ON)")
+            self.output("3. Nonaktifkan Agent (Default OFF)")
+            self.output("4. Status Web Search")
+            self.output("5. Aktifkan Web Search (1 pesan berikutnya)")
+            self.output("6. Nonaktifkan Web Search")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Agent/Search > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self.handle_line("/agent status")
+                    self._pause_menu_result()
+                elif choice == "2":
+                    self._refresh_menu_screen()
+                    self.handle_line("/agent on")
+                    self._pause_menu_result()
+                elif choice == "3":
+                    self._refresh_menu_screen()
+                    self.handle_line("/agent off")
+                    self._pause_menu_result()
+                elif choice == "4":
+                    self._refresh_menu_screen()
+                    self.handle_line("/search status")
+                    self._pause_menu_result()
+                elif choice == "5":
+                    self._refresh_menu_screen()
+                    self.handle_line("/search")
+                    self._pause_menu_result()
+                elif choice == "6":
+                    self._refresh_menu_screen()
+                    self.handle_line("/search off")
+                    self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _menu_storage(self):
+        while self.running:
+            self._refresh_menu_screen()
+            try:
+                access = bool(self.config.get("storage_agent_access"))
+            except Exception:
+                access = False
+            self.output("Storage Kerja")
+            self.output(f"Akses Agent ke Storage : {'ON' if access else 'OFF'}")
+            self.output("")
+            self.output("1. Status Akses Storage")
+            self.output("2. Aktifkan Akses Agent ke Storage")
+            self.output("3. Nonaktifkan Akses Agent ke Storage")
+            self.output("4. Daftar File di Storage")
+            self.output("5. Info Folder Storage")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Storage > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self.handle_line("/storage access status")
+                    self._pause_menu_result()
+                elif choice == "2":
+                    self._refresh_menu_screen()
+                    self.handle_line("/storage access on")
+                    self._pause_menu_result()
+                elif choice == "3":
+                    self._refresh_menu_screen()
+                    self.handle_line("/storage access off")
+                    self._pause_menu_result()
+                elif choice == "4":
+                    self._refresh_menu_screen()
+                    self.handle_line("/storage list")
+                    self._pause_menu_result()
+                elif choice == "5":
+                    self._refresh_menu_screen()
+                    self.handle_line("/storage info")
+                    self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _menu_project(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Kelola Project")
+            self.output("1. Status proyek aktif")
+            self.output("2. Daftar proyek")
+            self.output("3. Buat proyek baru")
+            self.output("4. Pilih proyek aktif")
+            self.output("5. Tambah tugas proyek")
+            self.output("6. Selesaikan tugas proyek")
+            self.output("7. Catat keputusan proyek")
+            self.output("8. Lepas proyek aktif")
+            self.output("9. Hapus proyek")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Project > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self._project_command("status")
+                    self._pause_menu_result()
+                elif choice == "2":
+                    self._refresh_menu_screen()
+                    self._project_command("list")
+                    self._pause_menu_result()
+                elif choice == "3":
+                    name = self.input_fn("Nama proyek > ").strip()
+                    goal = self.input_fn("Tujuan proyek (opsional) > ").strip()
+                    if name:
+                        payload = f"{name}|{goal}" if goal else name
+                        self._refresh_menu_screen()
+                        self._project_command("create", payload)
+                        self._pause_menu_result()
+                elif choice == "4":
+                    self._refresh_menu_screen()
+                    self._project_command("list")
+                    ref = self.input_fn("Nomor proyek > ").strip()
+                    if ref:
+                        self._project_command("select", ref)
+                        self._pause_menu_result()
+                elif choice == "5":
+                    task = self.input_fn("Tugas baru > ").strip()
+                    if task:
+                        self._refresh_menu_screen()
+                        self._project_command("task", task)
+                        self._pause_menu_result()
+                elif choice == "6":
+                    self._refresh_menu_screen()
+                    self._project_command("status")
+                    ref = self.input_fn("Nomor tugas selesai > ").strip()
+                    if ref:
+                        self._project_command("done", ref)
+                        self._pause_menu_result()
+                elif choice == "7":
+                    decision = self.input_fn("Keputusan proyek > ").strip()
+                    if decision:
+                        self._refresh_menu_screen()
+                        self._project_command("decide", decision)
+                        self._pause_menu_result()
+                elif choice == "8":
+                    self._refresh_menu_screen()
+                    self._project_command("clear")
+                    self._pause_menu_result()
+                elif choice == "9":
+                    self._refresh_menu_screen()
+                    self._project_command("list")
+                    ref = self.input_fn("Nomor proyek yang dihapus > ").strip()
+                    if ref:
+                        self._project_command("delete", ref)
+                        self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _menu_persona(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Kelola Persona & Panggilan")
+            self.output("1. Daftar persona")
+            self.output("2. Pilih persona")
+            self.output("3. Hapus persona")
+            self.output("4. Lihat nama panggilan")
+            self.output("5. Atur nama panggilan")
+            self.output("6. Reset nama panggilan")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Persona > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self._persona_command("list")
+                    self._pause_menu_result()
+                elif choice == "2":
+                    self._refresh_menu_screen()
+                    self._persona_command("list")
+                    ref = self.input_fn("Nama/nomor persona > ").strip()
+                    if ref:
+                        self._persona_command("select", ref)
+                        self._pause_menu_result()
+                elif choice == "3":
+                    self._refresh_menu_screen()
+                    self._persona_command("list")
+                    ref = self.input_fn("Nama/nomor persona yang dihapus > ").strip()
+                    if ref:
+                        self._persona_command("delete", ref)
+                        self._pause_menu_result()
+                elif choice == "4":
+                    self._refresh_menu_screen()
+                    self._persona_command("address")
+                    self._pause_menu_result()
+                elif choice == "5":
+                    name = self.input_fn("Nama panggilan baru > ").strip()
+                    if name:
+                        self._refresh_menu_screen()
+                        self._persona_command("address", name)
+                        self._pause_menu_result()
+                elif choice == "6":
+                    self._refresh_menu_screen()
+                    self._persona_command("address", "reset")
+                    self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _menu_project_and_persona(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Project & Persona")
+            self.output("1. Kelola Project")
+            self.output("2. Kelola Persona & Panggilan")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Project/Persona > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+            if choice == "1":
+                self._menu_project()
+            elif choice == "2":
+                self._menu_persona()
+            else:
+                self._refresh_menu_screen()
+                self.output("Tidak ada pilihan.")
+                self._pause_menu_result()
+
+    def _menu_skill(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Kelola Skill")
+            self.output("1. Daftar skill")
+            self.output("2. Pakai skill")
+            self.output("3. Lepas skill aktif")
+            self.output("4. Lihat isi skill")
+            self.output("5. Buat skill baru")
+            self.output("6. Lihat usulan skill (pending)")
+            self.output("7. Setujui usulan skill")
+            self.output("8. Tolak usulan skill")
+            self.output("9. Hapus skill")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Skill > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["list"])
+                    self._pause_menu_result()
+                elif choice == "2":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["list"])
+                    ref = self.input_fn("Nama/nomor skill > ").strip()
+                    if ref:
+                        self._handle_skill_command(["use", ref])
+                        self._pause_menu_result()
+                elif choice == "3":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["clear"])
+                    self._pause_menu_result()
+                elif choice == "4":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["list"])
+                    ref = self.input_fn("Nama/nomor skill > ").strip()
+                    if ref:
+                        self._refresh_menu_screen()
+                        self._handle_skill_command(["show", ref])
+                        self._pause_menu_result()
+                elif choice == "5":
+                    name = self.input_fn("Nama skill > ").strip()
+                    desc = self.input_fn("Deskripsi singkat > ").strip()
+                    body = self.input_fn("Instruksi skill > ").strip()
+                    if name and body:
+                        self._refresh_menu_screen()
+                        self._handle_skill_command(["create", f"{name}|{desc}|{body}"])
+                        self._pause_menu_result()
+                elif choice == "6":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["pending"])
+                    self._pause_menu_result()
+                elif choice == "7":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["pending"])
+                    ref = self.input_fn("Nomor usulan disetujui > ").strip()
+                    if ref:
+                        self._handle_skill_command(["approve", ref])
+                        self._pause_menu_result()
+                elif choice == "8":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["pending"])
+                    ref = self.input_fn("Nomor usulan ditolak > ").strip()
+                    if ref:
+                        self._handle_skill_command(["reject", ref])
+                        self._pause_menu_result()
+                elif choice == "9":
+                    self._refresh_menu_screen()
+                    self._handle_skill_command(["list"])
+                    ref = self.input_fn("Nama/nomor skill dihapus > ").strip()
+                    if ref:
+                        self._handle_skill_command(["delete", ref])
+                        self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _menu_schedule(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Kelola Schedule")
+            self.output("1. Daftar jadwal")
+            self.output("2. Buat jadwal baru")
+            self.output("3. Jeda jadwal (pause)")
+            self.output("4. Lanjutkan jadwal (resume)")
+            self.output("5. Hapus jadwal")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Schedule > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self.handle_line("/schedule list")
+                    self._pause_menu_result()
+                elif choice == "2":
+                    name = self.input_fn("Nama jadwal > ").strip()
+                    spec = self.input_fn("Waktu/interval (mis. 07:00 atau 30m) > ").strip()
+                    prompt = self.input_fn("Prompt tugas > ").strip()
+                    if name and spec and prompt:
+                        self._refresh_menu_screen()
+                        self.handle_line(f"/schedule create {name}|{spec}|{prompt}")
+                        self._pause_menu_result()
+                elif choice == "3":
+                    self._refresh_menu_screen()
+                    self.handle_line("/schedule list")
+                    ref = self.input_fn("Nomor/ID jadwal dijeda > ").strip()
+                    if ref:
+                        self.handle_line(f"/schedule pause {ref}")
+                        self._pause_menu_result()
+                elif choice == "4":
+                    self._refresh_menu_screen()
+                    self.handle_line("/schedule list")
+                    ref = self.input_fn("Nomor/ID jadwal dilanjutkan > ").strip()
+                    if ref:
+                        self.handle_line(f"/schedule resume {ref}")
+                        self._pause_menu_result()
+                elif choice == "5":
+                    self._refresh_menu_screen()
+                    self.handle_line("/schedule list")
+                    ref = self.input_fn("Nomor/ID jadwal dihapus > ").strip()
+                    if ref:
+                        self.handle_line(f"/schedule delete {ref}")
+                        self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _menu_skill_and_schedule(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Skill & Schedule")
+            self.output("1. Kelola Skill")
+            self.output("2. Kelola Schedule")
+            self.output("0. Kembali")
+
+            try:
+                choice = self.input_fn("Skill/Schedule > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+
+            if choice in ("", "0"):
+                return
+            if choice == "1":
+                self._menu_skill()
+            elif choice == "2":
+                self._menu_schedule()
+            else:
+                self._refresh_menu_screen()
+                self.output("Tidak ada pilihan.")
+                self._pause_menu_result()
 
     def _configure_telegram_bot(self):
         if not getattr(self.vault, "is_unlocked", False):
@@ -1314,7 +1907,7 @@ class NexusApplication:
                     else:
                         self._vault_command("remove", selected)
                 else:
-                    self.output("Pilihan tidak dikenal. Masukkan angka 0 sampai 7.")
+                    self.output("Pilihan tidak dikenal. Masukkan angka 0 sampai 12.")
             except (CyhoeddussError, ValueError) as exc:
                 self.output(f"Error: {exc}")
 
@@ -1604,19 +2197,17 @@ class NexusApplication:
         self.output("Pilihan tidak valid.")
         return False
 
-    def _conversation(self):
+    def _conversation(self, *, auto_resume=True, new_session=False):
         if not self.selected_provider:
             raise ValidationError("Pilih provider terlebih dahulu.")
         if not self.selected_model:
             raise ValidationError("Pilih model terlebih dahulu.")
 
-        if (
-            self.interactive_terminal
-            and self.input_fn is input
-            and self.config.get("conversation_ui") != "telegram"
-        ):
-            if not self._prompt_session_selection():
-                return
+        if new_session:
+            self._active_conversation_id = None
+            self._active_conversation_provider = None
+        elif auto_resume and getattr(self, "_active_conversation_id", None) is None:
+            self._resume_latest_session()
 
         if (
             self.interactive_terminal
@@ -2021,6 +2612,7 @@ class NexusApplication:
                     "Buka Vault terlebih dahulu agar Smart Memory tersedia."
                 )
             manager.set_permission(provider_id, "memory", True)
+            self._persist_smart_memory_provider(provider_id, True)
             self._render_connection_status()
             self.output(
                 f"Izin Smart Memory untuk {provider_id} diaktifkan."
@@ -2029,6 +2621,7 @@ class NexusApplication:
 
         if action == "off":
             manager.set_permission(provider_id, "memory", False)
+            self._persist_smart_memory_provider(provider_id, False)
             self._render_connection_status()
             self.output(
                 f"Izin Smart Memory untuk {provider_id} dinonaktifkan."
@@ -2351,6 +2944,29 @@ class NexusApplication:
             return ui.suspend_call(self.secret_fn, prompt)
         return self.secret_fn(prompt)
 
+    def _restore_smart_memory_permissions(self):
+        try:
+            saved = list(self.config.get("smart_memory_providers") or [])
+        except Exception:
+            saved = []
+        registered = set(self.engine.list_providers())
+        for pid in saved:
+            if pid in registered and pid != "deepseek_web":
+                self.engine.permission_manager.set_permission(pid, "memory", True)
+
+    def _persist_smart_memory_provider(self, provider_id, enabled):
+        try:
+            saved = list(self.config.get("smart_memory_providers") or [])
+        except Exception:
+            saved = []
+        pid = provider_id.strip().lower()
+        if enabled:
+            if pid not in saved:
+                saved.append(pid)
+        else:
+            saved = [item for item in saved if item != pid]
+        self.config.update(smart_memory_providers=saved)
+
     def _open_smart_memory(self):
         """Open encrypted Smart Memory only while the Vault is unlocked."""
         if not getattr(self.vault, "is_unlocked", False):
@@ -2375,6 +2991,7 @@ class NexusApplication:
                 database_path,
                 key_factory=key_factory,
             )
+            self._restore_smart_memory_permissions()
             return True
         except Exception:
             self.smart_memory = None
@@ -3953,9 +4570,11 @@ class NexusApplication:
                 )
             elif args[0] == "on":
                 self._agent_enabled = True
+                self.config.update(agent_default_enabled=True)
                 self.output("Mode Agent Tool Loop diaktifkan.")
             elif args[0] == "off":
                 self._agent_enabled = False
+                self.config.update(agent_default_enabled=False)
                 self.output("Mode Agent Tool Loop dinonaktifkan.")
         elif command.name == "skill":
             self._handle_skill_command(args)
@@ -4072,6 +4691,16 @@ class NexusApplication:
                         self._help_menu()
                     elif choice == "7":
                         self._menu_conversation_ui()
+                    elif choice == "8":
+                        self._menu_history()
+                    elif choice == "9":
+                        self._menu_agent_and_search()
+                    elif choice == "10":
+                        self._menu_storage()
+                    elif choice == "11":
+                        self._menu_project_and_persona()
+                    elif choice == "12":
+                        self._menu_skill_and_schedule()
                     elif choice == "0":
                         self.running = False
                     elif choice.startswith("/"):
@@ -4104,15 +4733,87 @@ class NexusApplication:
             self.output("CYHOEDDUSS NEXUS ditutup.")
 
 
-def main(argv=None):
-    import sys
+    def _unlock_vault_if_needed(self):
+        if not self.vault.path.exists() or self.vault.is_unlocked:
+            return
+        for attempt in range(3):
+            try:
+                phrase = self._secret_input(
+                    "Passphrase Vault (Enter untuk lewati): "
+                )
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return
+            if not phrase:
+                return
+            try:
+                self.vault.unlock(phrase)
+                self._open_smart_memory()
+                return
+            except (CyhoeddussError, ValueError) as exc:
+                self.output(f"Error: {exc}")
+                if attempt == 2:
+                    self.output("Melanjutkan tanpa membuka Vault.")
 
+    def run_cli(self, *, setup=False, new_session=False):
+        try:
+            first_setup = not bool(self.config.get("setup_completed"))
+            if setup or first_setup:
+                if first_setup:
+                    self.output(
+                        "Setup awal CYHOEDDUSS NEXUS: atur Vault, Provider, "
+                        "Smart Memory, Agent, Storage, dan UI lalu pilih 1."
+                    )
+                self.run()
+                self.config.update(setup_completed=True)
+                return
+
+            self._unlock_vault_if_needed()
+            while self.running:
+                try:
+                    self._conversation(
+                        auto_resume=not new_session,
+                        new_session=new_session,
+                    )
+                except (CyhoeddussError, ValueError) as exc:
+                    self.output(f"Error: {exc}")
+                    self.run()
+                    break
+
+                if not self.running:
+                    break
+                self.run()
+                new_session = False
+        finally:
+            try:
+                self._close_smart_memory()
+            finally:
+                self.vault.close()
+
+
+def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
-    app = NexusApplication()
     if "--run-due-jobs" in args:
+        app = NexusApplication()
         app.run_due_schedules()
         return
-    app.run()
+
+    setup = False
+    new_session = False
+    for arg in args:
+        lowered = arg.strip().lower()
+        if lowered in ("setup", "--setup", "menu", "--menu"):
+            setup = True
+        elif lowered in ("--new", "new"):
+            new_session = True
+        elif lowered in ("-h", "--help", "help"):
+            print("Penggunaan: cyhoedduss [setup | --new | --help]")
+            print("  cyhoedduss         Langsung masuk chat (lanjutkan sesi terakhir)")
+            print("  cyhoedduss setup   Buka antarmuka pengaturan lengkap")
+            print("  cyhoedduss --new   Langsung masuk chat dengan sesi baru")
+            return
+
+    NexusApplication().run_cli(setup=setup, new_session=new_session)
 
 
 if __name__ == "__main__":
