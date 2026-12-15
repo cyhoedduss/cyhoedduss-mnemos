@@ -21,6 +21,12 @@ from .history.manager import HistoryManager, SessionManager
 from .history.encryption import HistoryCipher
 from .storage.database import SQLiteDatabase
 from .storage.file_storage import FileStorageManager
+from .storage.portable_crypto import (
+    decrypt_file_to_text,
+    encrypt_file_to_file,
+    encrypt_text_to_file,
+    normalize_cyenc_name,
+)
 from .providers.gemini import GeminiProviderAdapter
 from .providers.groq import GroqProviderAdapter
 from .providers.zai import ZaiProviderAdapter
@@ -527,6 +533,7 @@ class NexusApplication:
         self.output("10. Vault")
         self.output("11. Status Sistem")
         self.output("12. Bantuan")
+        self.output("13. Brankas File (.cyenc)")
         self.output(" 0. Keluar")
         self.output("")
 
@@ -743,6 +750,145 @@ class NexusApplication:
                 elif choice == "6":
                     self._refresh_menu_screen()
                     self.handle_line("/search off")
+                    self._pause_menu_result()
+                else:
+                    self._refresh_menu_screen()
+                    self.output("Tidak ada pilihan.")
+                    self._pause_menu_result()
+            except (CyhoeddussError, ValueError) as exc:
+                self._refresh_menu_screen()
+                self.output(f"Error: {exc}")
+                self._pause_menu_result()
+
+    def _list_brankas_files(self):
+        root = self.file_storage.ensure_ready()
+        items = []
+        for child in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+            if child.is_file() and not child.is_symlink() and child.name.lower().endswith(".cyenc"):
+                items.append(child)
+        return items
+
+    def _handle_brankas_command(self, args):
+        sub = args[0] if args else "list"
+        if sub == "list":
+            items = self._list_brankas_files()
+            self.output(f"Brankas File (.cyenc) di: {self.file_storage.root_dir}")
+            if not items:
+                self.output("Belum ada file .cyenc di folder storage.")
+                return
+            for idx, item in enumerate(items, 1):
+                self.output(f"  {idx}. {item.name} ({item.stat().st_size} B)")
+            return
+
+        if sub == "encrypt":
+            self.output("Sumber data:")
+            self.output("1. Tulis / tempel teks langsung")
+            self.output("2. Pilih file dari storage")
+            src_mode = self.input_fn("Pilih [1/2] > ").strip()
+            if src_mode not in ("1", "2"):
+                self.output("Dibatalkan.")
+                return
+            root = self.file_storage.ensure_ready()
+            if src_mode == "1":
+                self.output("Masukkan teks (akhiri dengan baris berisi 'END' saja):")
+                lines = []
+                while True:
+                    line = self.input_fn("")
+                    if line.strip() == "END":
+                        break
+                    lines.append(line)
+                plain_text = "\n".join(lines).strip()
+                if not plain_text:
+                    raise ValidationError("Teks tidak boleh kosong.")
+                raw_out = self.input_fn("Nama file hasil (misal rahasia.cyenc) > ").strip()
+                dest = root / normalize_cyenc_name(raw_out)
+                pw1 = self.secret_fn("Passphrase enkripsi (min 8 karakter): ")
+                pw2 = self.secret_fn("Ulangi passphrase: ")
+                if pw1 != pw2:
+                    raise ValidationError("Konfirmasi passphrase tidak cocok.")
+                res = encrypt_text_to_file(plain_text, dest, pw1)
+                self.output(f"Terenkripsi aman: {res['name']} ({res['size_bytes']} B)")
+                return
+
+            self.handle_line("/storage list")
+            target = self.input_fn("Nama atau nomor file sumber > ").strip()
+            src_file = self.file_storage.resolve_file(target)
+            raw_out = self.input_fn(f"Nama hasil [{src_file.name}.cyenc] > ").strip() or f"{src_file.name}.cyenc"
+            dest = root / normalize_cyenc_name(raw_out)
+            pw1 = self.secret_fn("Passphrase enkripsi (min 8 karakter): ")
+            pw2 = self.secret_fn("Ulangi passphrase: ")
+            if pw1 != pw2:
+                raise ValidationError("Konfirmasi passphrase tidak cocok.")
+            res = encrypt_file_to_file(src_file, dest, pw1)
+            self.output(f"Terenkripsi aman: {res['name']} ({res['size_bytes']} B)")
+            return
+
+        if sub == "decrypt":
+            items = self._list_brankas_files()
+            if not items:
+                self.output("Belum ada file .cyenc di folder storage.")
+                return
+            for idx, item in enumerate(items, 1):
+                self.output(f"  {idx}. {item.name}")
+            pick = self.input_fn("Pilih nomor atau nama file .cyenc > ").strip()
+            target_path = None
+            if pick.isdigit():
+                num = int(pick)
+                if 1 <= num <= len(items):
+                    target_path = items[num - 1]
+            else:
+                for item in items:
+                    if item.name == pick:
+                        target_path = item
+                        break
+            if target_path is None:
+                raise ValidationError("File .cyenc tidak ditemukan.")
+            pw = self.secret_fn("Masukkan passphrase dekripsi: ")
+            plain_text = decrypt_file_to_text(target_path, pw)
+            self.output("1. Tampilkan isi di layar saja (aman)")
+            self.output("2. Simpan ke file teks di storage")
+            out_mode = self.input_fn("Pilih [1/2] > ").strip() or "1"
+            if out_mode == "2":
+                default_name = target_path.name[:-6] if target_path.name.lower().endswith(".cyenc") else f"{target_path.name}.txt"
+                if "." not in default_name:
+                    default_name = f"{default_name}.txt"
+                out_name = self.input_fn(f"Nama file output [{default_name}] > ").strip() or default_name
+                res = self.file_storage.write_for_agent(out_name, plain_text, mode="overwrite")
+                self.output(f"Hasil dekripsi disimpan ke: {res['name']} ({res['size_human']})")
+            else:
+                self.output("--- ISI BRANKAS ---")
+                self.output(plain_text)
+                self.output("-------------------")
+            return
+
+    def _menu_brankas(self):
+        while self.running:
+            self._refresh_menu_screen()
+            self.output("Brankas File Terpisah (.cyenc)")
+            self.output("Terpisah total dari Vault, Smart Memory, dan Agent AI.")
+            self.output("")
+            self.output("1. Daftar File Brankas (.cyenc)")
+            self.output("2. Enkripsi Teks / File -> .cyenc")
+            self.output("3. Dekripsi File .cyenc")
+            self.output("0. Kembali")
+            try:
+                choice = self.input_fn("Brankas > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+            if choice in ("", "0"):
+                return
+            try:
+                if choice == "1":
+                    self._refresh_menu_screen()
+                    self.handle_line("/brankas list")
+                    self._pause_menu_result()
+                elif choice == "2":
+                    self._refresh_menu_screen()
+                    self.handle_line("/brankas encrypt")
+                    self._pause_menu_result()
+                elif choice == "3":
+                    self._refresh_menu_screen()
+                    self.handle_line("/brankas decrypt")
                     self._pause_menu_result()
                 else:
                     self._refresh_menu_screen()
@@ -2596,6 +2742,7 @@ class NexusApplication:
             ("/storage write NAMA|ISI", "Buat atau timpa file teks di storage"),
             ("/storage info", "Status folder kerja storage"),
             ("/storage access on|off|status", "Atur izin baca & tulis storage untuk Agent"),
+            ("/brankas", "Brankas enkripsi/dekripsi file .cyenc (terpisah)"),
             ("/ui plain", "Ganti ke antarmuka teks biasa"),
             ("/ui curses", "Ganti ke antarmuka terminal penuh"),
             ("/ui web", "Ganti ke antarmuka Web Chat"),
@@ -4825,6 +4972,8 @@ class NexusApplication:
             self._handle_schedule_command(args)
         elif command.name == "storage":
             self._handle_storage_command(args)
+        elif command.name == "brankas":
+            self._handle_brankas_command(args)
         elif command.name == "help":
             self._help()
         elif command.name == "status":
@@ -4901,7 +5050,7 @@ class NexusApplication:
                 self.render_header()
                 self._show_main_menu()
                 try:
-                    prompt = f"{AMBER_GOLD}Pilihan [0-12] > " if self.color else "Pilihan [0-12] > "
+                    prompt = f"{AMBER_GOLD}Pilihan [0-13] > " if self.color else "Pilihan [0-13] > "
                     try:
                         choice = self.input_fn(prompt).strip()
                     finally:
@@ -4942,6 +5091,8 @@ class NexusApplication:
                     elif choice == "12":
                         self._clear_screen()
                         self._help_menu()
+                    elif choice == "13":
+                        self._menu_brankas()
                     elif choice == "0":
                         self.running = False
                     elif choice.startswith("/"):
