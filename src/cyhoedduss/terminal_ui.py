@@ -266,13 +266,13 @@ class CursesConversationUI:
 
             if getattr(curses, "COLORS", 8) >= 256:
                 definitions = (
-                    ("gold_bright", 214),
+                    ("gold_bright", 220),
                     ("gold_warm", 172),
                     ("ivory", 252),
                     ("muted", 244),
-                    ("mint", 71),
+                    ("mint", 108),
                     ("cyan", 214),
-                    ("cyan_code", 81),
+                    ("cyan_code", 222),
                     ("white", 255),
                     ("yellow", 214),
                     ("red", 167),
@@ -310,13 +310,17 @@ class CursesConversationUI:
             return
 
         if value.startswith("❯ "):
-            attr = self._named_attr("white") or self._neutral_attr()
+            attr = curses.A_BOLD | (self._named_attr("gold_bright") or self._neutral_attr())
         elif value.startswith(("Waktu respons:", "Token:", "⚙")):
             attr = self._named_attr("muted") or self._neutral_attr()
         else:
             attr = self._color_attr(self._extract_color(raw)) or self._neutral_attr()
 
-        if self.lines and self.lines[-1] and not compact:
+        if value.startswith("❯ ") and self.lines:
+            if self.lines[-1] != "───":
+                self.lines.append("───")
+                self.line_colors.append(self._named_attr("gold_warm"))
+        elif self.lines and self.lines[-1] and self.lines[-1] != "───" and not compact and not value.startswith("▎ "):
             self.lines.append("")
             self.line_colors.append(0)
 
@@ -325,6 +329,10 @@ class CursesConversationUI:
             self.lines.append(part)
             self.line_colors.append(attr)
 
+        if value.startswith("❯ "):
+            self.lines.append("───")
+            self.line_colors.append(self._named_attr("gold_warm"))
+
         self._stream_active = False
         self.scroll_offset = 0
         self._draw()
@@ -332,7 +340,7 @@ class CursesConversationUI:
     def begin_stream(self, prefix=""):
         """Start a stream with a separate provider label and neutral body."""
         with self._lock:
-            self.write(prefix)
+            self.write(prefix, compact=True)
             if prefix and self.lines:
                 self.lines.append("")
                 self.line_colors.append(0)
@@ -476,7 +484,7 @@ class CursesConversationUI:
             spans.append((num_match.group(1), "bullet"))
             rest = num_match.group(2)
 
-        pattern = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`)")
+        pattern = re.compile(r"(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)")
         pos = 0
         for m in pattern.finditer(rest):
             if m.start() > pos:
@@ -484,6 +492,8 @@ class CursesConversationUI:
             tok = m.group(0)
             if tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
                 spans.append((tok[2:-2], "bold"))
+            elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
+                spans.append((tok[1:-1], "italic"))
             elif tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
                 spans.append((tok[1:-1], "code"))
             else:
@@ -509,12 +519,36 @@ class CursesConversationUI:
                 attr = curses.A_BOLD | gold_bright_attr
             elif kind == "bold":
                 attr = bold_attr
+            elif kind == "italic":
+                attr = getattr(curses, "A_ITALIC", 0) | (self._named_attr("ivory") or base_attr)
             elif kind == "code":
                 attr = code_attr
             else:
                 attr = base_attr
             self._safe_add(y, x, seg, avail, attr)
             x += len(seg)
+
+    @staticmethod
+    def _wrap_input_lines(text: str, width: int, prompt_label: str = "❯ ") -> list[str]:
+        indent = " " * len(prompt_label)
+        result: list[str] = []
+        for idx, para in enumerate(text.split("\n")):
+            first_indent = prompt_label if idx == 0 else indent
+            if not para:
+                result.append(first_indent)
+                continue
+            wrapped = textwrap.wrap(
+                para,
+                width=width,
+                initial_indent=first_indent,
+                subsequent_indent=indent,
+                replace_whitespace=False,
+                drop_whitespace=False,
+                break_long_words=True,
+                break_on_hyphens=False,
+            )
+            result.extend(wrapped or [first_indent])
+        return result or [prompt_label]
 
     def _safe_add(self, y, x, value, width, attr=0):
         if width <= 0:
@@ -641,22 +675,17 @@ class CursesConversationUI:
                 3, 0, "─" * (width - 1), width - 1,
                 gold_warm_attr,
             )
+            emblem = " ✦ ◈ ✦ "
+            if width - 1 > len(emblem) + 4:
+                ex = (width - 1 - len(emblem)) // 2
+                self._safe_add(3, ex, emblem, len(emblem), curses.A_BOLD | gold_bright_attr)
 
             input_width = width - 1
             prompt_label = "❯ "
             prompt_indent = " " * len(prompt_label)
 
             input_lines = (
-                textwrap.wrap(
-                    self.input_buffer,
-                    width=input_width,
-                    initial_indent=prompt_label,
-                    subsequent_indent=prompt_indent,
-                    replace_whitespace=False,
-                    drop_whitespace=False,
-                    break_long_words=True,
-                    break_on_hyphens=False,
-                )
+                self._wrap_input_lines(self.input_buffer, input_width, prompt_label)
                 if self.input_buffer else [prompt_label]
             )
 
@@ -697,10 +726,15 @@ class CursesConversationUI:
                         attr = self._neutral_attr()
 
                     y = chat_top + index
-                    if line.startswith("❯ "):
-                        self._safe_add(y, 0, line, width - 1, attr)
-                        prompt_attr = curses.A_BOLD | gold_bright_attr
-                        self._safe_add(y, 0, "❯ ", 2, prompt_attr)
+                    if line.strip() == "───":
+                        div_attr = getattr(curses, "A_DIM", 0) | gold_warm_attr
+                        self._safe_add(y, 0, "─" * (width - 1), width - 1, div_attr)
+                    elif line.startswith("❯ ") or attr == (curses.A_BOLD | gold_bright_attr):
+                        user_attr = curses.A_BOLD | gold_bright_attr
+                        self._safe_add(y, 0, line, width - 1, user_attr)
+                    elif line.startswith("▎ "):
+                        model_attr = curses.A_BOLD | (self._named_attr("mint") or gold_bright_attr)
+                        self._safe_add(y, 0, line, width - 1, model_attr)
                     else:
                         self._render_markdown_line(y, line, width - 1, attr)
 
@@ -715,7 +749,7 @@ class CursesConversationUI:
                 )
                 max_cmd = max(len(filtered_suggestions[first + r]) for r in range(panel_count))
                 cmd_col = min(24, max(14, max_cmd + 4))
-                desc_attr_normal = gold_warm_attr or self._named_attr("muted")
+                desc_attr_normal = self._named_attr("ivory") or self._named_attr("white")
                 for row in range(panel_count):
                     item_index = first + row
                     item = filtered_suggestions[item_index]
@@ -723,7 +757,7 @@ class CursesConversationUI:
                     is_sel = item_index == selected
                     attr = (
                         curses.A_REVERSE | curses.A_BOLD
-                        if is_sel else gold_bright_attr
+                        if is_sel else curses.A_BOLD | gold_bright_attr
                     )
                     desc = self.COMMAND_DESCRIPTIONS.get(item, "")
                     left_text = (marker + item).ljust(cmd_col)[:cmd_col]
@@ -731,8 +765,9 @@ class CursesConversationUI:
                     self._safe_add(row_y, 0, left_text, cmd_col, attr)
                     if width - 1 > cmd_col:
                         avail_desc = width - 1 - cmd_col
-                        desc_vis = desc[:avail_desc].ljust(avail_desc) if is_sel else desc[:avail_desc]
-                        desc_attr = (curses.A_REVERSE if is_sel else desc_attr_normal)
+                        desc_full = f"│ {desc}" if desc else ""
+                        desc_vis = desc_full[:avail_desc].ljust(avail_desc) if is_sel else desc_full[:avail_desc]
+                        desc_attr = (curses.A_REVERSE | curses.A_BOLD if is_sel else desc_attr_normal)
                         self._safe_add(row_y, cmd_col, desc_vis, avail_desc, desc_attr)
 
             self._safe_add(
@@ -746,7 +781,11 @@ class CursesConversationUI:
                 act_attr = curses.A_BOLD | (self._named_attr("cyan_code") or gold_bright_attr)
                 self._safe_add(separator_y, 0, act_text, width - 1, act_attr)
             elif not self.input_buffer and width >= 40:
-                hint = " / perintah · Ctrl+U hapus · PGUP/DN scroll "
+                hint = (
+                    " / menu · Alt+Enter baris baru · Ctrl+U hapus "
+                    if width >= 50
+                    else " / perintah · Alt+Enter baris baru "
+                )
                 self._safe_add(separator_y, 0, hint, width - 1, self._named_attr("muted"))
             if self.scroll_offset > 0:
                 badge = f" [↑ {self.scroll_offset} baris | END] "
@@ -772,16 +811,7 @@ class CursesConversationUI:
             else:
                 prefix_text = self.input_buffer[:self.cursor_pos]
                 prefix_lines = (
-                    textwrap.wrap(
-                        prefix_text,
-                        width=input_width,
-                        initial_indent=prompt_label,
-                        subsequent_indent=prompt_indent,
-                        replace_whitespace=False,
-                        drop_whitespace=False,
-                        break_long_words=True,
-                        break_on_hyphens=False,
-                    )
+                    self._wrap_input_lines(prefix_text, input_width, prompt_label)
                     if prefix_text else [prompt_label]
                 )
                 hidden_top = max(0, len(input_lines) - max_prompt_lines)
@@ -818,6 +848,8 @@ class CursesConversationUI:
                 if not isinstance(key, str):
                     break
                 sequence += key
+                if len(sequence) == 1 and sequence in ("\n", "\r"):
+                    break
                 if len(sequence) > 1 and 0x40 <= ord(sequence[-1]) <= 0x7E:
                     break
         finally:
@@ -893,6 +925,17 @@ class CursesConversationUI:
 
             if key == "\x1b":
                 sequence = self._read_escape_sequence()
+
+                if sequence in ("\n", "\r"):
+                    pos = max(0, min(self.cursor_pos, len(self.input_buffer)))
+                    self.input_buffer = (
+                        self.input_buffer[:pos] + "\n" + self.input_buffer[pos:]
+                    )
+                    self.cursor_pos = pos + 1
+                    self.history_index = None
+                    self.suggestions_open = False
+                    self._draw()
+                    continue
 
                 if sequence == "[200~":
                     self._read_bracketed_paste()

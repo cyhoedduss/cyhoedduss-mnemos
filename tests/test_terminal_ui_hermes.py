@@ -97,3 +97,19 @@ def test_stream_text_smooth_and_command_descriptions() -> None:
     assert any("Halo Partner, teks ini mengalir halus." in ln for ln in ui.lines)
     assert ui.COMMAND_DESCRIPTIONS["/new"]
     assert ui.COMMAND_DESCRIPTIONS["/brankas encrypt"]
+
+
+def test_alt_enter_inserts_newline_and_wraps_input() -> None:
+    ui = CursesConversationUI()
+    keys = [
+        "b", "a", "r", "i", "s", "1",
+        "\x1b", "\n",
+        "b", "a", "r", "i", "s", "2",
+        "\n",
+    ]
+    ui.screen = _FakeScreen(keys)
+    ui.running = True
+    submitted = ui._read_input()
+    assert submitted == "baris1\nbaris2"
+    wrapped = CursesConversationUI._wrap_input_lines("baris1\nbaris2\n", 40)
+    assert wrapped == ["❯ baris1", "  baris2", "  "]

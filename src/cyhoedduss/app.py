@@ -596,6 +596,9 @@ class NexusApplication:
                 prefix = self._paint("❯ ", GOLD) if self.color else "❯ "
                 self.output(f"{prefix}{content}")
             else:
+                prov = item.get("provider") or self.selected_provider
+                if prov:
+                    self.output(self._paint(f"▎ {prov}", CYAN))
                 self.output(self._wrap_response(content))
                 self.output("")
         self.output(self._paint("── Akhir riwayat sesi ──", BRONZE_GOLD))
@@ -2773,6 +2776,10 @@ class NexusApplication:
             ]
             ui_kwargs["model_label"] = " · ".join(model_parts)
             ui = ui_class(**ui_kwargs)
+            if hasattr(ui, "set_agent_status"):
+                ui.set_agent_status(
+                    "ON" if getattr(self, "_agent_enabled", False) else "OFF"
+                )
             if self.config.get("conversation_ui") == "plain":
                 self._clear_screen()
                 if hasattr(ui, "render_header"):
@@ -4165,7 +4172,7 @@ class NexusApplication:
         try:
             if live_stream and ui is not None:
                 ui.begin_stream(
-                    self._paint(self.selected_provider, CYAN) + " "
+                    self._paint(f"▎ {self.selected_provider}", CYAN)
                 )
                 stream_started = True
                 try:
@@ -4414,7 +4421,7 @@ class NexusApplication:
             if ui is not None and hasattr(ui, "stream_text_smooth"):
                 ui.stream_text_smooth(
                     response.content,
-                    prefix=self._paint(f"{response.provider} >", CYAN),
+                    prefix=self._paint(f"▎ {response.provider}", CYAN),
                 )
             else:
                 self.output(self._paint(f"{response.provider} >", CYAN))
@@ -5207,10 +5214,12 @@ class NexusApplication:
             elif args[0] == "on":
                 self._agent_enabled = True
                 self.config.update(agent_default_enabled=True)
+                self._render_connection_status()
                 self.output("Mode Agent Tool Loop diaktifkan.")
             elif args[0] == "off":
                 self._agent_enabled = False
                 self.config.update(agent_default_enabled=False)
+                self._render_connection_status()
                 self.output("Mode Agent Tool Loop dinonaktifkan.")
         elif command.name == "skill":
             self._handle_skill_command(args)
