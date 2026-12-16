@@ -45,3 +45,11 @@ def test_storage_phase1_blocks_traversal_and_cyenc(tmp_path):
 
     with pytest.raises(ValidationError):
         mgr.trash_file("rahasia.txt.cyenc")
+
+
+def test_storage_phase1_write_for_agent_subdir(tmp_path):
+    mgr = FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+    res = mgr.write_for_agent("uji_sub/catatan.txt", "isi subfolder")
+    assert (mgr.root_dir / "uji_sub/catatan.txt").read_text(encoding="utf-8") == "isi subfolder"
+    assert "uji_sub/catatan.txt" in [f["name"] for f in mgr.list_files()]

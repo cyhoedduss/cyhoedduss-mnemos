@@ -545,7 +545,7 @@ class FileStorageManager:
         if norm_mode not in ("create", "overwrite", "append"):
             raise ValidationError("Mode tulis tidak valid. Gunakan create, overwrite, atau append.")
 
-        clean_name = self.sanitize_filename(filename)
+        clean_name = self.sanitize_relative_path(filename, allow_dir=False).as_posix()
         _, ext = _split_name_and_ext(clean_name)
         if ext not in TEXT_CODE_EXTENSIONS:
             raise ValidationError(
@@ -582,6 +582,7 @@ class FileStorageManager:
                     f"Ukuran file ({format_size(len(payload))}) melebihi batas maksimal "
                     f"{format_size(self.max_file_bytes)}."
                 )
+            dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(payload)
 
         final_size = dest.stat().st_size
