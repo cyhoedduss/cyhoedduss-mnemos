@@ -3679,6 +3679,15 @@ class NexusApplication:
         client = DuckDuckGoWebSearchClient()
         return asyncio.run(client.search(query))
 
+    def _queue_python_exec(self, item):
+        self._pending_python_exec = item
+        if isinstance(item, dict) and item.get("script"):
+            preview = item.get("preview") or ""
+            self.output(
+                f"📄 Preview script '{item['script']}' (ketik 'ya' untuk menjalankan):\n"
+                f"```python\n{preview}\n```"
+            )
+
     def _record_agent_tool_call(self, name, args_obj=None):
         from datetime import datetime
         ts = datetime.now().strftime("%H:%M:%S")
@@ -3709,7 +3718,7 @@ class NexusApplication:
             skill_manager=self.skill_manager,
             file_storage=self.file_storage,
             storage_access_checker=lambda: bool(self.config.get("storage_agent_access")),
-            request_python_exec_fn=lambda item: setattr(self, "_pending_python_exec", item),
+            request_python_exec_fn=self._queue_python_exec,
             delegate_send_fn=(
                 (lambda req: self.engine.send(self.selected_provider, req))
                 if self.selected_provider and self.selected_provider != "deepseek_web"

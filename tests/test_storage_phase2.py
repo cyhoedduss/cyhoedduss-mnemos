@@ -40,3 +40,59 @@ def test_phase2_blocks_tampering_and_dangerous_imports(tmp_path):
     good.write_text("print('diubah diam-diam')\n", encoding="utf-8")
     with pytest.raises(ValidationError):
         mgr.execute_prepared_python(pending)
+
+
+def test_phase2_runtime_audit_hook_blocks_escape_cyenc_and_network(tmp_path):
+    mgr = FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+
+    outside = tmp_path / "luar_rahasia.txt"
+    outside.write_text("rahasia", encoding="utf-8")
+
+    # Dynamic path construction trying to read outside storage
+    escape_py = mgr.root_dir / "escape.py"
+    escape_py.write_text(
+        f"p = ''.join({list(str(outside))!r})\n"
+        "print(open(p, 'r').read())\n",
+        encoding="utf-8",
+    )
+    res1 = mgr.execute_prepared_python(mgr.prepare_python_run("escape.py"))
+    assert res1["returncode"] != 0
+    assert "PermissionError" in res1["stderr"]
+
+    # Trying to read .cyenc dynamically
+    (mgr.root_dir / "kunci.txt.cyenc").write_bytes(b"CYENC1abc")
+    cyenc_py = mgr.root_dir / "baca_cyenc.py"
+    cyenc_py.write_text(
+        "name = 'kunci.txt.' + 'cyenc'\n"
+        "print(open(name, 'rb').read())\n",
+        encoding="utf-8",
+    )
+    res2 = mgr.execute_prepared_python(mgr.prepare_python_run("baca_cyenc.py"))
+    assert res2["returncode"] != 0
+    assert "PermissionError" in res2["stderr"]
+
+    # Trying to open network socket
+    net_py = mgr.root_dir / "net.py"
+    net_py.write_text(
+        "import socket\n"
+        "s = socket.socket()\n"
+        "s.connect(('127.0.0.1', 80))\n",
+        encoding="utf-8",
+    )
+    res3 = mgr.execute_prepared_python(mgr.prepare_python_run("net.py"))
+    assert res3["returncode"] != 0
+    assert "PermissionError" in res3["stderr"]
+
+    # Normal stdlib usage + writing inside storage still works
+    ok_py = mgr.root_dir / "normal.py"
+    ok_py.write_text(
+        "import json, math\n"
+        "with open('out.json', 'w', encoding='utf-8') as f:\n"
+        "    json.dump({'sqrt': math.sqrt(16)}, f)\n"
+        "print('DONE')\n",
+        encoding="utf-8",
+    )
+    res4 = mgr.execute_prepared_python(mgr.prepare_python_run("normal.py"))
+    assert res4["returncode"] == 0
+    assert "DONE" in res4["stdout"]

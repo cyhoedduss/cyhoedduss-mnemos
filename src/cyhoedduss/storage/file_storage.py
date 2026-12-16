@@ -950,6 +950,7 @@ class FileStorageManager:
             "args": raw_args,
             "timeout_sec": timeout,
             "sha256": sha256,
+            "preview": code[:1500],
         }
 
     def execute_prepared_python(self, pending: dict) -> dict:
@@ -980,7 +981,51 @@ class FileStorageManager:
             "PYTHONDONTWRITEBYTECODE": "1",
         }
 
-        cmd = [sys.executable, str(target), *(pending.get("args") or [])]
+        audit_wrapper = (
+            "import os, runpy, sys\n"
+            "_ROOT = os.path.realpath(sys.argv[1])\n"
+            "_TARGET = os.path.realpath(sys.argv[2])\n"
+            "_READ_ALLOW = tuple(os.path.realpath(os.path.join(p, 'lib')) for p in (sys.prefix, sys.base_prefix, sys.exec_prefix) if p)\n"
+            "_SITE_ALLOW = tuple(os.path.realpath(p) for p in sys.path if p and 'site-packages' in p or 'lib/python' in p)\n"
+            "_SAFE_PREFIXES = _READ_ALLOW + _SITE_ALLOW\n"
+            "def _in_dir(path_val, base):\n"
+            "    return path_val == base or path_val.startswith(base + os.sep)\n"
+            "def _check_path(raw_p, write=False):\n"
+            "    if not isinstance(raw_p, (str, bytes, os.PathLike)):\n"
+            "        return\n"
+            "    p_str = os.fsdecode(raw_p)\n"
+            "    if not p_str or p_str.startswith('/dev/'):\n"
+            "        return\n"
+            "    rp = os.path.realpath(p_str)\n"
+            "    if rp.lower().endswith('.cyenc'):\n"
+            "        raise PermissionError('Akses ke file .cyenc dilarang di sandbox')\n"
+            "    if _in_dir(rp, _ROOT):\n"
+            "        return\n"
+            "    if not write and any(_in_dir(rp, pref) for pref in _SAFE_PREFIXES):\n"
+            "        return\n"
+            "    raise PermissionError(f'Akses di luar folder storage ditolak: {p_str}')\n"
+            "def _audit(event, args):\n"
+            "    if event == 'open' and args:\n"
+            "        path_arg = args[0]\n"
+            "        mode_arg = str(args[1]) if len(args) > 1 and args[1] else 'r'\n"
+            "        is_w = any(c in mode_arg for c in ('w', 'a', 'x', '+'))\n"
+            "        _check_path(path_arg, write=is_w)\n"
+            "    elif event in ('os.remove', 'os.unlink', 'os.rmdir', 'os.mkdir', 'os.chmod') and args:\n"
+            "        _check_path(args[0], write=True)\n"
+            "    elif event == 'os.rename' and len(args) >= 2:\n"
+            "        _check_path(args[0], write=True)\n"
+            "        _check_path(args[1], write=True)\n"
+            "    elif event == 'os.chdir' and args:\n"
+            "        _check_path(args[0], write=False)\n"
+            "    elif event in ('subprocess.Popen', 'os.system', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
+            "        raise PermissionError(f'Operasi sistem {event} dilarang di sandbox')\n"
+            "    elif event == 'socket.connect':\n"
+            "        raise PermissionError('Koneksi jaringan dilarang di sandbox storage')\n"
+            "sys.argv = [_TARGET] + sys.argv[3:]\n"
+            "sys.addaudithook(_audit)\n"
+            "runpy.run_path(_TARGET, run_name='__main__')\n"
+        )
+        cmd = [sys.executable, "-c", audit_wrapper, str(root), str(target), *(pending.get("args") or [])]
         timeout = max(1, min(30, int(pending.get("timeout_sec") or 15)))
         try:
             proc = subprocess.run(
