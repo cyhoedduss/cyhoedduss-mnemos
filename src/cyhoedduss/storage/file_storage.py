@@ -6,7 +6,13 @@ from datetime import datetime
 import os
 from pathlib import Path
 import re
+import ast
+import hashlib
+import os
+import shlex
 import shutil
+import subprocess
+import sys
 from uuid import uuid4
 import tarfile
 import zipfile
@@ -801,3 +807,130 @@ class FileStorageManager:
                 shutil.rmtree(child)
                 count += 1
         return count
+
+    @staticmethod
+    def _guard_python_source(code: str) -> None:
+        lowered = code.lower()
+        for bad in ("/data/data/com.termux", ".cyenc", "../", "..\\"):
+            if bad in lowered:
+                raise ValidationError(f"Script ditolak karena mereferensikan path terlarang: '{bad}'.")
+        try:
+            tree = ast.parse(code)
+        except SyntaxError as exc:
+            raise ValidationError(f"Syntax error di script Python: {exc}") from exc
+
+        blocked_modules = {"subprocess", "pty", "ctypes"}
+        blocked_os_attrs = {"system", "popen", "spawnl", "spawnlp", "spawnv", "spawnvp", "execv", "execl"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top in blocked_modules:
+                        raise ValidationError(f"Modul '{top}' tidak diizinkan di sandbox storage.")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top = node.module.split(".")[0]
+                if top in blocked_modules:
+                    raise ValidationError(f"Modul '{top}' tidak diizinkan di sandbox storage.")
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id == "os" and node.attr in blocked_os_attrs:
+                    raise ValidationError(f"Pemanggilan 'os.{node.attr}' tidak diizinkan di sandbox storage.")
+
+    def prepare_python_run(
+        self,
+        script_path: str,
+        *,
+        args: str | list[str] = "",
+        timeout_sec: int = 15,
+    ) -> dict:
+        root = self.ensure_ready().resolve()
+        target = self.resolve_file(script_path)
+        if target.suffix.lower() != ".py":
+            raise ValidationError("Hanya file berekstensi '.py' yang dapat dijalankan.")
+        try:
+            code = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValidationError("File script harus berupa teks UTF-8.") from exc
+
+        self._guard_python_source(code)
+        sha256 = hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+        if isinstance(args, str):
+            raw_args = shlex.split(args) if args.strip() else []
+        elif isinstance(args, list):
+            raw_args = [str(a) for a in args]
+        else:
+            raise ValidationError("Format argumen script tidak valid.")
+        for item in raw_args:
+            if "\x00" in item:
+                raise ValidationError("Argumen mengandung karakter tidak valid.")
+
+        try:
+            timeout = int(timeout_sec)
+        except (TypeError, ValueError):
+            timeout = 15
+        timeout = max(1, min(30, timeout))
+
+        return {
+            "script": target.relative_to(root).as_posix(),
+            "args": raw_args,
+            "timeout_sec": timeout,
+            "sha256": sha256,
+        }
+
+    def execute_prepared_python(self, pending: dict) -> dict:
+        if not isinstance(pending, dict) or not pending.get("script"):
+            raise ValidationError("Permintaan eksekusi Python tidak valid.")
+        root = self.ensure_ready().resolve()
+        target = self.resolve_file(str(pending["script"]))
+        if target.suffix.lower() != ".py":
+            raise ValidationError("Hanya file '.py' yang dapat dijalankan.")
+
+        code = target.read_text(encoding="utf-8")
+        self._guard_python_source(code)
+        current_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        if current_hash != pending.get("sha256"):
+            raise ValidationError(
+                "Isi script berubah setelah permintaan konfirmasi; silakan minta ulang eksekusi."
+            )
+
+        sandbox_tmp = root / ".sandbox_tmp"
+        sandbox_tmp.mkdir(parents=True, exist_ok=True)
+        clean_env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "LC_ALL": os.environ.get("LC_ALL", "C.UTF-8"),
+            "HOME": str(sandbox_tmp),
+            "TMPDIR": str(sandbox_tmp),
+            "PYTHONNOUSERSITE": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+
+        cmd = [sys.executable, str(target), *(pending.get("args") or [])]
+        timeout = max(1, min(30, int(pending.get("timeout_sec") or 15)))
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(root),
+                env=clean_env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            return {
+                "script": target.relative_to(root).as_posix(),
+                "returncode": proc.returncode,
+                "stdout": (proc.stdout or "")[:8000],
+                "stderr": (proc.stderr or "")[:8000],
+                "timed_out": False,
+            }
+        except subprocess.TimeoutExpired as exc:
+            out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            return {
+                "script": target.relative_to(root).as_posix(),
+                "returncode": -1,
+                "stdout": out[:8000],
+                "stderr": (err + f"\n[Timeout setelah {timeout} detik]").strip()[:8000],
+                "timed_out": True,
+            }

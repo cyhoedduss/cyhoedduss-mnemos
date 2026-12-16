@@ -185,6 +185,7 @@ class NexusApplication:
         from .skills import SkillManager
         self.skill_manager = SkillManager(self.config.path.parent / "skills", include_builtins=True)
         self._active_skill_name = None
+        self._pending_python_exec = None
         self._last_skill_list = []
         self._last_skill_pending = []
         from .scheduler import ScheduleManager
@@ -3675,6 +3676,7 @@ class NexusApplication:
             skill_manager=self.skill_manager,
             file_storage=self.file_storage,
             storage_access_checker=lambda: bool(self.config.get("storage_agent_access")),
+            request_python_exec_fn=lambda item: setattr(self, "_pending_python_exec", item),
             delegate_send_fn=(
                 (lambda req: self.engine.send(self.selected_provider, req))
                 if self.selected_provider and self.selected_provider != "deepseek_web"
@@ -5019,6 +5021,26 @@ class NexusApplication:
             return
 
         if not text.startswith("/"):
+            pending_py = getattr(self, "_pending_python_exec", None)
+            if pending_py is not None:
+                self._pending_python_exec = None
+                if text.casefold() == "ya":
+                    res = self.file_storage.execute_prepared_python(pending_py)
+                    summary_lines = [
+                        f"[Hasil Eksekusi: {res['script']} | returncode={res['returncode']}]",
+                    ]
+                    if res.get("stdout"):
+                        summary_lines.append("STDOUT:\n" + res["stdout"])
+                    if res.get("stderr"):
+                        summary_lines.append("STDERR:\n" + res["stderr"])
+                    exec_report = "\n".join(summary_lines)
+                    self.output(exec_report)
+                    self._chat(
+                        f"Saya menyetujui eksekusi `{res['script']}`. "
+                        f"Berikut output sistem:\n{exec_report}\n\n"
+                        "Tolong rangkum hasilnya atau perbaiki jika ada error."
+                    )
+                    return
             self._chat(text)
             return
 

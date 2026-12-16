@@ -61,6 +61,7 @@ def build_readonly_agent_registry(
     allow_delegate: bool = True,
     file_storage: Any = None,
     storage_access_checker: Any = None,
+    request_python_exec_fn=None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -625,6 +626,42 @@ def build_readonly_agent_registry(
                 "required": ["name"],
             },
             handler=_trash_storage_file,
+        ))
+
+
+        def _run_storage_python(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return "Izin storage oleh Agent belum aktif. Aktifkan dengan `/storage access on`."
+            script_path = str(args.get("script_path") or args.get("name") or "").strip()
+            if not script_path:
+                return "Parameter 'script_path' wajib diisi."
+            pending = file_storage.prepare_python_run(
+                script_path,
+                args=str(args.get("args") or ""),
+                timeout_sec=int(args.get("timeout_sec") or 15),
+            )
+            if request_python_exec_fn is not None:
+                request_python_exec_fn(pending)
+                return (
+                    f"MENUNGGU KONFIRMASI USER: Jelaskan secara singkat tujuan script "
+                    f"'{pending['script']}' (argumen: {pending['args'] or '-'}, batas waktu: {pending['timeout_sec']}s) "
+                    f"dan minta user mengetik 'ya' pada pesan berikutnya untuk menjalankannya."
+                )
+            return file_storage.execute_prepared_python(pending)
+
+        registry.register(ToolSpec(
+            name="run_storage_python",
+            description="Mengajukan eksekusi script Python (.py) yang ada di folder storage cyhoedduss. Wajib menunggu user mengetik 'ya' sebelum dijalankan.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "script_path": {"type": "string", "description": "Path relatif file .py di storage."},
+                    "args": {"type": "string", "description": "Argumen CLI opsional untuk script."},
+                    "timeout_sec": {"type": "integer", "description": "Batas waktu eksekusi dalam detik (1-30, default 15)."},
+                },
+                "required": ["script_path"],
+            },
+            handler=_run_storage_python,
         ))
 
     return registry
