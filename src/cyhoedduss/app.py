@@ -3677,6 +3677,22 @@ class NexusApplication:
         client = DuckDuckGoWebSearchClient()
         return asyncio.run(client.search(query))
 
+    def _record_agent_tool_call(self, name, args_obj=None):
+        from datetime import datetime
+        ts = datetime.now().strftime("%H:%M:%S")
+        preview = ""
+        if isinstance(args_obj, dict) and args_obj:
+            first_k = next(iter(args_obj))
+            preview = f"{first_k}={str(args_obj[first_k])[:60]}"
+        log = getattr(self, "_agent_activity_log", None)
+        if not isinstance(log, list):
+            log = []
+            self._agent_activity_log = log
+        log.append({"time": ts, "tool": name, "detail": preview})
+        if len(log) > 40:
+            self._agent_activity_log = log[-40:]
+        self.output(f"⚙ Menjalankan tool: {name}")
+
     def _build_agent_registry(self, sources_out=None):
         from .agent_tools import build_readonly_agent_registry
 
@@ -4220,10 +4236,8 @@ class NexusApplication:
                 runner = AgentLoopRunner(
                     send_fn=lambda req: self.engine.send(self.selected_provider, req),
                     registry=self._build_agent_registry(sources_out=agent_sources),
-                    max_steps=4,
-                    on_tool_call=lambda name, _args: self.output(
-                        f"⚙ Menjalankan tool: {name}"
-                    ),
+                    max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
+                    on_tool_call=self._record_agent_tool_call,
                     supports_native_tools=self.selected_provider in {
                         "gemini", "groq", "openrouter", "zai", "cloudflare"
                     },
