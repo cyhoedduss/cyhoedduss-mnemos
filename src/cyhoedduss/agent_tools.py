@@ -65,6 +65,7 @@ def build_readonly_agent_registry(
     request_python_exec_fn=None,
     on_tool_call=None,
     subagent_timeout_sec: float = 45.0,
+    allow_python_exec: bool = True,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -374,6 +375,7 @@ def build_readonly_agent_registry(
                 skill_manager=skill_manager,
                 delegate_send_fn=None,
                 allow_delegate=False,
+                allow_python_exec=False,
                 file_storage=file_storage,
                 storage_access_checker=storage_access_checker,
             )
@@ -449,6 +451,7 @@ def build_readonly_agent_registry(
                     skill_manager=skill_manager,
                     delegate_send_fn=None,
                     allow_delegate=False,
+                    allow_python_exec=False,
                     file_storage=file_storage,
                     storage_access_checker=storage_access_checker,
                     request_python_exec_fn=None,
@@ -782,21 +785,22 @@ def build_readonly_agent_registry(
                     f"tampilkan cuplikan kode berikut kepada user, lalu minta user mengetik 'ya' untuk menjalankannya.\n"
                     f"Cuplikan kode:\n{pending.get('preview', '')}"
                 )
-            return file_storage.execute_prepared_python(pending)
+            return "Eksekusi Python ditolak: callback konfirmasi user tidak tersedia di jalur ini."
 
-        registry.register(ToolSpec(
-            name="run_storage_python",
-            description="Mengajukan eksekusi script Python (.py) yang ada di folder storage cyhoedduss. Wajib menunggu user mengetik 'ya' sebelum dijalankan.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "script_path": {"type": "string", "description": "Path relatif file .py di storage."},
-                    "args": {"type": "string", "description": "Argumen CLI opsional untuk script."},
-                    "timeout_sec": {"type": "integer", "description": "Batas waktu eksekusi dalam detik (1-30, default 15)."},
+        if allow_python_exec:
+            registry.register(ToolSpec(
+                name="run_storage_python",
+                description="Mengajukan eksekusi script Python (.py) yang ada di folder storage cyhoedduss. Wajib menunggu user mengetik 'ya' sebelum dijalankan.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "script_path": {"type": "string", "description": "Path relatif file .py di storage."},
+                        "args": {"type": "string", "description": "Argumen CLI opsional untuk script."},
+                        "timeout_sec": {"type": "integer", "description": "Batas waktu eksekusi dalam detik (1-30, default 15)."},
+                    },
+                    "required": ["script_path"],
                 },
-                "required": ["script_path"],
-            },
-            handler=_run_storage_python,
-        ))
+                handler=_run_storage_python,
+            ))
 
     return registry

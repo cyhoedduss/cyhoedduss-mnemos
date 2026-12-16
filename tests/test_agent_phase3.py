@@ -104,3 +104,39 @@ def test_phase3_polish_subagent_log_timeout_and_conflict(tmp_path):
     assert res["results"][1]["ok"] is False
     assert "timeout" in res["results"][1]["error"].lower()
     assert "[jam] get_current_time" in logged
+
+
+def test_subagent_cannot_execute_python_and_no_unconfirmed_fallback(tmp_path):
+    from cyhoedduss.storage.file_storage import FileStorageManager
+
+    storage = FileStorageManager(root_dir=tmp_path / "storage")
+    storage.ensure_ready()
+    (storage.root_dir / "halo.py").write_text("print('jalan')\n", encoding="utf-8")
+
+    # 1. Registry with allow_python_exec=False (subagent) must not expose run_storage_python
+    sub_reg = build_readonly_agent_registry(
+        selected_provider="gemini",
+        selected_model="gemini-3.1-flash-lite",
+        workspace_root=tmp_path,
+        file_storage=storage,
+        storage_access_checker=lambda: True,
+        allow_delegate=False,
+        allow_python_exec=False,
+        request_python_exec_fn=None,
+    )
+    assert sub_reg.get("run_storage_python") is None
+
+    # 2. Even if allow_python_exec=True, missing request_python_exec_fn must refuse execution
+    main_no_cb = build_readonly_agent_registry(
+        selected_provider="gemini",
+        selected_model="gemini-3.1-flash-lite",
+        workspace_root=tmp_path,
+        file_storage=storage,
+        storage_access_checker=lambda: True,
+        allow_python_exec=True,
+        request_python_exec_fn=None,
+    )
+    py_spec = main_no_cb.get("run_storage_python")
+    assert py_spec is not None
+    res = py_spec.handler({"script_path": "halo.py"})
+    assert "ditolak" in str(res).lower()
