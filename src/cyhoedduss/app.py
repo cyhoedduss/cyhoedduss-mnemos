@@ -4411,8 +4411,14 @@ class NexusApplication:
         elapsed = time.perf_counter() - started
 
         if not live_stream:
-            self.output(self._paint(f"{response.provider} >", CYAN))
-            self.output(self._paint(self._wrap_response(response.content), CYAN))
+            if ui is not None and hasattr(ui, "stream_text_smooth"):
+                ui.stream_text_smooth(
+                    response.content,
+                    prefix=self._paint(f"{response.provider} >", CYAN),
+                )
+            else:
+                self.output(self._paint(f"{response.provider} >", CYAN))
+                self.output(self._paint(self._wrap_response(response.content), CYAN))
             sources = getattr(response, "sources", ()) or client_search_sources
             if sources:
                 self.output("Sumber:")

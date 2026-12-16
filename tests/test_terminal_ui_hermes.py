@@ -27,8 +27,9 @@ class _FakeScreen:
         pass
 
     def get_wch(self):
+        import curses
         if not self._keys:
-            return "\x1b"
+            raise curses.error("no input")
         return self._keys.pop(0)
 
 
@@ -61,7 +62,7 @@ def test_cursor_editing_ctrl_u_and_history_in_read_input() -> None:
         "a", "c",
         curses.KEY_LEFT, "b",  # jadi "abc"
         "\n",
-        curses.KEY_UP,          # panggil history "abc"
+        "\x10",                # Ctrl+P panggil history "abc"
         "\x15",                # Ctrl+U hapus
         "x", "\n",
     ]
@@ -73,3 +74,26 @@ def test_cursor_editing_ctrl_u_and_history_in_read_input() -> None:
     assert first == "abc"
     assert second == "x"
     assert ui.input_history == ["abc", "x"]
+
+
+def test_key_up_scrolls_instead_of_recalling_slash_history() -> None:
+    import curses
+
+    ui = CursesConversationUI(suggestions=("/agent on", "/help"))
+    ui.input_history = ["/agent on"]
+    ui.lines = [f"baris {i}" for i in range(40)]
+    ui.line_colors = [0] * 40
+    ui.screen = _FakeScreen([curses.KEY_UP, "\x1b"])
+    ui.running = True
+    ui._read_input()
+    assert ui.scroll_offset == 5
+    assert ui.input_buffer == ""
+    assert ui.suggestions_open is False
+
+
+def test_stream_text_smooth_and_command_descriptions() -> None:
+    ui = CursesConversationUI(suggestions=("/new", "/vault status", "/brankas encrypt"))
+    ui.stream_text_smooth("Halo Partner, teks ini mengalir halus.", prefix="gemini >")
+    assert any("Halo Partner, teks ini mengalir halus." in ln for ln in ui.lines)
+    assert ui.COMMAND_DESCRIPTIONS["/new"]
+    assert ui.COMMAND_DESCRIPTIONS["/brankas encrypt"]

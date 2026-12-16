@@ -15,6 +15,105 @@ class CursesConversationUI:
     """Fixed header and prompt with a scrollable conversation area."""
 
     SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+    COMMAND_DESCRIPTIONS = {
+        "/help": "Tampilkan daftar lengkap perintah",
+        "/new": "Mulai sesi percakapan baru",
+        "/copy": "Salin jawaban terakhir ke clipboard",
+        "/compact": "Ringkas konteks percakapan saat ini",
+        "/status": "Cek status koneksi, vault & memori",
+        "/providers": "Daftar semua provider AI tersedia",
+        "/exit": "Keluar dari mode percakapan",
+        "/ui plain": "Ganti ke tampilan terminal polos",
+        "/ui curses": "Ganti ke tampilan curses interaktif",
+        "/ui web": "Buka antarmuka Web Chat lokal",
+        "/ui telegram": "Jalankan mode bot Telegram",
+        "/agent": "Status mode Agent otonom",
+        "/agent on": "Aktifkan mode Agent & tool loop",
+        "/agent off": "Matikan mode Agent",
+        "/agent status": "Lihat status & log aktivitas Agent",
+        "/search": "Cari web cepat untuk prompt aktif",
+        "/search status": "Cek status pencarian web",
+        "/search off": "Matikan pencarian web",
+        "/provider list": "Daftar provider yang terkonfigurasi",
+        "/provider select": "Pilih provider AI aktif",
+        "/provider auth": "Atur API key / token provider",
+        "/provider memory status": "Cek status memori per provider",
+        "/provider memory on": "Aktifkan memori per provider",
+        "/provider memory off": "Matikan memori per provider",
+        "/model list": "Daftar model pada provider aktif",
+        "/model select": "Pilih model AI aktif",
+        "/model refresh": "Muat ulang katalog model terbaru",
+        "/persona list": "Daftar persona asisten",
+        "/persona select": "Aktifkan persona tertentu",
+        "/persona delete": "Hapus persona kustom",
+        "/persona address": "Atur sapaan panggilan Anda",
+        "/project": "Info project aktif saat ini",
+        "/project list": "Daftar semua project tersimpan",
+        "/project select": "Masuk ke project tertentu",
+        "/project create": "Buat project baru",
+        "/project clear": "Keluar dari project aktif",
+        "/project status": "Lihat progres tugas & keputusan",
+        "/project decide": "Catat keputusan project",
+        "/project task": "Tambah tugas ke project",
+        "/project done": "Tandai tugas project selesai",
+        "/project ask": "Catat pertanyaan terbuka project",
+        "/project resolve": "Tandai pertanyaan terjawab",
+        "/project delete": "Hapus project",
+        "/history list": "Daftar riwayat sesi tersimpan",
+        "/history show": "Tampilkan isi sesi tertentu",
+        "/history continue": "Lanjutkan sesi sebelumnya",
+        "/history rename": "Ubah judul sesi",
+        "/history search": "Cari teks di riwayat sesi",
+        "/history delete": "Hapus sesi dari riwayat",
+        "/vault status": "Cek status Brankas API Key",
+        "/vault init": "Inisialisasi Vault terenkripsi",
+        "/vault unlock": "Buka kunci Vault",
+        "/vault lock": "Kunci kembali Vault",
+        "/vault list": "Daftar kunci tersimpan di Vault",
+        "/vault add": "Simpan API key baru ke Vault",
+        "/vault remove": "Hapus API key dari Vault",
+        "/ingat": "Kelola Smart Memory",
+        "/ingat daftar": "Tinjau kandidat memori tertunda",
+        "/ingat setujui": "Setujui kandidat memori",
+        "/ingat tolak": "Tolak kandidat memori",
+        "/ingat ekstrak": "Ekstrak memori dari sesi aktif",
+        "/ingat patch": "Edit isi memori tersimpan",
+        "/storage": "Info folder storage bersama",
+        "/storage list": "Daftar file di cyhoedduss-storage",
+        "/storage info": "Detail & kapasitas storage",
+        "/storage read": "Baca isi file di storage",
+        "/storage write": "Tulis file ke storage",
+        "/storage access on": "Izinkan Agent mengakses storage",
+        "/storage access off": "Tutup akses storage untuk Agent",
+        "/storage access status": "Cek izin akses storage Agent",
+        "/brankas": "Brankas File portabel (.cyenc)",
+        "/brankas list": "Daftar file di brankas terenkripsi",
+        "/brankas encrypt": "Enkripsi file menjadi .cyenc",
+        "/brankas decrypt": "Dekripsi file .cyenc",
+        "/skill": "Kelola skill prosedural Agent",
+        "/skill list": "Daftar skill bawaan & kustom",
+        "/skill show": "Lihat detail isi skill",
+        "/skill use": "Aktifkan skill di sesi ini",
+        "/skill create": "Buat skill baru",
+        "/skill delete": "Hapus skill kustom",
+        "/skill clear": "Nonaktifkan skill aktif sesi",
+        "/skill pending": "Daftar usulan skill tertunda",
+        "/skill approve": "Setujui usulan skill",
+        "/skill reject": "Tolak usulan skill",
+        "/schedule": "Kelola jadwal otomatis ke Telegram",
+        "/schedule list": "Daftar jadwal aktif",
+        "/schedule add": "Buat jadwal baru",
+        "/schedule run": "Jalankan jadwal secara manual",
+        "/schedule pause": "Jeda jadwal sementara",
+        "/schedule resume": "Aktifkan kembali jadwal",
+        "/schedule delete": "Hapus jadwal",
+        "/schedule tick": "Jalankan semua jadwal jatuh tempo",
+        "/ds-search on": "Aktifkan web search DeepSeek",
+        "/ds-search off": "Matikan web search DeepSeek",
+        "/ds-thinking on": "Aktifkan mode berpikir DeepSeek",
+        "/ds-thinking off": "Matikan mode berpikir DeepSeek",
+        "/ds-status": "Lihat status DeepSeek Web",
+    }
 
     def __init__(
         self,
@@ -261,23 +360,61 @@ class CursesConversationUI:
                 self.line_colors.append(0)
             self._stream_active = True
 
-        parts = chunk.split("\n")
-        self.lines[-1] += parts[0]
-        stream_attr = (
-            self.line_colors[-1]
-            if self.line_colors else 0
-        )
-        for part in parts[1:]:
-            self.lines.append(part)
-            self.line_colors.append(stream_attr)
+        if self.screen is not None and len(chunk) > 18:
+            step = max(3, len(chunk) // 24)
+            pos = 0
+            while pos < len(chunk):
+                sub = chunk[pos:pos + step]
+                pos += step
+                self._append_stream_raw(sub)
+                if pos < len(chunk):
+                    time.sleep(0.01)
+            return
+        self._append_stream_raw(chunk)
 
-        self._draw()
+    def _append_stream_raw(self, chunk):
+        with self._lock:
+            if not self.lines:
+                self.lines.append("")
+                self.line_colors.append(0)
+            parts = chunk.split("\n")
+            self.lines[-1] += parts[0]
+            stream_attr = (
+                self.line_colors[-1]
+                if self.line_colors else 0
+            )
+            for part in parts[1:]:
+                self.lines.append(part)
+                self.line_colors.append(stream_attr)
+            self._draw()
 
     def finish_stream(self):
         """Mark the current streamed response as complete."""
         with self._lock:
             self._stream_active = False
         self.stop_activity()
+
+    def stream_text_smooth(self, text, prefix="", chunk_size=3, delay_sec=0.012):
+        """Stream complete text smoothly word-by-word/chunk-by-chunk to the curses UI."""
+        raw = str(text or "")
+        self.begin_stream(prefix)
+        try:
+            if not raw:
+                return
+            if self.screen is None:
+                self.write_stream(raw)
+                return
+            step = max(int(chunk_size), len(raw) // 95)
+            pos = 0
+            total = len(raw)
+            while pos < total:
+                end = min(total, pos + step)
+                self.write_stream(raw[pos:end])
+                pos = end
+                if pos < total and delay_sec > 0:
+                    time.sleep(delay_sec)
+        finally:
+            self.finish_stream()
 
     def _wrapped_lines(self, width):
         result = []
@@ -534,7 +671,7 @@ class CursesConversationUI:
                 if self.suggestions_open else []
             )
             panel_count = min(
-                5, len(filtered_suggestions), max(0, separator_y - 3)
+                8, len(filtered_suggestions), max(0, separator_y - 3)
             )
             panel_top = separator_y - panel_count
             chat_bottom = panel_top - 1 if panel_count else separator_y - 1
@@ -576,18 +713,27 @@ class CursesConversationUI:
                         len(filtered_suggestions) - panel_count,
                     ),
                 )
+                max_cmd = max(len(filtered_suggestions[first + r]) for r in range(panel_count))
+                cmd_col = min(24, max(14, max_cmd + 4))
+                desc_attr_normal = gold_warm_attr or self._named_attr("muted")
                 for row in range(panel_count):
                     item_index = first + row
                     item = filtered_suggestions[item_index]
-                    marker = "> " if item_index == selected else "  "
+                    marker = "❯ " if item_index == selected else "  "
+                    is_sel = item_index == selected
                     attr = (
                         curses.A_REVERSE | curses.A_BOLD
-                        if item_index == selected else 0
+                        if is_sel else gold_bright_attr
                     )
-                    self._safe_add(
-                        panel_top + row, 0, marker + item,
-                        width - 1, attr,
-                    )
+                    desc = self.COMMAND_DESCRIPTIONS.get(item, "")
+                    left_text = (marker + item).ljust(cmd_col)[:cmd_col]
+                    row_y = panel_top + row
+                    self._safe_add(row_y, 0, left_text, cmd_col, attr)
+                    if width - 1 > cmd_col:
+                        avail_desc = width - 1 - cmd_col
+                        desc_vis = desc[:avail_desc].ljust(avail_desc) if is_sel else desc[:avail_desc]
+                        desc_attr = (curses.A_REVERSE if is_sel else desc_attr_normal)
+                        self._safe_add(row_y, cmd_col, desc_vis, avail_desc, desc_attr)
 
             self._safe_add(
                 separator_y, 0, "─" * (width - 1), width - 1,
@@ -647,7 +793,11 @@ class CursesConversationUI:
             except curses.error:
                 pass
 
-            self.screen.refresh()
+            if hasattr(self.screen, "noutrefresh"):
+                self.screen.noutrefresh()
+                curses.doupdate()
+            else:
+                self.screen.refresh()
 
         except curses.error:
             pass
@@ -806,6 +956,28 @@ class CursesConversationUI:
                 )
                 return value
 
+            if key in ("\x10", "\x0e"):  # Ctrl+P / Ctrl+N riwayat prompt
+                if self.input_history:
+                    if key == "\x10":
+                        if self.history_index is None:
+                            self._history_draft = self.input_buffer
+                            self.history_index = len(self.input_history) - 1
+                        elif self.history_index > 0:
+                            self.history_index -= 1
+                        self.input_buffer = self.input_history[self.history_index]
+                    else:
+                        if self.history_index is not None:
+                            if self.history_index < len(self.input_history) - 1:
+                                self.history_index += 1
+                                self.input_buffer = self.input_history[self.history_index]
+                            else:
+                                self.history_index = None
+                                self.input_buffer = self._history_draft
+                    self.cursor_pos = len(self.input_buffer)
+                    self.suggestions_open = False
+                    self._draw()
+                continue
+
             if key == "\x15":  # Ctrl+U
                 self.input_buffer = ""
                 self.cursor_pos = 0
@@ -852,28 +1024,6 @@ class CursesConversationUI:
                         self.suggestion_index = (
                             self.suggestion_index + 1
                         ) % len(filtered)
-                    self._draw()
-                    continue
-
-                if self.input_history and (not self.input_buffer or self.history_index is not None):
-                    if key == curses.KEY_UP:
-                        if self.history_index is None:
-                            self._history_draft = self.input_buffer
-                            self.history_index = len(self.input_history) - 1
-                        elif self.history_index > 0:
-                            self.history_index -= 1
-                        self.input_buffer = self.input_history[self.history_index]
-                        self.cursor_pos = len(self.input_buffer)
-                    else:
-                        if self.history_index is not None:
-                            if self.history_index < len(self.input_history) - 1:
-                                self.history_index += 1
-                                self.input_buffer = self.input_history[self.history_index]
-                            else:
-                                self.history_index = None
-                                self.input_buffer = self._history_draft
-                            self.cursor_pos = len(self.input_buffer)
-                    self.suggestions_open = self.input_buffer.startswith("/")
                     self._draw()
                     continue
 
