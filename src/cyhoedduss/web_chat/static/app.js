@@ -24,6 +24,8 @@
     const settingsToggle = document.getElementById("settings-toggle");
     const settingsBody = document.getElementById("settings-body");
     const settingAgent = document.getElementById("setting-agent");
+    const settingDeepAgent = document.getElementById("setting-deep-agent");
+    const manageActivityBtn = document.getElementById("manage-activity");
     const settingMemory = document.getElementById("setting-memory");
     const settingStorage = document.getElementById("setting-storage");
 
@@ -695,6 +697,7 @@
 
         if (state.settings) {
             if (settingAgent) settingAgent.checked = Boolean(state.settings.agent);
+            if (settingDeepAgent) settingDeepAgent.checked = Boolean(state.settings.deep_agent);
             if (settingMemory) settingMemory.checked = Boolean(state.settings.smart_memory);
             if (settingStorage) settingStorage.checked = Boolean(state.settings.storage);
         }
@@ -1680,6 +1683,59 @@
         }
     }
 
+    if (settingDeepAgent) {
+        settingDeepAgent.addEventListener("change", () => {
+            runAction({ action: "toggle_setting", key: "deep_agent", value: settingDeepAgent.checked });
+        });
+    }
+
+    async function renderActivityPanel() {
+        if (!openManageModalShell("Log Aktivitas Agent")) return;
+        const res = await runModalAction({ action: "get_agent_activity" });
+        if (!res.ok) { setManageNotice(res.error || "Gagal memuat log.", true); return; }
+        const toolbar = document.createElement("div");
+        toolbar.className = "manage-toolbar";
+        const refBtn = document.createElement("button");
+        refBtn.type = "button"; refBtn.className = "manage-btn"; refBtn.textContent = "Refresh";
+        refBtn.addEventListener("click", renderActivityPanel);
+        const clrBtn = document.createElement("button");
+        clrBtn.type = "button"; clrBtn.className = "manage-btn manage-btn-danger"; clrBtn.textContent = "Bersihkan";
+        clrBtn.addEventListener("click", async () => {
+            await runModalAction({ action: "clear_agent_activity" });
+            await renderActivityPanel();
+        });
+        toolbar.appendChild(refBtn); toolbar.appendChild(clrBtn);
+        manageBody.appendChild(toolbar);
+
+        const items = Array.isArray(res.activity) ? res.activity.slice().reverse() : [];
+        if (!items.length) {
+            const empty = document.createElement("p");
+            empty.className = "manage-empty";
+            empty.textContent = "Belum ada aktivitas tool agent di sesi ini.";
+            manageBody.appendChild(empty);
+            return;
+        }
+        const list = document.createElement("div");
+        list.className = "manage-list";
+        items.forEach((it) => {
+            const card = document.createElement("div");
+            card.className = "manage-card";
+            const top = document.createElement("div");
+            top.className = "manage-card-top";
+            const nm = document.createElement("strong"); nm.textContent = it.tool || "tool";
+            const tm = document.createElement("span"); tm.className = "manage-badge"; tm.textContent = it.time || "";
+            top.appendChild(nm); top.appendChild(tm);
+            card.appendChild(top);
+            if (it.detail) {
+                const d = document.createElement("p"); d.className = "manage-card-desc"; d.textContent = it.detail;
+                card.appendChild(d);
+            }
+            list.appendChild(card);
+        });
+        manageBody.appendChild(list);
+    }
+
+    if (manageActivityBtn) manageActivityBtn.addEventListener("click", renderActivityPanel);
     if (manageAgentBtn) manageAgentBtn.addEventListener("click", renderSkillsPanel);
     if (manageMemoryBtn) manageMemoryBtn.addEventListener("click", () => renderMemoryPanel(""));
     if (manageStorageBtn) manageStorageBtn.addEventListener("click", renderStoragePanel);

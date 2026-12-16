@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -389,6 +390,104 @@ def build_readonly_agent_registry(
             )
             resp = await child_runner.run(child_req)
             return resp.content
+
+        async def _delegate_tasks(args: dict[str, Any]) -> Any:
+            raw_tasks = args.get("tasks")
+            if not isinstance(raw_tasks, list) or not raw_tasks:
+                return "Parameter 'tasks' wajib berupa daftar minimal 1 subtugas."
+            tasks = raw_tasks[:4]
+            from .agent_loop import AgentLoopRunner
+            from .models import ProviderRequest
+
+            async def _run_one(idx: int, item: Any) -> dict[str, Any]:
+                if isinstance(item, str):
+                    item_dict = {"task": item}
+                elif isinstance(item, dict):
+                    item_dict = item
+                else:
+                    return {"index": idx, "ok": False, "error": "Format subtugas tidak valid."}
+
+                role = str(item_dict.get("role") or f"subagent-{idx}").strip()
+                task_text = str(item_dict.get("task") or "").strip()
+                if not task_text:
+                    return {"index": idx, "role": role, "ok": False, "error": "Tugas kosong."}
+                context_note = str(item_dict.get("context") or "").strip()
+                target_file = str(item_dict.get("target_file") or "").strip()
+
+                parts = [task_text]
+                if context_note:
+                    parts.append(f"Konteks tambahan:\n{context_note}")
+                if target_file:
+                    parts.append(f"Target file khusus Anda di storage (jangan timpa file lain): {target_file}")
+                full_task = "\n\n".join(parts)
+
+                child_registry = build_readonly_agent_registry(
+                    selected_provider=selected_provider,
+                    selected_model=selected_model,
+                    vault=vault,
+                    smart_memory=smart_memory,
+                    history_manager=history_manager,
+                    permission_manager=permission_manager,
+                    workspace_root=root,
+                    sources_out=sources_out,
+                    search_client_factory=search_client_factory,
+                    skill_manager=skill_manager,
+                    delegate_send_fn=None,
+                    allow_delegate=False,
+                    file_storage=file_storage,
+                    storage_access_checker=storage_access_checker,
+                    request_python_exec_fn=None,
+                )
+                child_runner = AgentLoopRunner(
+                    send_fn=delegate_send_fn,
+                    registry=child_registry,
+                    max_steps=3,
+                )
+                child_req = ProviderRequest(
+                    message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
+                    model=selected_model,
+                    system_instruction=(
+                        f"Anda adalah subagent spesialis ({role}). Selesaikan tugas secara ringkas dan akurat "
+                        "menggunakan tool yang tersedia, lalu kembalikan ringkasan finalnya saja."
+                    ),
+                )
+                try:
+                    resp = await child_runner.run(child_req)
+                    return {"index": idx, "role": role, "ok": True, "result": resp.content}
+                except Exception as exc:
+                    return {"index": idx, "role": role, "ok": False, "error": str(exc)}
+
+            results = await asyncio.gather(
+                *(_run_one(i, t) for i, t in enumerate(tasks, 1)),
+                return_exceptions=False,
+            )
+            return {"count": len(results), "results": results}
+
+        registry.register(ToolSpec(
+            name="delegate_tasks",
+            description="Menjalankan hingga 4 subagent spesialis secara paralel untuk riset/pengolahan/tinjauan terpisah dan mengembalikan seluruh ringkasannya.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "description": "Daftar subtugas paralel (maks 4).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string", "description": "Peran subagent, mis. riset/coder/reviewer."},
+                                "task": {"type": "string", "description": "Instruksi subtugas."},
+                                "context": {"type": "string", "description": "Konteks opsional."},
+                                "target_file": {"type": "string", "description": "File target khusus agar tidak bentrok."},
+                            },
+                            "required": ["task"],
+                        },
+                    },
+                },
+                "required": ["tasks"],
+            },
+            handler=_delegate_tasks,
+        ))
 
         registry.register(ToolSpec(
             name="delegate_task",

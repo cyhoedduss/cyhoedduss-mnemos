@@ -186,6 +186,8 @@ class NexusApplication:
         self.skill_manager = SkillManager(self.config.path.parent / "skills", include_builtins=True)
         self._active_skill_name = None
         self._pending_python_exec = None
+        self._deep_agent_enabled = bool(self.config.get("agent_deep_mode"))
+        self._agent_activity_log = []
         self._last_skill_list = []
         self._last_skill_pending = []
         from .scheduler import ScheduleManager
@@ -2234,6 +2236,7 @@ class NexusApplication:
                     "smart_memory": bool(self._memory_status_enabled()),
                     "storage": bool(self.config.get("storage_agent_access")),
                     "active_skill": getattr(self, "_active_skill_name", None),
+                    "deep_agent": bool(getattr(self, "_deep_agent_enabled", False)),
                 },
             }
 
@@ -2302,8 +2305,20 @@ class NexusApplication:
                         self._provider_memory_command("on" if value else "off")
                     elif key == "storage":
                         self.config.update(storage_agent_access=value)
+                    elif key == "deep_agent":
+                        self._deep_agent_enabled = value
+                        self.config.update(agent_deep_mode=value)
                     else:
                         raise ValueError("Setelan tidak dikenal.")
+                elif action == "get_agent_activity":
+                    return {
+                        "ok": True,
+                        "deep_agent": bool(getattr(self, "_deep_agent_enabled", False)),
+                        "activity": list(getattr(self, "_agent_activity_log", [])[-40:]),
+                        "state": get_web_state(),
+                    }
+                elif action == "clear_agent_activity":
+                    self._agent_activity_log = []
                 elif action == "list_skills":
                     active_name = getattr(self, "_active_skill_name", None)
                     items = []

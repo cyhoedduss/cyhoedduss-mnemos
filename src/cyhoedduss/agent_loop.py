@@ -161,8 +161,8 @@ class AgentLoopRunner:
     ):
         if not callable(send_fn):
             raise ValidationError("send_fn must be callable.")
-        if isinstance(max_steps, bool) or not isinstance(max_steps, int) or not 1 <= max_steps <= 10:
-            raise ValidationError("max_steps must be between 1 and 10.")
+        if isinstance(max_steps, bool) or not isinstance(max_steps, int) or not 1 <= max_steps <= 20:
+            raise ValidationError("max_steps must be between 1 and 20.")
         self.send_fn = send_fn
         self.registry = registry
         self.max_steps = max_steps
@@ -216,6 +216,8 @@ class AgentLoopRunner:
         use_native_tools = bool(tool_schemas) and self.supports_native_tools
         tool_steps = []
         working_message = request.message
+        last_call_sig = None
+        repeat_count = 0
         native_hint = (
             "[CYHOEDDUSS AGENT]\n"
             "Gunakan tool yang tersedia melalui function calling bila diperlukan untuk menjawab akurat. "
@@ -265,7 +267,19 @@ class AgentLoopRunner:
                     except Exception:
                         pass
 
-                tool_output = await self._execute_tool(tool_name, arguments)
+                call_sig = (tool_name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
+                if call_sig == last_call_sig:
+                    repeat_count += 1
+                else:
+                    last_call_sig = call_sig
+                    repeat_count = 0
+                if repeat_count >= 1:
+                    tool_output = (
+                        f"[LOOP_BREAKER] Tool '{tool_name}' dipanggil berulang dengan argumen identik. "
+                        "Gunakan hasil sebelumnya untuk melanjutkan langkah lain atau berikan jawaban final."
+                    )
+                else:
+                    tool_output = await self._execute_tool(tool_name, arguments)
                 tool_steps.append((
                     tool_name,
                     json.dumps(arguments, ensure_ascii=False),
