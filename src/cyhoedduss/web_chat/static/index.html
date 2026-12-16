@@ -52,21 +52,30 @@
                     <span id="settings-caret" class="settings-caret">▾</span>
                 </button>
                 <div id="settings-body" class="settings-body" hidden>
-                    <label class="setting-row">
-                        <span>Agent Mode</span>
-                        <input id="setting-agent" class="switch-input" type="checkbox">
-                        <span class="switch-track"></span>
-                    </label>
-                    <label class="setting-row">
-                        <span>Smart Memory</span>
-                        <input id="setting-memory" class="switch-input" type="checkbox">
-                        <span class="switch-track"></span>
-                    </label>
-                    <label class="setting-row">
-                        <span>Akses Storage</span>
-                        <input id="setting-storage" class="switch-input" type="checkbox">
-                        <span class="switch-track"></span>
-                    </label>
+                    <div class="setting-item">
+                        <label class="setting-row">
+                            <span>Agent Mode</span>
+                            <input id="setting-agent" class="switch-input" type="checkbox">
+                            <span class="switch-track"></span>
+                        </label>
+                        <button id="manage-agent" class="setting-manage-btn" type="button" title="Kelola Skill Agent" aria-label="Kelola Skill Agent">Skill ▸</button>
+                    </div>
+                    <div class="setting-item">
+                        <label class="setting-row">
+                            <span>Smart Memory</span>
+                            <input id="setting-memory" class="switch-input" type="checkbox">
+                            <span class="switch-track"></span>
+                        </label>
+                        <button id="manage-memory" class="setting-manage-btn" type="button" title="Kelola Smart Memory" aria-label="Kelola Smart Memory">Isi ▸</button>
+                    </div>
+                    <div class="setting-item">
+                        <label class="setting-row">
+                            <span>Akses Storage</span>
+                            <input id="setting-storage" class="switch-input" type="checkbox">
+                            <span class="switch-track"></span>
+                        </label>
+                        <button id="manage-storage" class="setting-manage-btn" type="button" title="Lihat Isi Storage" aria-label="Lihat Isi Storage">Isi ▸</button>
+                    </div>
                 </div>
             </section>
         </div>
@@ -156,5 +165,16 @@
             </form>
         </section>
     </main>
+    <div id="manage-modal" class="manage-modal" hidden aria-hidden="true">
+        <div class="manage-backdrop" id="manage-backdrop"></div>
+        <div class="manage-dialog" role="dialog" aria-modal="true" aria-labelledby="manage-title">
+            <div class="manage-header">
+                <h2 id="manage-title" class="manage-title">Kelola</h2>
+                <button id="manage-close" class="icon-button" type="button" aria-label="Tutup" title="Tutup">✕</button>
+            </div>
+            <div id="manage-status" class="manage-status" hidden></div>
+            <div id="manage-body" class="manage-body"></div>
+        </div>
+    </div>
 </body>
 </html>

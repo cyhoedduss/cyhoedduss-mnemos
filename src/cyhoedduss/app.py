@@ -2182,7 +2182,7 @@ class NexusApplication:
                     models = ["gpt-5"]
                 elif pid == "deepseek_web" and not models:
                     models = ["deepseek-web"]
-                if pid == self.selected_provider and self.selected_model and self.selected_model not in models:
+                if pid == self.selected_provider and self.selected_model and not models:
                     models.insert(0, self.selected_model)
                 providers.append({"id": pid, "models": models})
 
@@ -2208,14 +2208,22 @@ class NexusApplication:
                 except Exception:
                     pass
 
+            active_prov_models = next(
+                (p["models"] for p in providers if p["id"] == self.selected_provider),
+                [],
+            )
+            effective_model = self.selected_model
+            if active_prov_models and effective_model not in active_prov_models:
+                effective_model = active_prov_models[0]
+
             parts = [
                 str(p).strip()
-                for p in (self.selected_provider, self.selected_model)
+                for p in (self.selected_provider, effective_model)
                 if p and str(p).strip()
             ]
             return {
                 "provider": self.selected_provider,
-                "model": self.selected_model,
+                "model": effective_model,
                 "provider_label": " · ".join(parts),
                 "providers": providers,
                 "sessions": sessions,
@@ -2224,6 +2232,7 @@ class NexusApplication:
                     "agent": bool(getattr(self, "_agent_enabled", False)),
                     "smart_memory": bool(self._memory_status_enabled()),
                     "storage": bool(self.config.get("storage_agent_access")),
+                    "active_skill": getattr(self, "_active_skill_name", None),
                 },
             }
 
@@ -2274,10 +2283,9 @@ class NexusApplication:
                     if not isinstance(pid, str) or not pid.strip():
                         raise ValueError("provider tidak valid.")
                     self._select_provider(pid.strip())
-                    if self.selected_model is None:
-                        verified = self._verified_models_for(self.selected_provider)
-                        if verified:
-                            self._select_model(verified[0])
+                    verified = self._verified_models_for(self.selected_provider)
+                    if verified and (self.selected_model is None or self.selected_model not in verified):
+                        self._select_model(verified[0])
                 elif action == "select_model":
                     mid = payload.get("model")
                     if not isinstance(mid, str) or not mid.strip():
@@ -2295,6 +2303,128 @@ class NexusApplication:
                         self.config.update(storage_agent_access=value)
                     else:
                         raise ValueError("Setelan tidak dikenal.")
+                elif action == "list_skills":
+                    active_name = getattr(self, "_active_skill_name", None)
+                    items = []
+                    for spec in self.skill_manager.list_skills():
+                        items.append({
+                            "name": spec.name,
+                            "description": spec.description,
+                            "body": spec.body,
+                            "builtin": bool(getattr(self.skill_manager, "is_builtin", lambda _: False)(spec.name)),
+                            "active": spec.name == active_name,
+                        })
+                    return {
+                        "ok": True,
+                        "active_skill": active_name,
+                        "skills": items,
+                        "state": get_web_state(),
+                    }
+                elif action == "select_skill":
+                    name = payload.get("name")
+                    if not name:
+                        self._active_skill_name = None
+                    else:
+                        spec = self.skill_manager.get(str(name).strip())
+                        self._active_skill_name = spec.name
+                elif action == "save_skill":
+                    name = payload.get("name")
+                    desc = payload.get("description")
+                    body = payload.get("body")
+                    overwrite = bool(payload.get("overwrite", True))
+                    self.skill_manager.create(
+                        str(name or "").strip(),
+                        str(desc or "").strip(),
+                        str(body or "").strip(),
+                        overwrite=overwrite,
+                    )
+                elif action == "delete_skill":
+                    name = str(payload.get("name") or "").strip()
+                    self.skill_manager.delete(name)
+                    if getattr(self, "_active_skill_name", None) == name:
+                        self._active_skill_name = None
+                elif action == "reset_skill":
+                    name = str(payload.get("name") or "").strip()
+                    self.skill_manager.reset_builtin(name)
+                elif action == "list_memories":
+                    if self.smart_memory is None:
+                        return {
+                            "ok": True,
+                            "enabled": False,
+                            "memories": [],
+                            "pending": [],
+                            "state": get_web_state(),
+                        }
+                    query = payload.get("query")
+                    search = str(query).strip() if isinstance(query, str) and query.strip() else None
+                    mems = [
+                        {
+                            "id": m.memory_id,
+                            "content": m.content,
+                            "category": m.category,
+                            "updated_at": m.updated_at,
+                        }
+                        for m in self.smart_memory.all_memories(search=search)
+                    ]
+                    pend = [
+                        {
+                            "id": c.candidate_id,
+                            "content": c.content,
+                            "category": c.category,
+                        }
+                        for c in self.smart_memory.pending_candidates()
+                    ]
+                    return {
+                        "ok": True,
+                        "enabled": True,
+                        "memories": mems,
+                        "pending": pend,
+                        "state": get_web_state(),
+                    }
+                elif action == "update_memory":
+                    if self.smart_memory is None:
+                        raise ValueError("Smart Memory sedang nonaktif.")
+                    mid = str(payload.get("memory_id") or "").strip()
+                    content = str(payload.get("content") or "").strip()
+                    cat = payload.get("category")
+                    category = str(cat).strip() if isinstance(cat, str) and cat.strip() else None
+                    if not mid or not content:
+                        raise ValueError("ID dan isi memori wajib diisi.")
+                    self.smart_memory.update_memory(mid, content, category=category, approved=True)
+                elif action == "delete_memory":
+                    if self.smart_memory is None:
+                        raise ValueError("Smart Memory sedang nonaktif.")
+                    mid = str(payload.get("memory_id") or "").strip()
+                    if not mid or not self.smart_memory.delete_memory(mid, approved=True):
+                        raise ValueError("Memori tidak ditemukan.")
+                elif action == "approve_memory_candidate":
+                    if self.smart_memory is None:
+                        raise ValueError("Smart Memory sedang nonaktif.")
+                    cid = str(payload.get("candidate_id") or "").strip()
+                    self.smart_memory.approve_memory(cid)
+                elif action == "reject_memory_candidate":
+                    if self.smart_memory is None:
+                        raise ValueError("Smart Memory sedang nonaktif.")
+                    cid = str(payload.get("candidate_id") or "").strip()
+                    self.smart_memory.reject_memory(cid)
+                elif action == "list_storage":
+                    files = self.file_storage.list_files()
+                    return {
+                        "ok": True,
+                        "root_dir": str(self.file_storage.root_dir),
+                        "files": files,
+                        "state": get_web_state(),
+                    }
+                elif action == "read_storage":
+                    name = str(payload.get("name") or "").strip()
+                    if not name:
+                        raise ValueError("Nama file tidak valid.")
+                    content = self.file_storage.read_for_agent(name, max_chars=12000)
+                    return {
+                        "ok": True,
+                        "name": name,
+                        "content": content,
+                    }
                 else:
                     raise ValueError("Aksi tidak dikenal.")
                 return {"ok": True, "state": get_web_state()}

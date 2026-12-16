@@ -88,6 +88,18 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file` — tanpa tool hapus).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
+## Pembaruan Utama Pasca-v2.0.0
+
+- **Hybrid Native Function Calling (5 API Provider)**: `gemini`, `groq`, `openrouter`, `zai`, dan `cloudflare` kini mendukung pemanggilan tool secara native melalui skema fungsi API masing-masing, dengan fallback otomatis ke mode JSON teks jika model belum mendukung parameter `tools`.
+- **Brankas File Portabel (`.cyenc`)**: Perintah `/brankas` (`list`, `encrypt`, `decrypt`) dan menu `13. Brankas File (.cyenc)` untuk mengenkripsi file di `cyhoedduss-storage` menggunakan **AES-256-GCM + Scrypt** dengan passphrase terpisah (terisolasi dari Vault utama, Smart Memory, History, dan Agent AI).
+- **Agent Read/Write/Edit Storage**: Dukungan `write_storage_file` dan `edit_storage_file` serta perintah `/storage read` dan `/storage write` khusus file teks/kode UTF-8 di `cyhoedduss-storage` (dengan proteksi anti-traversal, anti-symlink, dan tanpa izin hapus).
+- **Web UI Sidebar & Panel Pengelolaan**:
+  - Hapus sesi langsung secara inline di sidebar (`✕` dengan konfirmasi) serta penomoran ordered list berurutan.
+  - Panel **Skill Agent** di `⚙ Setelan` (semua tool tetap aktif otomatis saat Agent Mode ON; mendukung pilih skill aktif, buat skill baru, edit skill custom maupun `[bawaan]`, hapus skill custom, serta **Reset** skill `[bawaan]` ke default).
+  - Panel **Smart Memory** (pencarian, edit isi/kategori, hapus memori aktif, serta setujui/tolak kandidat `/ingat`).
+  - Panel **Akses Storage** (daftar file dan pratinjau isi file teks secara read-only).
+  - Sinkronisasi penuh antara pilihan **Provider** dan daftar **Model** di sidebar Web UI.
+
 ## Status Verifikasi Terbaru (2026-12-15)
 - **Rilis**: **CYHOEDDUSS-MNEMOS `v2.0.0`** (`pyproject.toml` `2.0.0`, tag `v2.0.0`, dan aset `installer.sh` di GitHub Releases).
 - **Suite pengujian lengkap**: **818 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).

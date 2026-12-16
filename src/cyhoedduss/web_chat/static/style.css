@@ -856,3 +856,244 @@ textarea:disabled {
     font-size: 12px;
     font-weight: 600;
 }
+
+.setting-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.setting-item .setting-row {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.setting-manage-btn {
+    flex: 0 0 auto;
+    background: #141418;
+    color: var(--gold);
+    border: 1px solid var(--bronze-border);
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.setting-manage-btn:hover {
+    background: #1F180D;
+}
+
+.manage-modal[hidden] {
+    display: none;
+}
+
+.manage-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+
+.manage-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.78);
+}
+
+.manage-dialog {
+    position: relative;
+    z-index: 1;
+    width: min(540px, 100%);
+    max-height: 85dvh;
+    background: var(--surface);
+    border: 1px solid var(--bronze-border);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.manage-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid #1E1E24;
+}
+
+.manage-title {
+    margin: 0;
+    font-size: 15px;
+    color: var(--gold);
+}
+
+.manage-status {
+    padding: 8px 16px;
+    font-size: 12px;
+    background: #102018;
+    color: var(--emerald);
+    border-bottom: 1px solid #1E1E24;
+}
+
+.manage-status.is-error {
+    background: #241212;
+    color: #F28B82;
+}
+
+.manage-body {
+    padding: 14px 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.manage-hint,
+.manage-empty {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.manage-section-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: var(--muted);
+    margin-top: 4px;
+}
+
+.manage-toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.manage-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.manage-card {
+    background: #111115;
+    border: 1px solid #222228;
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.manage-card.is-active {
+    border-color: var(--gold);
+}
+
+.manage-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.manage-badges {
+    display: flex;
+    gap: 4px;
+}
+
+.manage-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: #1E1E24;
+    color: var(--muted);
+}
+
+.manage-badge.is-gold {
+    background: var(--user-bubble);
+    color: var(--gold);
+    border: 1px solid var(--bronze-border);
+}
+
+.manage-card-desc {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.manage-card-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.manage-btn {
+    background: #18181D;
+    color: var(--text);
+    border: 1px solid #2A2A32;
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.manage-btn-primary {
+    background: var(--gold);
+    color: #000000;
+    border-color: var(--gold);
+    font-weight: 600;
+}
+
+.manage-btn-danger {
+    color: #F28B82;
+    border-color: #4A2020;
+}
+
+.manage-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: #141418;
+    border: 1px solid var(--bronze-border);
+    border-radius: 10px;
+}
+
+.manage-input,
+.manage-textarea {
+    width: 100%;
+    background: #0A0A0C;
+    color: var(--text);
+    border: 1px solid #2A2A32;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 12.5px;
+}
+
+.manage-preview-wrap {
+    background: #0D0D10;
+    border: 1px solid var(--bronze-border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.manage-preview {
+    margin: 0;
+    max-height: 240px;
+    overflow: auto;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+}

@@ -212,7 +212,48 @@ class SkillManager:
         raw = target.read_text(encoding="utf-8")
         return self._parse_skill_md(raw, target.parent.name, target)
 
+    @staticmethod
+    def _builtin_map() -> dict[str, tuple[str, str]]:
+        raw = globals().get("BUILTIN_SKILLS", ())
+        mapping: dict[str, tuple[str, str]] = {}
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if isinstance(v, dict):
+                    mapping[str(k)] = (str(v.get("description", "")), str(v.get("body", "")))
+                elif isinstance(v, (tuple, list)) and len(v) >= 2:
+                    mapping[str(k)] = (str(v[0]), str(v[1]))
+        elif isinstance(raw, (list, tuple)):
+            for item in raw:
+                if isinstance(item, dict) and item.get("name"):
+                    mapping[str(item["name"])] = (
+                        str(item.get("description", "")),
+                        str(item.get("body", "")),
+                    )
+                elif isinstance(item, (tuple, list)) and len(item) >= 3:
+                    mapping[str(item[0])] = (str(item[1]), str(item[2]))
+        return mapping
+
+    def is_builtin(self, name: str) -> bool:
+        try:
+            slug = _validate_slug(name)
+        except ValidationError:
+            return False
+        return slug in self._builtin_map()
+
+    def reset_builtin(self, name: str) -> SkillSpec:
+        slug = _validate_slug(name)
+        builtins = self._builtin_map()
+        if slug not in builtins:
+            raise ValidationError(f"Skill '{slug}' bukan skill bawaan.")
+        desc, body = builtins[slug]
+        return self.create(slug, desc, body, overwrite=True)
+
     def delete(self, name: str) -> bool:
+        slug = _validate_slug(name)
+        if self.is_builtin(slug):
+            raise ValidationError(
+                f"Skill bawaan '{slug}' tidak dapat dihapus; gunakan Reset untuk mengembalikan ke default."
+            )
         slug = _validate_slug(name)
         if slug in _BUILTIN_SKILL_MAP:
             raise ValidationError(f"Skill bawaan '{slug}' tidak dapat dihapus.")

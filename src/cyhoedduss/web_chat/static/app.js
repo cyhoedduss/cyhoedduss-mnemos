@@ -462,7 +462,39 @@
         sidebarBackdrop.hidden = true;
     }
 
+    let lastWebState = null;
+
+    function syncModelOptionsForProvider(providerId, selectedModel) {
+        if (!modelSelect || !lastWebState || !Array.isArray(lastWebState.providers)) return;
+        modelSelect.replaceChildren();
+        const activeProv = lastWebState.providers.find(p => p.id === providerId);
+        const models = activeProv && Array.isArray(activeProv.models) ? activeProv.models : [];
+        if (!models.length && selectedModel) {
+            const opt = document.createElement("option");
+            opt.value = selectedModel;
+            opt.textContent = selectedModel;
+            opt.selected = true;
+            modelSelect.appendChild(opt);
+        } else if (!models.length) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "(default provider)";
+            modelSelect.appendChild(opt);
+        } else {
+            models.forEach((m, idx) => {
+                const opt = document.createElement("option");
+                opt.value = m;
+                opt.textContent = m;
+                if (m === selectedModel || (!models.includes(selectedModel) && idx === 0)) {
+                    opt.selected = true;
+                }
+                modelSelect.appendChild(opt);
+            });
+        }
+    }
+
     function renderState(state) {
+        lastWebState = state;
         if (!state || typeof state !== "object") return;
         cachedState = state;
 
@@ -713,8 +745,13 @@
     }
 
     if (providerSelect) {
-        providerSelect.addEventListener("change", () => {
-            runAction({ action: "select_provider", provider: providerSelect.value });
+        providerSelect.addEventListener("change", async () => {
+            const nextProvider = providerSelect.value;
+            syncModelOptionsForProvider(nextProvider, "");
+            const res = await runAction({ action: "select_provider", provider: nextProvider });
+            if (!res && lastWebState) {
+                renderState(lastWebState);
+            }
         });
     }
 
@@ -1002,6 +1039,591 @@
             }
         } catch (_) {}
     });
+
+
+    const manageAgentBtn = document.getElementById("manage-agent");
+    const manageMemoryBtn = document.getElementById("manage-memory");
+    const manageStorageBtn = document.getElementById("manage-storage");
+    const manageModal = document.getElementById("manage-modal");
+    const manageBackdrop = document.getElementById("manage-backdrop");
+    const manageClose = document.getElementById("manage-close");
+    const manageTitle = document.getElementById("manage-title");
+    const manageStatus = document.getElementById("manage-status");
+    const manageBody = document.getElementById("manage-body");
+
+    async function runModalAction(payload) {
+        try {
+            const response = await fetch(endpoint("/api/action"), {
+                method: "POST",
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                return { ok: false, error: data.error || "Permintaan gagal." };
+            }
+            if (data && data.state) {
+                renderState(data.state);
+            }
+            return data;
+        } catch (_) {
+            return { ok: false, error: "Gagal terhubung ke server." };
+        }
+    }
+
+    function setManageNotice(text, isError = false) {
+        if (!manageStatus) return;
+        if (!text) {
+            manageStatus.hidden = true;
+            manageStatus.textContent = "";
+            manageStatus.classList.remove("is-error");
+            return;
+        }
+        manageStatus.textContent = text;
+        manageStatus.classList.toggle("is-error", isError);
+        manageStatus.hidden = false;
+    }
+
+    function closeManageModal() {
+        if (!manageModal) return;
+        manageModal.hidden = true;
+        manageModal.setAttribute("aria-hidden", "true");
+        setManageNotice("");
+        if (manageBody) manageBody.replaceChildren();
+    }
+
+    function openManageModalShell(title) {
+        if (!manageModal || !manageTitle || !manageBody) return false;
+        manageTitle.textContent = title;
+        setManageNotice("");
+        manageBody.replaceChildren();
+        manageModal.hidden = false;
+        manageModal.setAttribute("aria-hidden", "false");
+        return true;
+    }
+
+    async function renderSkillsPanel() {
+        if (!openManageModalShell("Skill Agent")) return;
+        const loading = document.createElement("p");
+        loading.className = "manage-empty";
+        loading.textContent = "Memuat daftar skill...";
+        manageBody.appendChild(loading);
+
+        const res = await runModalAction({ action: "list_skills" });
+        manageBody.replaceChildren();
+        if (!res.ok) {
+            setManageNotice(res.error || "Gagal memuat skill.", true);
+            return;
+        }
+
+        const note = document.createElement("p");
+        note.className = "manage-hint";
+        note.textContent = "Semua tool agent tetap aktif saat Agent Mode ON. Pilih skill untuk mengarahkan cara kerja agent.";
+        manageBody.appendChild(note);
+
+        const toolbar = document.createElement("div");
+        toolbar.className = "manage-toolbar";
+
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "manage-btn manage-btn-primary";
+        addBtn.textContent = "+ Skill Baru";
+        toolbar.appendChild(addBtn);
+
+        if (res.active_skill) {
+            const clearBtn = document.createElement("button");
+            clearBtn.type = "button";
+            clearBtn.className = "manage-btn";
+            clearBtn.textContent = "Nonaktifkan Skill Aktif";
+            clearBtn.addEventListener("click", async () => {
+                const r = await runModalAction({ action: "select_skill", name: "" });
+                if (!r.ok) {
+                    setManageNotice(r.error, true);
+                    return;
+                }
+                await renderSkillsPanel();
+            });
+            toolbar.appendChild(clearBtn);
+        }
+        manageBody.appendChild(toolbar);
+
+        const formHost = document.createElement("div");
+        manageBody.appendChild(formHost);
+
+        function showSkillForm(existing) {
+            formHost.replaceChildren();
+            const form = document.createElement("form");
+            form.className = "manage-form";
+
+            const nameInput = document.createElement("input");
+            nameInput.type = "text";
+            nameInput.className = "manage-input";
+            nameInput.placeholder = "nama-skill (huruf kecil, angka, -)";
+            nameInput.value = existing ? existing.name : "";
+            if (existing) nameInput.readOnly = true;
+
+            const descInput = document.createElement("input");
+            descInput.type = "text";
+            descInput.className = "manage-input";
+            descInput.placeholder = "Deskripsi singkat skill";
+            descInput.value = existing ? existing.description : "";
+
+            const bodyInput = document.createElement("textarea");
+            bodyInput.className = "manage-textarea";
+            bodyInput.rows = 5;
+            bodyInput.placeholder = "Instruksi lengkap skill...";
+            bodyInput.value = existing ? existing.body : "";
+
+            const actions = document.createElement("div");
+            actions.className = "manage-card-actions";
+
+            const saveBtn = document.createElement("button");
+            saveBtn.type = "submit";
+            saveBtn.className = "manage-btn manage-btn-primary";
+            saveBtn.textContent = existing ? "Simpan Perubahan" : "Buat Skill";
+
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "manage-btn";
+            cancelBtn.textContent = "Batal";
+            cancelBtn.addEventListener("click", () => formHost.replaceChildren());
+
+            actions.appendChild(saveBtn);
+            actions.appendChild(cancelBtn);
+
+            form.appendChild(nameInput);
+            form.appendChild(descInput);
+            form.appendChild(bodyInput);
+            form.appendChild(actions);
+
+            form.addEventListener("submit", async (ev) => {
+                ev.preventDefault();
+                const r = await runModalAction({
+                    action: "save_skill",
+                    name: nameInput.value.trim(),
+                    description: descInput.value.trim(),
+                    body: bodyInput.value.trim(),
+                    overwrite: Boolean(existing),
+                });
+                if (!r.ok) {
+                    setManageNotice(r.error || "Gagal menyimpan skill.", true);
+                    return;
+                }
+                await renderSkillsPanel();
+                setManageNotice(existing ? "Skill diperbarui." : "Skill baru dibuat.");
+            });
+
+            formHost.appendChild(form);
+            (existing ? descInput : nameInput).focus();
+        }
+
+        addBtn.addEventListener("click", () => showSkillForm(null));
+
+        const list = document.createElement("div");
+        list.className = "manage-list";
+        const skills = Array.isArray(res.skills) ? res.skills : [];
+        if (!skills.length) {
+            const empty = document.createElement("p");
+            empty.className = "manage-empty";
+            empty.textContent = "Belum ada skill tersedia.";
+            list.appendChild(empty);
+        } else {
+            skills.forEach((sk) => {
+                const card = document.createElement("div");
+                card.className = "manage-card" + (sk.active ? " is-active" : "");
+
+                const top = document.createElement("div");
+                top.className = "manage-card-top";
+
+                const title = document.createElement("strong");
+                title.textContent = sk.name;
+                top.appendChild(title);
+
+                const badges = document.createElement("div");
+                badges.className = "manage-badges";
+                if (sk.builtin) {
+                    const b = document.createElement("span");
+                    b.className = "manage-badge";
+                    b.textContent = "bawaan";
+                    badges.appendChild(b);
+                }
+                if (sk.active) {
+                    const a = document.createElement("span");
+                    a.className = "manage-badge is-gold";
+                    a.textContent = "aktif";
+                    badges.appendChild(a);
+                }
+                top.appendChild(badges);
+                card.appendChild(top);
+
+                const desc = document.createElement("p");
+                desc.className = "manage-card-desc";
+                desc.textContent = sk.description;
+                card.appendChild(desc);
+
+                const rowActions = document.createElement("div");
+                rowActions.className = "manage-card-actions";
+
+                const useBtn = document.createElement("button");
+                useBtn.type = "button";
+                useBtn.className = "manage-btn" + (sk.active ? "" : " manage-btn-primary");
+                useBtn.textContent = sk.active ? "Nonaktifkan" : "Pakai";
+                useBtn.addEventListener("click", async () => {
+                    const r = await runModalAction({
+                        action: "select_skill",
+                        name: sk.active ? "" : sk.name,
+                    });
+                    if (!r.ok) {
+                        setManageNotice(r.error, true);
+                        return;
+                    }
+                    await renderSkillsPanel();
+                });
+                rowActions.appendChild(useBtn);
+
+                const editBtn = document.createElement("button");
+                editBtn.type = "button";
+                editBtn.className = "manage-btn";
+                editBtn.textContent = "Edit";
+                editBtn.addEventListener("click", () => showSkillForm(sk));
+                rowActions.appendChild(editBtn);
+
+                if (sk.builtin) {
+                    const resetBtn = document.createElement("button");
+                    resetBtn.type = "button";
+                    resetBtn.className = "manage-btn";
+                    resetBtn.textContent = "Reset";
+                    resetBtn.addEventListener("click", async () => {
+                        const r = await runModalAction({ action: "reset_skill", name: sk.name });
+                        if (!r.ok) {
+                            setManageNotice(r.error, true);
+                            return;
+                        }
+                        await renderSkillsPanel();
+                        setManageNotice(`Skill '${sk.name}' dikembalikan ke default.`);
+                    });
+                    rowActions.appendChild(resetBtn);
+                } else {
+                    const delBtn = document.createElement("button");
+                    delBtn.type = "button";
+                    delBtn.className = "manage-btn manage-btn-danger";
+                    delBtn.textContent = "Hapus";
+                    delBtn.addEventListener("click", () => {
+                        if (delBtn.dataset.confirm === "1") {
+                            runModalAction({ action: "delete_skill", name: sk.name }).then(async (r) => {
+                                if (!r.ok) {
+                                    setManageNotice(r.error, true);
+                                    return;
+                                }
+                                await renderSkillsPanel();
+                                setManageNotice(`Skill '${sk.name}' dihapus.`);
+                            });
+                        } else {
+                            delBtn.dataset.confirm = "1";
+                            delBtn.textContent = "Yakin Hapus?";
+                        }
+                    });
+                    rowActions.appendChild(delBtn);
+                }
+
+                card.appendChild(rowActions);
+                list.appendChild(card);
+            });
+        }
+        manageBody.appendChild(list);
+    }
+
+    async function renderMemoryPanel(searchQuery = "") {
+        if (!openManageModalShell("Smart Memory")) return;
+
+        const searchBar = document.createElement("form");
+        searchBar.className = "manage-toolbar";
+        const searchInput = document.createElement("input");
+        searchInput.type = "search";
+        searchInput.className = "manage-input";
+        searchInput.placeholder = "Cari memori...";
+        searchInput.value = searchQuery;
+        const searchBtn = document.createElement("button");
+        searchBtn.type = "submit";
+        searchBtn.className = "manage-btn";
+        searchBtn.textContent = "Cari";
+        searchBar.appendChild(searchInput);
+        searchBar.appendChild(searchBtn);
+        searchBar.addEventListener("submit", (ev) => {
+            ev.preventDefault();
+            renderMemoryPanel(searchInput.value.trim());
+        });
+        manageBody.appendChild(searchBar);
+
+        const res = await runModalAction({ action: "list_memories", query: searchQuery });
+        if (!res.ok) {
+            setManageNotice(res.error || "Gagal memuat memori.", true);
+            return;
+        }
+        if (res.enabled === false) {
+            const msg = document.createElement("p");
+            msg.className = "manage-empty";
+            msg.textContent = "Smart Memory sedang nonaktif. Aktifkan saklar Smart Memory untuk melihat dan mengelola memori.";
+            manageBody.appendChild(msg);
+            return;
+        }
+
+        const pending = Array.isArray(res.pending) ? res.pending : [];
+        if (pending.length) {
+            const pTitle = document.createElement("div");
+            pTitle.className = "manage-section-label";
+            pTitle.textContent = "MENUNGGU PERSETUJUAN";
+            manageBody.appendChild(pTitle);
+
+            pending.forEach((cand) => {
+                const card = document.createElement("div");
+                card.className = "manage-card";
+                const top = document.createElement("div");
+                top.className = "manage-card-top";
+                const badge = document.createElement("span");
+                badge.className = "manage-badge is-gold";
+                badge.textContent = cand.category || "general";
+                top.appendChild(badge);
+                card.appendChild(top);
+
+                const txt = document.createElement("p");
+                txt.className = "manage-card-desc";
+                txt.textContent = cand.content;
+                card.appendChild(txt);
+
+                const acts = document.createElement("div");
+                acts.className = "manage-card-actions";
+                const okBtn = document.createElement("button");
+                okBtn.type = "button";
+                okBtn.className = "manage-btn manage-btn-primary";
+                okBtn.textContent = "Setujui";
+                okBtn.addEventListener("click", async () => {
+                    const r = await runModalAction({ action: "approve_memory_candidate", candidate_id: cand.id });
+                    if (!r.ok) { setManageNotice(r.error, true); return; }
+                    await renderMemoryPanel(searchQuery);
+                });
+                const rejBtn = document.createElement("button");
+                rejBtn.type = "button";
+                rejBtn.className = "manage-btn manage-btn-danger";
+                rejBtn.textContent = "Tolak";
+                rejBtn.addEventListener("click", async () => {
+                    const r = await runModalAction({ action: "reject_memory_candidate", candidate_id: cand.id });
+                    if (!r.ok) { setManageNotice(r.error, true); return; }
+                    await renderMemoryPanel(searchQuery);
+                });
+                acts.appendChild(okBtn);
+                acts.appendChild(rejBtn);
+                card.appendChild(acts);
+                manageBody.appendChild(card);
+            });
+        }
+
+        const mTitle = document.createElement("div");
+        mTitle.className = "manage-section-label";
+        mTitle.textContent = "MEMORI TERSIMPAN";
+        manageBody.appendChild(mTitle);
+
+        const mems = Array.isArray(res.memories) ? res.memories : [];
+        if (!mems.length) {
+            const empty = document.createElement("p");
+            empty.className = "manage-empty";
+            empty.textContent = searchQuery ? "Tidak ada memori yang cocok." : "Belum ada memori tersimpan.";
+            manageBody.appendChild(empty);
+            return;
+        }
+
+        const list = document.createElement("div");
+        list.className = "manage-list";
+        mems.forEach((m) => {
+            const card = document.createElement("div");
+            card.className = "manage-card";
+
+            const renderRead = () => {
+                card.replaceChildren();
+                const top = document.createElement("div");
+                top.className = "manage-card-top";
+                const cat = document.createElement("span");
+                cat.className = "manage-badge";
+                cat.textContent = m.category || "general";
+                top.appendChild(cat);
+                card.appendChild(top);
+
+                const txt = document.createElement("p");
+                txt.className = "manage-card-desc";
+                txt.textContent = m.content;
+                card.appendChild(txt);
+
+                const acts = document.createElement("div");
+                acts.className = "manage-card-actions";
+
+                const editBtn = document.createElement("button");
+                editBtn.type = "button";
+                editBtn.className = "manage-btn";
+                editBtn.textContent = "Edit";
+                editBtn.addEventListener("click", () => {
+                    card.replaceChildren();
+                    const form = document.createElement("form");
+                    form.className = "manage-form";
+                    const catIn = document.createElement("input");
+                    catIn.type = "text";
+                    catIn.className = "manage-input";
+                    catIn.value = m.category || "general";
+                    catIn.placeholder = "Kategori";
+                    const txtIn = document.createElement("textarea");
+                    txtIn.className = "manage-textarea";
+                    txtIn.rows = 3;
+                    txtIn.value = m.content;
+
+                    const fActs = document.createElement("div");
+                    fActs.className = "manage-card-actions";
+                    const saveBtn = document.createElement("button");
+                    saveBtn.type = "submit";
+                    saveBtn.className = "manage-btn manage-btn-primary";
+                    saveBtn.textContent = "Simpan";
+                    const cancelBtn = document.createElement("button");
+                    cancelBtn.type = "button";
+                    cancelBtn.className = "manage-btn";
+                    cancelBtn.textContent = "Batal";
+                    cancelBtn.addEventListener("click", renderRead);
+                    fActs.appendChild(saveBtn);
+                    fActs.appendChild(cancelBtn);
+
+                    form.appendChild(catIn);
+                    form.appendChild(txtIn);
+                    form.appendChild(fActs);
+                    form.addEventListener("submit", async (ev) => {
+                        ev.preventDefault();
+                        const r = await runModalAction({
+                            action: "update_memory",
+                            memory_id: m.id,
+                            category: catIn.value.trim(),
+                            content: txtIn.value.trim(),
+                        });
+                        if (!r.ok) { setManageNotice(r.error, true); return; }
+                        await renderMemoryPanel(searchQuery);
+                        setManageNotice("Memori diperbarui.");
+                    });
+                    card.appendChild(form);
+                    txtIn.focus();
+                });
+
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "manage-btn manage-btn-danger";
+                delBtn.textContent = "Hapus";
+                delBtn.addEventListener("click", async () => {
+                    if (delBtn.dataset.confirm !== "1") {
+                        delBtn.dataset.confirm = "1";
+                        delBtn.textContent = "Yakin Hapus?";
+                        return;
+                    }
+                    const r = await runModalAction({ action: "delete_memory", memory_id: m.id });
+                    if (!r.ok) { setManageNotice(r.error, true); return; }
+                    await renderMemoryPanel(searchQuery);
+                    setManageNotice("Memori dihapus.");
+                });
+
+                acts.appendChild(editBtn);
+                acts.appendChild(delBtn);
+                card.appendChild(acts);
+            };
+
+            renderRead();
+            list.appendChild(card);
+        });
+        manageBody.appendChild(list);
+    }
+
+    async function renderStoragePanel() {
+        if (!openManageModalShell("Isi Storage")) return;
+        const res = await runModalAction({ action: "list_storage" });
+        if (!res.ok) {
+            setManageNotice(res.error || "Gagal membaca storage.", true);
+            return;
+        }
+
+        const pathNote = document.createElement("p");
+        pathNote.className = "manage-hint";
+        pathNote.textContent = `Folder: ${res.root_dir || "cyhoedduss-storage"}`;
+        manageBody.appendChild(pathNote);
+
+        const previewBox = document.createElement("div");
+        manageBody.appendChild(previewBox);
+
+        const files = Array.isArray(res.files) ? res.files : [];
+        if (!files.length) {
+            const empty = document.createElement("p");
+            empty.className = "manage-empty";
+            empty.textContent = "Folder storage masih kosong.";
+            manageBody.appendChild(empty);
+            return;
+        }
+
+        const list = document.createElement("div");
+        list.className = "manage-list";
+        files.forEach((f) => {
+            const card = document.createElement("div");
+            card.className = "manage-card";
+
+            const top = document.createElement("div");
+            top.className = "manage-card-top";
+            const nameEl = document.createElement("strong");
+            nameEl.textContent = `${f.index}. ${f.name}`;
+            const meta = document.createElement("span");
+            meta.className = "manage-badge";
+            meta.textContent = `${f.size_human || ""} · ${f.kind || "file"}`;
+            top.appendChild(nameEl);
+            top.appendChild(meta);
+            card.appendChild(top);
+
+            const acts = document.createElement("div");
+            acts.className = "manage-card-actions";
+            const viewBtn = document.createElement("button");
+            viewBtn.type = "button";
+            viewBtn.className = "manage-btn";
+            viewBtn.textContent = "Lihat Isi";
+            viewBtn.addEventListener("click", async () => {
+                setManageNotice("");
+                const r = await runModalAction({ action: "read_storage", name: f.name });
+                if (!r.ok) {
+                    setManageNotice(r.error || "File tidak dapat dipratinjau.", true);
+                    return;
+                }
+                previewBox.replaceChildren();
+                const wrap = document.createElement("div");
+                wrap.className = "manage-preview-wrap";
+                const hdr = document.createElement("div");
+                hdr.className = "manage-card-top";
+                const lbl = document.createElement("strong");
+                lbl.textContent = r.name;
+                const closePrev = document.createElement("button");
+                closePrev.type = "button";
+                closePrev.className = "manage-btn";
+                closePrev.textContent = "Tutup Preview";
+                closePrev.addEventListener("click", () => previewBox.replaceChildren());
+                hdr.appendChild(lbl);
+                hdr.appendChild(closePrev);
+                const pre = document.createElement("pre");
+                pre.className = "manage-preview";
+                pre.textContent = r.content || "";
+                wrap.appendChild(hdr);
+                wrap.appendChild(pre);
+                previewBox.appendChild(wrap);
+            });
+            acts.appendChild(viewBtn);
+            card.appendChild(acts);
+            list.appendChild(card);
+        });
+        manageBody.appendChild(list);
+    }
+
+    if (manageAgentBtn) manageAgentBtn.addEventListener("click", renderSkillsPanel);
+    if (manageMemoryBtn) manageMemoryBtn.addEventListener("click", () => renderMemoryPanel(""));
+    if (manageStorageBtn) manageStorageBtn.addEventListener("click", renderStoragePanel);
+    if (manageClose) manageClose.addEventListener("click", closeManageModal);
+    if (manageBackdrop) manageBackdrop.addEventListener("click", closeManageModal);
 
     document.addEventListener("fullscreenchange", updateFullscreenButton);
     updateFullscreenButton();
