@@ -2409,12 +2409,20 @@ class NexusApplication:
                     self.smart_memory.reject_memory(cid)
                 elif action == "list_storage":
                     files = self.file_storage.list_files()
+                    trash = self.file_storage.list_trash()
                     return {
                         "ok": True,
                         "root_dir": str(self.file_storage.root_dir),
                         "files": files,
+                        "trash": trash,
                         "state": get_web_state(),
                     }
+                elif action == "restore_storage_trash":
+                    tid = str(payload.get("trash_id") or "").strip()
+                    self.file_storage.restore_trash(tid)
+                elif action == "empty_storage_trash":
+                    tid = payload.get("trash_id")
+                    self.file_storage.empty_trash(str(tid).strip() if tid else None)
                 elif action == "read_storage":
                     name = str(payload.get("name") or "").strip()
                     if not name:

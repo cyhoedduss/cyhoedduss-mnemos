@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 import os
 from pathlib import Path
+import re
+import shutil
+from uuid import uuid4
 import tarfile
 import zipfile
 
@@ -110,6 +113,62 @@ class FileStorageManager:
         except ValidationError:
             return False
 
+    TRASH_DIR_NAME = ".trash"
+
+    def sanitize_relative_path(
+        self,
+        rel_path: str,
+        *,
+        allow_dir: bool = False,
+        max_depth: int = 6,
+    ) -> Path:
+        """Validate a safe relative path inside storage (no traversal/symlinks/hidden)."""
+        raw = (rel_path or "").strip().replace("\\", "/")
+        if not raw or "\x00" in raw:
+            raise ValidationError("Path tidak valid.")
+        if raw.startswith("/") or raw.startswith("~") or (len(raw) >= 2 and raw[1] == ":"):
+            raise ValidationError("Path absolut tidak diizinkan di storage.")
+        parts = [p for p in raw.split("/") if p != ""]
+        if not parts or len(parts) > max_depth:
+            raise ValidationError("Path tidak valid atau terlalu dalam.")
+        for seg in parts:
+            if seg in (".", "..") or seg.startswith("."):
+                raise ValidationError("Segmen path tersembunyi atau '..' tidak diizinkan.")
+            if any(ord(ch) < 32 for ch in seg):
+                raise ValidationError("Path mengandung karakter tidak valid.")
+        if not allow_dir:
+            leaf = parts[-1]
+            stem, ext = _split_name_and_ext(leaf)
+            if not stem or not ext:
+                raise ValidationError("File harus memiliki ekstensi yang valid.")
+            if ext not in ALLOWED_EXTENSIONS:
+                raise ValidationError(
+                    f"Format '{ext}' tidak didukung. Gunakan teks/kode/PDF, "
+                    "gambar (.png/.jpg/.webp/.gif), atau arsip (.zip/.tar.gz/.tgz)."
+                )
+        return Path(*parts)
+
+    def _verify_no_symlink_chain(self, root: Path, target: Path) -> None:
+        cur = root
+        rel = target.relative_to(root) if root in target.parents else None
+        if rel is None:
+            raise ValidationError("Akses di luar folder storage ditolak.")
+        for part in rel.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise ValidationError("Symlink tidak diizinkan di folder storage.")
+
+    def _verify_dir_inside_root(self, target: Path, *, must_exist: bool = False) -> Path:
+        root = self.ensure_ready().resolve()
+        resolved = target.resolve()
+        if resolved != root and root not in resolved.parents:
+            raise ValidationError("Akses di luar folder storage ditolak.")
+        if resolved != root:
+            self._verify_no_symlink_chain(root, target)
+        if must_exist and not resolved.is_dir():
+            raise ValidationError(f"Folder tidak ditemukan: {target.name}")
+        return resolved
+
     def sanitize_filename(self, filename: str) -> str:
         """Validate and normalize a file name (no paths, valid extension)."""
         raw = (filename or "").strip()
@@ -150,27 +209,34 @@ class FileStorageManager:
         resolved = target.resolve()
         if resolved == root or root not in resolved.parents:
             raise ValidationError("Akses file di luar folder storage ditolak.")
-        if target.is_symlink():
-            raise ValidationError("Symlink tidak diizinkan di folder storage.")
+        self._verify_no_symlink_chain(root, target)
         if not resolved.is_file():
             raise ValidationError(f"File tidak ditemukan: {target.name}")
         return resolved
 
     def list_files(self) -> list[dict]:
-        """List supported files in the storage directory."""
-        root = self.ensure_ready()
-        entries = []
-        try:
-            children = sorted(root.iterdir(), key=lambda item: item.name.lower())
-        except OSError as exc:
-            raise ValidationError(
-                f"Gagal membaca isi storage '{root}': {exc}"
-            ) from exc
+        """List supported files in the storage directory (including safe subfolders)."""
+        root = self.ensure_ready().resolve()
+        collected: list[tuple[str, Path]] = []
 
-        index = 1
-        for child in children:
-            if child.is_symlink() or not child.is_file():
-                continue
+        def _walk(cur: Path) -> None:
+            try:
+                children = sorted(cur.iterdir(), key=lambda item: item.name.lower())
+            except OSError:
+                return
+            for child in children:
+                if child.name.startswith(".") or child.is_symlink():
+                    continue
+                if child.is_dir():
+                    _walk(child)
+                elif child.is_file():
+                    rel_name = child.relative_to(root).as_posix()
+                    collected.append((rel_name, child))
+
+        _walk(root)
+        collected.sort(key=lambda item: item[0].lower())
+        entries = []
+        for index, (rel_name, child) in enumerate(collected, 1):
             _, ext = _split_name_and_ext(child.name)
             try:
                 stat_res = child.stat()
@@ -179,7 +245,7 @@ class FileStorageManager:
             entries.append(
                 {
                     "index": index,
-                    "name": child.name,
+                    "name": rel_name,
                     "size_bytes": stat_res.st_size,
                     "size_human": format_size(stat_res.st_size),
                     "kind": _classify_kind(ext),
@@ -189,7 +255,6 @@ class FileStorageManager:
                     ).isoformat(timespec="seconds"),
                 }
             )
-            index += 1
         return entries
 
     def list_upload_candidates(
@@ -267,10 +332,8 @@ class FileStorageManager:
                 f"Nomor file '{idx}' tidak ditemukan di storage."
             )
 
-        if "/" in query or "\\" in query or query in (".", ".."):
-            raise ValidationError("Nama file tidak boleh berisi path.")
-
-        target = self.root_dir / query
+        rel_path = self.sanitize_relative_path(query, allow_dir=False)
+        target = self.ensure_ready().resolve() / rel_path
         if not target.exists():
             raise ValidationError(f"File '{query}' tidak ditemukan di storage.")
         return self._verify_inside_root(target)
@@ -310,7 +373,8 @@ class FileStorageManager:
                 f"{format_size(self.max_file_bytes)}."
             )
 
-        clean_name = self.sanitize_filename(filename)
+        rel_path = self.sanitize_relative_path(filename, allow_dir=False)
+        clean_name = rel_path.as_posix()
         dest = self._next_available_path(clean_name)
         total = 0
         remaining = content_length
@@ -578,3 +642,162 @@ class FileStorageManager:
             "size_bytes": len(payload),
             "size_human": format_size(len(payload)),
         }
+
+    def create_dir(self, rel_dir: str) -> dict:
+        root = self.ensure_ready().resolve()
+        rel = self.sanitize_relative_path(rel_dir, allow_dir=True)
+        target = root / rel
+        if target.exists() and not target.is_dir():
+            raise ValidationError(f"Sudah ada file dengan nama '{rel.as_posix()}'.")
+        target.mkdir(parents=True, exist_ok=True)
+        self._verify_dir_inside_root(target, must_exist=True)
+        return {"created": True, "path": rel.as_posix()}
+
+    def move_item(self, source: str, destination: str) -> dict:
+        root = self.ensure_ready().resolve()
+        src_rel = self.sanitize_relative_path(source, allow_dir=True)
+        dst_rel = self.sanitize_relative_path(destination, allow_dir=True)
+        src = root / src_rel
+        dst = root / dst_rel
+        if not src.exists():
+            raise ValidationError(f"Sumber tidak ditemukan: {src_rel.as_posix()}")
+        if src.suffix.lower() == ".cyenc" or dst.suffix.lower() == ".cyenc":
+            raise ValidationError("File terenkripsi .cyenc tidak dapat dipindahkan oleh agent.")
+        self._verify_no_symlink_chain(root, src)
+        if src.is_file():
+            self.sanitize_relative_path(dst_rel.as_posix(), allow_dir=False)
+        if dst.exists():
+            raise ValidationError(f"Tujuan sudah ada: {dst_rel.as_posix()}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        self._verify_dir_inside_root(dst.parent, must_exist=True)
+        shutil.move(str(src), str(dst))
+        return {"moved": True, "source": src_rel.as_posix(), "destination": dst_rel.as_posix()}
+
+    def copy_file(self, source: str, destination: str) -> dict:
+        root = self.ensure_ready().resolve()
+        src = self.resolve_file(source)
+        if src.suffix.lower() == ".cyenc":
+            raise ValidationError("File terenkripsi .cyenc tidak dapat disalin oleh agent.")
+        dst_rel = self.sanitize_relative_path(destination, allow_dir=False)
+        if dst_rel.suffix.lower() == ".cyenc":
+            raise ValidationError("Ekstensi .cyenc tidak dapat dibuat oleh agent.")
+        dst = root / dst_rel
+        if dst.exists():
+            raise ValidationError(f"Tujuan sudah ada: {dst_rel.as_posix()}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        self._verify_dir_inside_root(dst.parent, must_exist=True)
+        shutil.copy2(str(src), str(dst))
+        return {"copied": True, "source": src.relative_to(root).as_posix(), "destination": dst_rel.as_posix()}
+
+    def search_text(self, query: str, *, rel_path: str = "", max_results: int = 30) -> list[dict]:
+        needle = (query or "").strip()
+        if not needle:
+            raise ValidationError("Kata kunci pencarian wajib diisi.")
+        root = self.ensure_ready().resolve()
+        base = root
+        if rel_path.strip():
+            sub = self.sanitize_relative_path(rel_path, allow_dir=True)
+            candidate = root / sub
+            if not candidate.exists():
+                raise ValidationError(f"Path tidak ditemukan: {sub.as_posix()}")
+            base = candidate
+        results: list[dict] = []
+        needle_low = needle.lower()
+        for item in self.list_files():
+            if item["extension"] not in TEXT_CODE_EXTENSIONS:
+                continue
+            fpath = (root / item["name"]).resolve()
+            if base != root and base not in fpath.parents and fpath != base:
+                continue
+            try:
+                content = fpath.read_text(encoding="utf-8")
+            except Exception:
+                continue
+            for lineno, line in enumerate(content.splitlines(), 1):
+                if needle_low in line.lower():
+                    results.append({
+                        "file": item["name"],
+                        "line": lineno,
+                        "snippet": line.strip()[:160],
+                    })
+                    if len(results) >= max_results:
+                        return results
+        return results
+
+    def trash_file(self, name_or_index: str) -> dict:
+        root = self.ensure_ready().resolve()
+        src = self.resolve_file(name_or_index)
+        if src.suffix.lower() == ".cyenc":
+            raise ValidationError("File terenkripsi .cyenc tidak dapat dipindahkan ke sampah oleh agent.")
+        rel = src.relative_to(root)
+        trash_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}"
+        bucket = root / self.TRASH_DIR_NAME / trash_id
+        dst = bucket / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+        return {"trashed": True, "trash_id": trash_id, "name": rel.as_posix()}
+
+    def list_trash(self) -> list[dict]:
+        root = self.ensure_ready().resolve()
+        trash_root = root / self.TRASH_DIR_NAME
+        if not trash_root.is_dir():
+            return []
+        items: list[dict] = []
+        for bucket in sorted(trash_root.iterdir(), key=lambda p: p.name, reverse=True):
+            if not bucket.is_dir() or bucket.is_symlink():
+                continue
+            for f in bucket.rglob("*"):
+                if f.is_file() and not f.is_symlink():
+                    rel = f.relative_to(bucket).as_posix()
+                    try:
+                        st = f.stat()
+                    except OSError:
+                        continue
+                    items.append({
+                        "trash_id": bucket.name,
+                        "name": rel,
+                        "size_human": format_size(st.st_size),
+                    })
+        return items
+
+    def restore_trash(self, trash_id: str) -> dict:
+        root = self.ensure_ready().resolve()
+        tid = (trash_id or "").strip()
+        if not tid or "/" in tid or "\\" in tid or tid in (".", ".."):
+            raise ValidationError("ID sampah tidak valid.")
+        bucket = (root / self.TRASH_DIR_NAME / tid).resolve()
+        if not bucket.is_dir() or (root / self.TRASH_DIR_NAME).resolve() not in bucket.parents:
+            raise ValidationError("Item sampah tidak ditemukan.")
+        restored: list[str] = []
+        for f in list(bucket.rglob("*")):
+            if f.is_file() and not f.is_symlink():
+                rel = f.relative_to(bucket)
+                dst = root / rel
+                if dst.exists():
+                    raise ValidationError(f"File '{rel.as_posix()}' sudah ada di storage.")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(f), str(dst))
+                restored.append(rel.as_posix())
+        shutil.rmtree(bucket, ignore_errors=True)
+        return {"restored": restored}
+
+    def empty_trash(self, trash_id: str | None = None) -> int:
+        root = self.ensure_ready().resolve()
+        trash_root = (root / self.TRASH_DIR_NAME).resolve()
+        if not trash_root.is_dir():
+            return 0
+        if trash_id:
+            tid = trash_id.strip()
+            if not tid or "/" in tid or "\\" in tid or tid in (".", ".."):
+                raise ValidationError("ID sampah tidak valid.")
+            bucket = (trash_root / tid).resolve()
+            if not bucket.is_dir() or trash_root not in bucket.parents:
+                raise ValidationError("Item sampah tidak ditemukan.")
+            shutil.rmtree(bucket)
+            return 1
+        count = 0
+        for child in list(trash_root.iterdir()):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+                count += 1
+        return count

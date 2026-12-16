@@ -1617,6 +1617,67 @@
             list.appendChild(card);
         });
         manageBody.appendChild(list);
+
+        const trashItems = Array.isArray(res.trash) ? res.trash : [];
+        if (trashItems.length) {
+            const tHead = document.createElement("div");
+            tHead.className = "manage-toolbar";
+            const tLabel = document.createElement("div");
+            tLabel.className = "manage-section-label";
+            tLabel.textContent = `SAMPAH (.trash) · ${trashItems.length}`;
+            const emptyBtn = document.createElement("button");
+            emptyBtn.type = "button";
+            emptyBtn.className = "manage-btn manage-btn-danger";
+            emptyBtn.textContent = "Kosongkan Sampah";
+            emptyBtn.addEventListener("click", async () => {
+                if (emptyBtn.dataset.confirm !== "1") {
+                    emptyBtn.dataset.confirm = "1";
+                    emptyBtn.textContent = "Yakin Kosongkan?";
+                    return;
+                }
+                const r = await runModalAction({ action: "empty_storage_trash" });
+                if (!r.ok) { setManageNotice(r.error, true); return; }
+                await renderStoragePanel();
+                setManageNotice("Folder sampah dikosongkan.");
+            });
+            tHead.appendChild(tLabel);
+            tHead.appendChild(emptyBtn);
+            manageBody.appendChild(tHead);
+
+            const tList = document.createElement("div");
+            tList.className = "manage-list";
+            trashItems.forEach((tr) => {
+                const card = document.createElement("div");
+                card.className = "manage-card";
+                const top = document.createElement("div");
+                top.className = "manage-card-top";
+                const nm = document.createElement("strong");
+                nm.textContent = tr.name;
+                const sz = document.createElement("span");
+                sz.className = "manage-badge";
+                sz.textContent = tr.size_human || "";
+                top.appendChild(nm);
+                top.appendChild(sz);
+                card.appendChild(top);
+
+                const acts = document.createElement("div");
+                acts.className = "manage-card-actions";
+                const restBtn = document.createElement("button");
+                restBtn.type = "button";
+                restBtn.className = "manage-btn manage-btn-primary";
+                restBtn.textContent = "Pulihkan";
+                restBtn.addEventListener("click", async () => {
+                    const r = await runModalAction({ action: "restore_storage_trash", trash_id: tr.trash_id });
+                    if (!r.ok) { setManageNotice(r.error, true); return; }
+                    await renderStoragePanel();
+                    setManageNotice(`'${tr.name}' dipulihkan.`);
+                });
+                acts.appendChild(restBtn);
+                card.appendChild(acts);
+                tList.appendChild(card);
+            });
+            manageBody.appendChild(tList);
+        }
     }
 
     if (manageAgentBtn) manageAgentBtn.addEventListener("click", renderSkillsPanel);

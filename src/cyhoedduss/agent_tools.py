@@ -537,4 +537,94 @@ def build_readonly_agent_registry(
             handler=_edit_storage_file,
         ))
 
+
+        def _create_storage_dir(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return "Izin storage oleh Agent belum aktif. Aktifkan dengan `/storage access on`."
+            return file_storage.create_dir(str(args.get("path") or ""))
+
+        def _move_storage_file(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return "Izin storage oleh Agent belum aktif. Aktifkan dengan `/storage access on`."
+            return file_storage.move_item(str(args.get("source") or ""), str(args.get("destination") or ""))
+
+        def _copy_storage_file(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return "Izin storage oleh Agent belum aktif. Aktifkan dengan `/storage access on`."
+            return file_storage.copy_file(str(args.get("source") or ""), str(args.get("destination") or ""))
+
+        def _search_storage(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return "Izin storage oleh Agent belum aktif. Aktifkan dengan `/storage access on`."
+            hits = file_storage.search_text(
+                str(args.get("query") or ""),
+                rel_path=str(args.get("path") or ""),
+            )
+            return {"count": len(hits), "matches": hits}
+
+        def _trash_storage_file(args: dict[str, Any]) -> Any:
+            if not _storage_allowed():
+                return "Izin storage oleh Agent belum aktif. Aktifkan dengan `/storage access on`."
+            return file_storage.trash_file(str(args.get("name") or args.get("target") or ""))
+
+        registry.register(ToolSpec(
+            name="create_storage_dir",
+            description="Membuat subfolder baru di dalam folder storage cyhoedduss.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Path subfolder relatif, misalnya 'proyek/src'."}},
+                "required": ["path"],
+            },
+            handler=_create_storage_dir,
+        ))
+        registry.register(ToolSpec(
+            name="move_storage_file",
+            description="Memindahkan atau mengganti nama file/folder di dalam storage cyhoedduss.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string", "description": "Path asal relatif di storage."},
+                    "destination": {"type": "string", "description": "Path tujuan relatif di storage."},
+                },
+                "required": ["source", "destination"],
+            },
+            handler=_move_storage_file,
+        ))
+        registry.register(ToolSpec(
+            name="copy_storage_file",
+            description="Menyalin file di dalam storage cyhoedduss.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string", "description": "Nama/path file sumber di storage."},
+                    "destination": {"type": "string", "description": "Nama/path file salinan di storage."},
+                },
+                "required": ["source", "destination"],
+            },
+            handler=_copy_storage_file,
+        ))
+        registry.register(ToolSpec(
+            name="search_storage",
+            description="Mencari teks atau potongan kode di seluruh file teks/kode dalam storage cyhoedduss.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Kata kunci atau teks yang dicari."},
+                    "path": {"type": "string", "description": "Opsional: batasi pencarian ke subfolder/file tertentu."},
+                },
+                "required": ["query"],
+            },
+            handler=_search_storage,
+        ))
+        registry.register(ToolSpec(
+            name="trash_storage_file",
+            description="Memindahkan file di storage ke folder sampah (.trash) dengan aman (soft-delete, bukan hapus permanen).",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Nama/path file atau nomor urut di storage."}},
+                "required": ["name"],
+            },
+            handler=_trash_storage_file,
+        ))
+
     return registry
