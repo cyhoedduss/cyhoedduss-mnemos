@@ -6,7 +6,7 @@ from typing import Any
 from ..errors import ProviderError
 from ..models import ProviderRequest, ProviderResponse, TokenUsage
 from .base import ProviderAdapter
-from .compatibility import ProviderCompatibility
+from .compatibility import ProviderCompatibility, decode_openai_tool_calls, encode_openai_tools
 from .cloudflare_transport import (
     CLOUDFLARE_MODELS,
     CloudflareHTTPTransport,
@@ -48,10 +48,14 @@ class CloudflareCompatibility(ProviderCompatibility):
             "content": request.message,
         })
 
-        return {
+        payload: dict[str, Any] = {
             "model": request.model,
             "messages": messages,
         }
+        if request.tools:
+            payload["tools"] = encode_openai_tools(request.tools)
+            payload["tool_choice"] = "auto"
+        return payload
 
     def decode_response(
         self,
@@ -73,8 +77,15 @@ class CloudflareCompatibility(ProviderCompatibility):
         if not isinstance(message, Mapping):
             raise ProviderError("Cloudflare returned an invalid response message.")
 
-        answer = message.get("content")
-        if not isinstance(answer, str) or not answer.strip():
+        tool_calls = decode_openai_tool_calls(message)
+        raw_content = message.get("content")
+        if raw_content is None:
+            answer = ""
+        elif isinstance(raw_content, str):
+            answer = raw_content
+        else:
+            raise ProviderError("Cloudflare returned an empty text response.")
+        if not answer.strip() and not tool_calls:
             raise ProviderError("Cloudflare returned an empty text response.")
 
         request_id = payload.get("id")
@@ -107,6 +118,7 @@ class CloudflareCompatibility(ProviderCompatibility):
             content=answer,
             request_id=request_id,
             usage=usage,
+            tool_calls=tool_calls,
         )
 
 

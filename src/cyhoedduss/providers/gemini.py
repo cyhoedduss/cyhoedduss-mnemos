@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..errors import ProviderError
-from ..models import ProviderRequest, ProviderResponse, TokenUsage
+from ..models import NativeToolCall, ProviderRequest, ProviderResponse, TokenUsage
 from .compatibility import ProviderCompatibility
 from .compatible import CompatibleProviderAdapter
 from .transport import GeminiHTTPTransport
@@ -49,7 +49,25 @@ class GeminiCompatibility(ProviderCompatibility):
         })
 
         payload["contents"] = contents
-        if request.web_search:
+        if request.tools:
+            decls = []
+            for item in request.tools:
+                if not isinstance(item, Mapping):
+                    continue
+                t_name = str(item.get("name", "")).strip()
+                if not t_name:
+                    continue
+                params = item.get("parameters")
+                if not isinstance(params, Mapping) or not params:
+                    params = {"type": "object", "properties": {}}
+                decls.append({
+                    "name": t_name,
+                    "description": str(item.get("description", "")).strip(),
+                    "parameters": dict(params),
+                })
+            if decls:
+                payload["tools"] = [{"functionDeclarations": decls}]
+        elif request.web_search:
             payload["tools"] = [{"googleSearch": {}}]
         return payload
 
@@ -78,10 +96,24 @@ class GeminiCompatibility(ProviderCompatibility):
             raise ProviderError("Gemini returned invalid response parts.")
 
         text_parts = []
+        tool_calls = []
 
         for part in parts:
             if not isinstance(part, Mapping):
                 raise ProviderError("Gemini returned an invalid response part.")
+
+            fc = part.get("functionCall")
+            if isinstance(fc, Mapping):
+                fc_name = fc.get("name")
+                if isinstance(fc_name, str) and fc_name.strip():
+                    fc_args = fc.get("args")
+                    tool_calls.append(
+                        NativeToolCall(
+                            name=fc_name.strip(),
+                            arguments=dict(fc_args) if isinstance(fc_args, Mapping) else {},
+                        )
+                    )
+                    continue
 
             value = part.get("text")
             if value is not None:
@@ -91,7 +123,7 @@ class GeminiCompatibility(ProviderCompatibility):
 
         answer = "".join(text_parts)
 
-        if not answer.strip():
+        if not answer.strip() and not tool_calls:
             raise ProviderError("Gemini returned an empty text response.")
 
         request_id = payload.get("responseId")
@@ -170,6 +202,7 @@ class GeminiCompatibility(ProviderCompatibility):
             request_id=request_id,
             usage=usage,
             sources=sources,
+            tool_calls=tuple(tool_calls),
         )
 
 

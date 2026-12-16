@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import ClassVar
+from typing import Any, ClassVar
 from uuid import uuid4
 
 from .errors import ValidationError
@@ -28,6 +28,7 @@ class ProviderRequest:
     persona_instruction: str | None = None
     memory_context: str | None = None
     web_search: bool = False
+    tools: tuple[dict[str, Any], ...] = ()
 
     def __post_init__(self):
         self.validate()
@@ -56,6 +57,8 @@ class ProviderRequest:
     def validate(self):
         if not isinstance(self.web_search, bool):
             raise ValidationError('web_search must be a boolean.')
+        if not isinstance(self.tools, tuple):
+            raise ValidationError('tools must be a tuple.')
 
         self._validate_text(
             self.message,
@@ -124,6 +127,13 @@ class TokenUsage:
 
 
 @dataclass(frozen=True)
+class NativeToolCall:
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    call_id: str = ""
+
+
+@dataclass(frozen=True)
 class ProviderResponse:
     provider: str
     model: str
@@ -131,6 +141,7 @@ class ProviderResponse:
     request_id: str | None = None
     usage: TokenUsage | None = None
     sources: tuple[tuple[str, str], ...] = ()
+    tool_calls: tuple[NativeToolCall, ...] = ()
 
 
 

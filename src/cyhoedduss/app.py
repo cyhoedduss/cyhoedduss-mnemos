@@ -3669,6 +3669,9 @@ class NexusApplication:
             on_tool_call=lambda name, _args: self.output(
                 f"⚙ Menjalankan tool jadwal: {name}"
             ),
+            supports_native_tools=self.selected_provider in {
+                "gemini", "groq", "openrouter", "zai", "cloudflare"
+            },
         )
         req = ProviderRequest(
             message=(
@@ -4049,6 +4052,9 @@ class NexusApplication:
                     on_tool_call=lambda name, _args: self.output(
                         f"⚙ Menjalankan tool: {name}"
                     ),
+                    supports_native_tools=self.selected_provider in {
+                        "gemini", "groq", "openrouter", "zai", "cloudflare"
+                    },
                 )
                 response = asyncio.run(runner.run(request))
                 if agent_sources and not client_search_sources:

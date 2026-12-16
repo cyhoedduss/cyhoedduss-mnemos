@@ -6,7 +6,7 @@ from typing import Any
 
 from ..errors import ProviderError
 from ..models import ProviderRequest, ProviderResponse, TokenUsage
-from .compatibility import ProviderCompatibility
+from .compatibility import ProviderCompatibility, decode_openai_tool_calls, encode_openai_tools
 from .compatible import CompatibleProviderAdapter
 from .transport import GroqHTTPTransport
 
@@ -82,7 +82,10 @@ class GroqCompatibility(ProviderCompatibility):
             "model": request.model,
             "messages": messages,
         }
-        if request.web_search:
+        if request.tools:
+            payload["tools"] = encode_openai_tools(request.tools)
+            payload["tool_choice"] = "auto"
+        elif request.web_search:
             payload["tools"] = [{"type": "browser_search"}]
             payload["tool_choice"] = "required"
             payload["stream"] = False
@@ -108,8 +111,15 @@ class GroqCompatibility(ProviderCompatibility):
         if not isinstance(message, Mapping):
             raise ProviderError("Groq returned an invalid message.")
 
-        content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
+        tool_calls = decode_openai_tool_calls(message)
+        raw_content = message.get("content")
+        if raw_content is None:
+            content = ""
+        elif isinstance(raw_content, str):
+            content = raw_content
+        else:
+            raise ProviderError("Groq returned empty or invalid text.")
+        if not content.strip() and not tool_calls:
             raise ProviderError("Groq returned empty or invalid text.")
 
         request_id = payload.get("id")
@@ -124,6 +134,7 @@ class GroqCompatibility(ProviderCompatibility):
             content=content,
             request_id=request_id,
             usage=usage,
+            tool_calls=tool_calls,
         )
 
 

@@ -24,3 +24,66 @@ class ProviderCompatibility(ABC):
     ) -> ProviderResponse:
         """Convert a provider response into the internal format."""
         raise NotImplementedError
+
+
+import json as _json
+from ..models import NativeToolCall
+
+
+def encode_openai_tools(tools: tuple[Mapping[str, Any], ...]) -> list[dict[str, Any]]:
+    encoded: list[dict[str, Any]] = []
+    for item in tools:
+        if not isinstance(item, Mapping):
+            continue
+        name = str(item.get("name", "")).strip()
+        if not name:
+            continue
+        desc = str(item.get("description", "")).strip()
+        params = item.get("parameters")
+        if not isinstance(params, Mapping) or not params:
+            params = {"type": "object", "properties": {}}
+        encoded.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": desc,
+                "parameters": dict(params),
+            },
+        })
+    return encoded
+
+
+def decode_openai_tool_calls(message: Mapping[str, Any]) -> tuple[NativeToolCall, ...]:
+    raw_calls = message.get("tool_calls")
+    if not isinstance(raw_calls, list) or not raw_calls:
+        return ()
+    parsed: list[NativeToolCall] = []
+    for call in raw_calls:
+        if not isinstance(call, Mapping):
+            continue
+        fn = call.get("function")
+        if not isinstance(fn, Mapping):
+            continue
+        name = fn.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        raw_args = fn.get("arguments", {})
+        args: dict[str, Any] = {}
+        if isinstance(raw_args, Mapping):
+            args = dict(raw_args)
+        elif isinstance(raw_args, str) and raw_args.strip():
+            try:
+                loaded = _json.loads(raw_args)
+                if isinstance(loaded, dict):
+                    args = loaded
+            except Exception:
+                args = {}
+        call_id = call.get("id")
+        parsed.append(
+            NativeToolCall(
+                name=name.strip(),
+                arguments=args,
+                call_id=call_id if isinstance(call_id, str) else "",
+            )
+        )
+    return tuple(parsed)

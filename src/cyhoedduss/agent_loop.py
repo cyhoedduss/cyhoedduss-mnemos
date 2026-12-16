@@ -51,6 +51,16 @@ class ToolRegistry:
     def list_specs(self) -> tuple[ToolSpec, ...]:
         return tuple(self._tools.values())
 
+    def to_tool_schemas(self) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            {
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": dict(spec.parameters) if spec.parameters else {"type": "object", "properties": {}},
+            }
+            for spec in self._tools.values()
+        )
+
     def format_prompt(self) -> str:
         if not self._tools:
             return ""
@@ -88,7 +98,7 @@ def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     for match in _CODE_FENCE_RE.finditer(text):
         candidates.append(match.group(1).strip())
 
-    if not candidates:
+    if True:
         start = text.find("{")
         while start != -1:
             depth = 0
@@ -147,6 +157,7 @@ class AgentLoopRunner:
         max_steps: int = 4,
         confirm_fn: Callable[[ToolSpec, dict[str, Any]], bool] | None = None,
         on_tool_call: Callable[[str, dict[str, Any]], None] | None = None,
+        supports_native_tools: bool = False,
     ):
         if not callable(send_fn):
             raise ValidationError("send_fn must be callable.")
@@ -157,6 +168,7 @@ class AgentLoopRunner:
         self.max_steps = max_steps
         self.confirm_fn = confirm_fn
         self.on_tool_call = on_tool_call
+        self.supports_native_tools = bool(supports_native_tools)
 
     async def _execute_tool(self, name: str, arguments: dict[str, Any]) -> str:
         spec = self.registry.get(name)
@@ -200,9 +212,17 @@ class AgentLoopRunner:
 
         from .context_compression import compact_tool_working_message
 
+        tool_schemas = self.registry.to_tool_schemas()
+        use_native_tools = bool(tool_schemas) and self.supports_native_tools
         tool_steps = []
         working_message = request.message
-        system_with_tools = self._append_system(request.system_instruction, tool_prompt)
+        native_hint = (
+            "[CYHOEDDUSS AGENT]\n"
+            "Gunakan tool yang tersedia melalui function calling bila diperlukan untuk menjawab akurat. "
+            "Jangan menulis JSON tool_call secara manual sebagai teks."
+        )
+        system_native = self._append_system(request.system_instruction, native_hint)
+        system_fallback = self._append_system(request.system_instruction, tool_prompt)
 
         for _step in range(self.max_steps):
             step_msg = working_message
@@ -212,26 +232,46 @@ class AgentLoopRunner:
             step_req = replace(
                 request,
                 message=step_msg,
-                system_instruction=system_with_tools,
+                system_instruction=system_native if use_native_tools else system_fallback,
+                tools=tool_schemas if use_native_tools else (),
             )
-            last_response = await self.send_fn(step_req)
-            parsed = parse_tool_call(last_response.content)
-            if parsed is None:
-                return last_response
+            try:
+                last_response = await self.send_fn(step_req)
+            except Exception:
+                if use_native_tools:
+                    use_native_tools = False
+                    last_response = await self.send_fn(
+                        replace(step_req, system_instruction=system_fallback, tools=())
+                    )
+                else:
+                    raise
 
-            tool_name, arguments = parsed
-            if self.on_tool_call is not None:
-                try:
-                    self.on_tool_call(tool_name, arguments)
-                except Exception:
-                    pass
+            native_calls = getattr(last_response, "tool_calls", ()) or ()
+            if native_calls:
+                calls_to_run = [
+                    (tc.name, dict(tc.arguments or {}))
+                    for tc in native_calls
+                ]
+            else:
+                parsed = parse_tool_call(last_response.content)
+                if parsed is None:
+                    return last_response
+                calls_to_run = [parsed]
 
-            tool_output = await self._execute_tool(tool_name, arguments)
-            tool_steps.append((
-                tool_name,
-                json.dumps(arguments, ensure_ascii=False),
-                tool_output,
-            ))
+            for tool_name, arguments in calls_to_run:
+                if self.on_tool_call is not None:
+                    try:
+                        self.on_tool_call(tool_name, arguments)
+                    except Exception:
+                        pass
+
+                tool_output = await self._execute_tool(tool_name, arguments)
+                tool_steps.append((
+                    tool_name,
+                    json.dumps(arguments, ensure_ascii=False),
+                    tool_output,
+                ))
+
             working_message = compact_tool_working_message(
                 request.message,
                 tool_steps,
