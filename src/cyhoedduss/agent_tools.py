@@ -519,8 +519,10 @@ def build_readonly_agent_registry(
                     "Aktifkan terlebih dahulu dengan perintah `/storage access on`."
                 )
             entries = file_storage.list_files()
+            dirs = file_storage.list_dirs()
             return {
                 "storage_dir": str(file_storage.root_dir),
+                "dirs": dirs,
                 "count": len(entries),
                 "files": [
                     {"index": i["index"], "name": i["name"], "size": i["size_human"], "kind": i["kind"]}
@@ -659,6 +661,7 @@ def build_readonly_agent_registry(
             hits = file_storage.search_text(
                 str(args.get("query") or ""),
                 rel_path=str(args.get("path") or ""),
+                use_regex=bool(args.get("use_regex", False)),
             )
             return {"count": len(hits), "matches": hits}
 
@@ -711,6 +714,7 @@ def build_readonly_agent_registry(
                 "properties": {
                     "query": {"type": "string", "description": "Kata kunci atau teks yang dicari."},
                     "path": {"type": "string", "description": "Opsional: batasi pencarian ke subfolder/file tertentu."},
+                    "use_regex": {"type": "boolean", "description": "Opsional: aktifkan pencocokan pola regex."},
                 },
                 "required": ["query"],
             },
@@ -718,7 +722,7 @@ def build_readonly_agent_registry(
         ))
         registry.register(ToolSpec(
             name="trash_storage_file",
-            description="Memindahkan file di storage ke folder sampah (.trash) dengan aman (soft-delete, bukan hapus permanen).",
+            description="Memindahkan file atau folder di storage ke folder sampah (.trash) dengan aman (soft-delete, bukan hapus permanen).",
             parameters={
                 "type": "object",
                 "properties": {"name": {"type": "string", "description": "Nama/path file atau nomor urut di storage."}},

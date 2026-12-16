@@ -220,6 +220,27 @@ class FileStorageManager:
             raise ValidationError(f"File tidak ditemukan: {target.name}")
         return resolved
 
+    def list_dirs(self) -> list[str]:
+        """List relative subfolder paths inside storage (excluding hidden/symlinks)."""
+        root = self.ensure_ready().resolve()
+        dirs: list[str] = []
+
+        def _walk_dirs(cur: Path) -> None:
+            try:
+                children = sorted(cur.iterdir(), key=lambda item: item.name.lower())
+            except OSError:
+                return
+            for child in children:
+                if child.name.startswith(".") or child.is_symlink():
+                    continue
+                if child.is_dir():
+                    dirs.append(child.relative_to(root).as_posix())
+                    _walk_dirs(child)
+
+        _walk_dirs(root)
+        dirs.sort(key=str.lower)
+        return dirs
+
     def list_files(self) -> list[dict]:
         """List supported files in the storage directory (including safe subfolders)."""
         root = self.ensure_ready().resolve()
@@ -696,10 +717,25 @@ class FileStorageManager:
         shutil.copy2(str(src), str(dst))
         return {"copied": True, "source": src.relative_to(root).as_posix(), "destination": dst_rel.as_posix()}
 
-    def search_text(self, query: str, *, rel_path: str = "", max_results: int = 30) -> list[dict]:
+    def search_text(
+        self,
+        query: str,
+        *,
+        rel_path: str = "",
+        max_results: int = 30,
+        use_regex: bool = False,
+        include_filenames: bool = True,
+    ) -> list[dict]:
         needle = (query or "").strip()
         if not needle:
             raise ValidationError("Kata kunci pencarian wajib diisi.")
+        pattern = None
+        if use_regex:
+            try:
+                pattern = re.compile(needle, re.IGNORECASE)
+            except re.error as exc:
+                raise ValidationError(f"Pola regex tidak valid: {exc}") from exc
+
         root = self.ensure_ready().resolve()
         base = root
         if rel_path.strip():
@@ -710,18 +746,32 @@ class FileStorageManager:
             base = candidate
         results: list[dict] = []
         needle_low = needle.lower()
+
+        def _match(text: str) -> bool:
+            if pattern is not None:
+                return pattern.search(text) is not None
+            return needle_low in text.lower()
+
         for item in self.list_files():
-            if item["extension"] not in TEXT_CODE_EXTENSIONS:
-                continue
             fpath = (root / item["name"]).resolve()
             if base != root and base not in fpath.parents and fpath != base:
+                continue
+            if include_filenames and _match(item["name"]):
+                results.append({
+                    "file": item["name"],
+                    "line": 0,
+                    "snippet": "[nama file cocok]",
+                })
+                if len(results) >= max_results:
+                    return results
+            if item["extension"] not in TEXT_CODE_EXTENSIONS:
                 continue
             try:
                 content = fpath.read_text(encoding="utf-8")
             except Exception:
                 continue
             for lineno, line in enumerate(content.splitlines(), 1):
-                if needle_low in line.lower():
+                if _match(line):
                     results.append({
                         "file": item["name"],
                         "line": lineno,
@@ -733,16 +783,40 @@ class FileStorageManager:
 
     def trash_file(self, name_or_index: str) -> dict:
         root = self.ensure_ready().resolve()
-        src = self.resolve_file(name_or_index)
+        query = (name_or_index or "").strip()
+        if not query:
+            raise ValidationError("Nama file atau folder wajib diisi.")
+
+        if query.isdigit():
+            src = self.resolve_file(query)
+        else:
+            rel_p = self.sanitize_relative_path(query, allow_dir=True)
+            src = root / rel_p
+            if not src.exists():
+                raise ValidationError(f"Item '{rel_p.as_posix()}' tidak ditemukan di storage.")
+            self._verify_no_symlink_chain(root, src)
+
+        if src.is_dir():
+            for child in src.rglob("*"):
+                if child.is_symlink():
+                    raise ValidationError("Folder mengandung symlink dan tidak dapat dipindahkan.")
+                if child.is_file() and child.suffix.lower() == ".cyenc":
+                    raise ValidationError("Folder mengandung file terenkripsi .cyenc dan tidak dapat dipindahkan oleh agent.")
+            rel = src.relative_to(root)
+            trash_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}"
+            dst = root / self.TRASH_DIR_NAME / trash_id / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+            return {"trashed": True, "trash_id": trash_id, "name": rel.as_posix(), "kind": "dir"}
+
         if src.suffix.lower() == ".cyenc":
             raise ValidationError("File terenkripsi .cyenc tidak dapat dipindahkan ke sampah oleh agent.")
         rel = src.relative_to(root)
         trash_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}"
-        bucket = root / self.TRASH_DIR_NAME / trash_id
-        dst = bucket / rel
+        dst = root / self.TRASH_DIR_NAME / trash_id / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
-        return {"trashed": True, "trash_id": trash_id, "name": rel.as_posix()}
+        return {"trashed": True, "trash_id": trash_id, "name": rel.as_posix(), "kind": "file"}
 
     def list_trash(self) -> list[dict]:
         root = self.ensure_ready().resolve()

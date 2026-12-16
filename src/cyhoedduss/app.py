@@ -2425,10 +2425,12 @@ class NexusApplication:
                     self.smart_memory.reject_memory(cid)
                 elif action == "list_storage":
                     files = self.file_storage.list_files()
+                    dirs = self.file_storage.list_dirs()
                     trash = self.file_storage.list_trash()
                     return {
                         "ok": True,
                         "root_dir": str(self.file_storage.root_dir),
+                        "dirs": dirs,
                         "files": files,
                         "trash": trash,
                         "state": get_web_state(),

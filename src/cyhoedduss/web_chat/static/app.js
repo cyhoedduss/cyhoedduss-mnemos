@@ -1555,6 +1555,19 @@
         const previewBox = document.createElement("div");
         manageBody.appendChild(previewBox);
 
+        const dirs = Array.isArray(res.dirs) ? res.dirs : [];
+        if (dirs.length) {
+            const dWrap = document.createElement("div");
+            dWrap.className = "manage-toolbar";
+            dirs.forEach((d) => {
+                const b = document.createElement("span");
+                b.className = "manage-badge is-gold";
+                b.textContent = `📁 ${d}`;
+                dWrap.appendChild(b);
+            });
+            manageBody.appendChild(dWrap);
+        }
+
         const files = Array.isArray(res.files) ? res.files : [];
         if (!files.length) {
             const empty = document.createElement("p");
