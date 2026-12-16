@@ -416,7 +416,19 @@ def build_readonly_agent_registry(
             from .agent_loop import AgentLoopRunner
             from .models import ProviderRequest
 
-            async def _run_one(idx: int, item: Any) -> dict[str, Any]:
+            _WRITER_KEYWORDS = (
+                "penulis", "writer", "editor", "simpan", "tulis",
+                "write_storage_file", "edit_storage_file", "save",
+            )
+
+            def _is_writer_task(item: Any) -> bool:
+                if not isinstance(item, dict):
+                    return False
+                role_l = str(item.get("role") or "").lower()
+                task_l = str(item.get("task") or "").lower()
+                return any(kw in role_l or kw in task_l for kw in _WRITER_KEYWORDS)
+
+            async def _run_one(idx: int, item: Any, extra_context: str = "") -> dict[str, Any]:
                 if isinstance(item, str):
                     item_dict = {"task": item}
                 elif isinstance(item, dict):
@@ -434,6 +446,8 @@ def build_readonly_agent_registry(
                 parts = [task_text]
                 if context_note:
                     parts.append(f"Konteks tambahan:\n{context_note}")
+                if extra_context:
+                    parts.append(f"Hasil riset tahap sebelumnya (gunakan data ini):\n{extra_context}")
                 if target_file:
                     parts.append(f"Target file khusus Anda di storage (jangan timpa file lain): {target_file}")
                 full_task = "\n\n".join(parts)
@@ -491,15 +505,36 @@ def build_readonly_agent_registry(
                 except Exception as exc:
                     return {"index": idx, "role": role, "ok": False, "error": str(exc)}
 
-            results = await asyncio.gather(
-                *(_run_one(i, t) for i, t in enumerate(tasks, 1)),
-                return_exceptions=False,
-            )
+            indexed = list(enumerate(tasks, 1))
+            stage1 = [(i, t) for i, t in indexed if not _is_writer_task(t)]
+            stage2 = [(i, t) for i, t in indexed if _is_writer_task(t)]
+
+            if stage1 and stage2:
+                stage1_results = await asyncio.gather(
+                    *(_run_one(i, t) for i, t in stage1),
+                    return_exceptions=False,
+                )
+                shared_chunks = [
+                    f"[{r.get('role', 'riset')}]:\n{r.get('result', '')}"
+                    for r in stage1_results
+                    if r.get("ok") and r.get("result")
+                ]
+                shared_ctx = "\n\n".join(shared_chunks)[:4000]
+                stage2_results = await asyncio.gather(
+                    *(_run_one(i, t, extra_context=shared_ctx) for i, t in stage2),
+                    return_exceptions=False,
+                )
+                results = sorted([*stage1_results, *stage2_results], key=lambda r: r.get("index", 0))
+            else:
+                results = await asyncio.gather(
+                    *(_run_one(i, t) for i, t in indexed),
+                    return_exceptions=False,
+                )
             return {"count": len(results), "results": results}
 
         registry.register(ToolSpec(
             name="delegate_tasks",
-            description="Menjalankan hingga 4 subagent spesialis secara paralel untuk riset/pengolahan/tinjauan terpisah dan mengembalikan seluruh ringkasannya.",
+            description="Menjalankan hingga 4 subagent spesialis (subtugas riset berjalan paralel terlebih dahulu, lalu subagent penulis otomatis berjalan terakhir setelah menerima hasil riset).",
             parameters={
                 "type": "object",
                 "properties": {
