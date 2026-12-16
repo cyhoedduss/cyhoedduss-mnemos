@@ -1,38 +1,17 @@
 # CYHOEDDUSS-MNEMOS
-**Intelligent & Secure AI Provider Gateway (v2.0.0)**
 
-CYHOEDDUSS-MNEMOS bukan AI. CYHOEDDUSS-MNEMOS adalah jembatan aman antara pengguna dan berbagai AI provider melalui Termux dengan pilihan antarmuka terminal, browser lokal, maupun Telegram Bot.
+> **"Satu Pikiran Lintas Model. Otonom Berkarya, Terkunci Aman di Genggamanmu."**
+
+**CYHOEDDUSS-MNEMOS** adalah asisten AI pribadi yang otonom, berkesinambungan, dan sadar keamanan — berjalan ringan di **Android Termux**, nyaman digunakan lewat **Web UI**, serta dapat dikendalikan melalui **Terminal** dan **Telegram Bot**.
+
+> 📖 Untuk panduan lengkap penggunaan Web UI, Terminal, dan seluruh fitur, baca **[PANDUAN_PENGGUNA.md](./PANDUAN_PENGGUNA.md)**.
 
 ## Pilar Utama
-- **BRIDGE** — koneksi, routing, dan integrasi multi-provider AI beserta pencarian web *client-side* dan pembaca isi link.
-- **SECURITY** — perlindungan kredensial melalui Credential Vault terenkripsi, komunikasi TLS aman, izin per-provider (*default-deny*), proteksi SSRF pada pembaca link, serta *whitelist* User ID untuk Telegram Bot.
-- **HISTORY** — penyimpanan percakapan lokal terenkripsi yang terpisah per provider.
-- **PERSONA** — identitas dan instruksi CYHOEDDUSS yang diterapkan melalui adapter provider.
-- **SMART MEMORY** — ingatan jangka panjang berbasis kandidat (`/ingat`) dengan izin *opt-in* lintas provider yang mendukung `system_instruction` (`powerbrain`, `gemini`, `groq`, `openrouter`, `zai`, `cloudflare`, `aihorde`), dengan pengecualian eksplisit untuk `deepseek_web`.
 
-## Platform
-- Android dengan Termux
-- Python 3.11+
-- SQLite untuk penyimpanan lokal
-- HTTPX & Cryptography untuk komunikasi dan enkripsi
-
-## Antarmuka Percakapan
-CYHOEDDUSS-MNEMOS menyediakan 4 antarmuka percakapan yang dapat dipilih melalui `cyhoedduss setup` atau perintah `/ui`, serta ditampilkan status aktifnya di header dan `/status`:
-- **Plain Terminal UI** — antarmuka terminal polos yang ringan dengan header `provider · model`.
-- **Curses UI** — TUI tiga zona dengan tema Amber-Gold, header `provider · model`, dan area percakapan yang dapat digulir.
-- **Web Chat** — antarmuka browser lokal (`127.0.0.1`) dengan token sesi, tema AMOLED Amber-Gold, sidebar geser (sesi, rename inline, pemilih provider/model, toggle setelan), renderer Markdown aman, dan tombol salin.
-- **Telegram Bot** — antarmuka *long-polling* resmi dengan token bot terenkripsi di Vault, *whitelist* User ID Telegram, pemecahan pesan otomatis, dan menu 11 perintah inti `/` (serta dukungan penuh perintah manual).
-
-## Provider & Fitur Utama
-- **PowerBrain** (`gpt-5` via `tgpt`, provider awal saat startup).
-- **Google Gemini**, **Groq**, **Z.ai**, dan **Cloudflare Workers AI** (`@cf/zai-org/glm-4.7-flash`, `@cf/google/gemma-4-26b-a4b-it`).
-- **OpenRouter** — terintegrasi dengan model `:free` terverifikasi dan kebijakan routing *model-aware*.
-- **AI Horde** — mode anonim maupun API key.
-- **DeepSeek Web** — terintegrasi dengan pengecualian untuk Smart Memory dan Web Search *client-side*.
-- **Web Search Client-Side & Pembaca Isi Link (`/search`)** — pencarian web melalui DuckDuckGo HTML dan ekstraksi konten halaman/URL dengan proteksi SSRF untuk seluruh provider aktif (kecuali `deepseek_web`).
-- **5 Skill Bawaan (`[bawaan]`)** — `riset-web-terverifikasi`, `tinjau-kode-dan-bug`, `ringkas-dokumen-storage`, `susun-rencana-harian`, dan `buat-draf-pesan-profesional` (aktif permanen dan *read-only*).
-
-Status ketersediaan model dapat berubah sewaktu-waktu sesuai kebijakan masing-masing provider.
+- **HYBRID NATIVE AGENT & MULTI-AGENT SYSTEM** — Mendukung pemanggilan *tool* native di 5 provider (`gemini`, `groq`, `openrouter`, `zai`, `cloudflare`) dengan fallback otomatis, mode **Tugas Panjang (12 langkah)** + *Loop Breaker*, serta `delegate_tasks` paralel hingga 4 sub-agen spesialis.
+- **ISOLATED STORAGE SANDBOX & PYTHON RUNNER** — Agen bebas mengelola folder, file teks/kode, pencarian regex, hingga menjalankan script Python di `/sdcard/Download/cyhoedduss-storage` dengan perlindungan *AST guard*, runtime `sys.addaudithook`, hash **SHA-256**, dan **wajib konfirmasi `ya`**, plus *soft-trash* `.trash/`.
+- **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
+- **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
 ## Instalasi Cepat di Termux (`v2.0.0`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
