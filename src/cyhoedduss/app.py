@@ -328,6 +328,8 @@ class NexusApplication:
             ui.set_memory_status(
                 "ON" if self._memory_status_enabled() else "OFF"
             )
+            if hasattr(ui, "set_agent_status"):
+                ui.set_agent_status("ON" if getattr(self, "_agent_enabled", False) else "OFF")
             if hasattr(ui, "set_model"):
                 ui.set_model(self.selected_provider, self.selected_model)
             return
@@ -3702,6 +3704,9 @@ class NexusApplication:
         log.append({"time": ts, "tool": name, "detail": preview})
         if len(log) > 40:
             self._agent_activity_log = log[-40:]
+        ui = getattr(self, "_conversation_ui", None)
+        if ui is not None and hasattr(ui, "update_activity"):
+            ui.update_activity(f"Tool: {name}")
         self.output(f"⚙ Menjalankan tool: {name}")
 
     def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True):
@@ -4255,7 +4260,13 @@ class NexusApplication:
                         "gemini", "groq", "openrouter", "zai", "cloudflare"
                     },
                 )
-                response = asyncio.run(runner.run(request))
+                if ui is not None and hasattr(ui, "begin_activity"):
+                    ui.begin_activity("Agent berpikir...")
+                try:
+                    response = asyncio.run(runner.run(request))
+                finally:
+                    if ui is not None and hasattr(ui, "stop_activity"):
+                        ui.stop_activity()
                 if agent_sources and not client_search_sources:
                     deduped = []
                     seen_urls = set()
@@ -4265,9 +4276,15 @@ class NexusApplication:
                             deduped.append((title, uri))
                     client_search_sources = tuple(deduped)
             else:
-                response = asyncio.run(
-                    self.engine.send(self.selected_provider, request)
-                )
+                if ui is not None and hasattr(ui, "begin_activity"):
+                    ui.begin_activity("Menunggu respons...")
+                try:
+                    response = asyncio.run(
+                        self.engine.send(self.selected_provider, request)
+                    )
+                finally:
+                    if ui is not None and hasattr(ui, "stop_activity"):
+                        ui.stop_activity()
         except Exception:
             if stream_started:
                 if ui is not None:

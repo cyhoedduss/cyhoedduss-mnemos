@@ -4,6 +4,8 @@ import curses
 import os
 import re
 import textwrap
+import threading
+import time
 
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -12,6 +14,8 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 class CursesConversationUI:
     """Fixed header and prompt with a scrollable conversation area."""
 
+    SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
     def __init__(
         self,
         status="OFFLINE",
@@ -19,40 +23,103 @@ class CursesConversationUI:
         suggestions=None,
         vault_status="TERKUNCI",
         memory_status="OFF",
+        agent_status="OFF",
         model_label="",
     ):
         self.status = status
         self.vault_status = str(vault_status)
         self.memory_status = str(memory_status)
+        self.agent_status = str(agent_status)
         self.title = title
         self.model_label = str(model_label or "")
         self.lines = []
         self.line_colors = []
         self.color_pairs = {}
         self.input_buffer = ""
+        self.cursor_pos = 0
+        self.input_history = []
+        self.history_index = None
+        self._history_draft = ""
         self.scroll_offset = 0
         self.screen = None
         self.running = False
         self.suggestions = tuple(suggestions or ())
         self.suggestions_open = False
         self.suggestion_index = 0
+        self._lock = threading.RLock()
+        self._activity_label = ""
+        self._activity_started_at = 0.0
+        self._activity_frame = 0
+        self._activity_stop = None
+        self._activity_thread = None
 
     def set_status(self, status):
-        self.status = str(status)
-        self._draw()
+        with self._lock:
+            self.status = str(status)
+            self._draw()
 
     def set_vault_status(self, status):
-        self.vault_status = str(status)
-        self._draw()
+        with self._lock:
+            self.vault_status = str(status)
+            self._draw()
 
     def set_memory_status(self, status):
-        self.memory_status = str(status)
-        self._draw()
+        with self._lock:
+            self.memory_status = str(status)
+            self._draw()
+
+    def set_agent_status(self, status):
+        with self._lock:
+            self.agent_status = str(status)
+            self._draw()
 
     def set_model(self, provider=None, model=None):
-        parts = [str(p).strip() for p in (provider, model) if p and str(p).strip()]
-        self.model_label = " · ".join(parts)
-        self._draw()
+        with self._lock:
+            parts = [str(p).strip() for p in (provider, model) if p and str(p).strip()]
+            self.model_label = " · ".join(parts)
+            self._draw()
+
+    def begin_activity(self, label="Memikirkan..."):
+        with self._lock:
+            self._activity_label = str(label or "Memproses...")
+            self._activity_started_at = time.monotonic()
+            self._activity_frame = 0
+            if self._activity_thread is None or not self._activity_thread.is_alive():
+                stop_ev = threading.Event()
+                self._activity_stop = stop_ev
+                def _tick():
+                    while not stop_ev.wait(0.09):
+                        with self._lock:
+                            if not self._activity_label:
+                                break
+                            self._activity_frame = (self._activity_frame + 1) % len(self.SPINNER_FRAMES)
+                            self._draw()
+                t = threading.Thread(target=_tick, daemon=True, name="cyhoedduss-spinner")
+                self._activity_thread = t
+                t.start()
+            self._draw()
+
+    def update_activity(self, label):
+        with self._lock:
+            if not self._activity_label:
+                self.begin_activity(label)
+                return
+            self._activity_label = str(label or self._activity_label)
+            self._draw()
+
+    def stop_activity(self):
+        thread = None
+        with self._lock:
+            self._activity_label = ""
+            if self._activity_stop is not None:
+                self._activity_stop.set()
+            thread = self._activity_thread
+            self._activity_thread = None
+            self._activity_stop = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=0.2)
+        with self._lock:
+            self._draw()
 
     def _named_attr(self, name):
         pair = self.color_pairs.get(name)
@@ -106,6 +173,7 @@ class CursesConversationUI:
                     ("muted", 244),
                     ("mint", 71),
                     ("cyan", 214),
+                    ("cyan_code", 81),
                     ("white", 255),
                     ("yellow", 214),
                     ("red", 167),
@@ -118,6 +186,7 @@ class CursesConversationUI:
                     ("muted", curses.COLOR_WHITE),
                     ("mint", curses.COLOR_GREEN),
                     ("cyan", curses.COLOR_YELLOW),
+                    ("cyan_code", curses.COLOR_CYAN),
                     ("white", curses.COLOR_WHITE),
                     ("yellow", curses.COLOR_YELLOW),
                     ("red", curses.COLOR_RED),
@@ -163,19 +232,25 @@ class CursesConversationUI:
 
     def begin_stream(self, prefix=""):
         """Start a stream with a separate provider label and neutral body."""
-        self.write(prefix)
-        if prefix and self.lines:
-            self.lines.append("")
-            self.line_colors.append(0)
-            self.scroll_offset = 0
-            self._draw()
-        self._stream_active = True
+        with self._lock:
+            self.write(prefix)
+            if prefix and self.lines:
+                self.lines.append("")
+                self.line_colors.append(0)
+                self.scroll_offset = 0
+            self._stream_active = True
+            self.begin_activity("Menunggu respons...")
 
     def write_stream(self, chunk):
         """Append streamed response chunks to the current response line."""
         chunk = ANSI_ESCAPE.sub("", str(chunk))
         if not chunk:
             return
+        with self._lock:
+            if self._activity_label:
+                self._activity_label = ""
+                if self._activity_stop is not None:
+                    self._activity_stop.set()
 
         if not getattr(self, "_stream_active", False):
             if self.lines and self.lines[-1]:
@@ -200,7 +275,9 @@ class CursesConversationUI:
 
     def finish_stream(self):
         """Mark the current streamed response as complete."""
-        self._stream_active = False
+        with self._lock:
+            self._stream_active = False
+        self.stop_activity()
 
     def _wrapped_lines(self, width):
         result = []
@@ -243,6 +320,65 @@ class CursesConversationUI:
         total = len(self._wrapped_lines(width))
         return max(0, total - chat_height)
 
+    @staticmethod
+    def _parse_markdown_spans(line: str) -> list[tuple[str, str]]:
+        """Parse inline **bold**, `code`, and leading list/heading tokens."""
+        stripped = line.lstrip()
+        indent = line[:len(line) - len(stripped)]
+        if stripped.startswith(("# ", "## ", "### ")):
+            heading_text = stripped.lstrip("#").strip()
+            return [(indent + heading_text, "heading")] if heading_text else [(line, "text")]
+
+        spans: list[tuple[str, str]] = []
+        if indent:
+            spans.append((indent, "text"))
+
+        num_match = re.match(r"^(\d+\.\s+|-\s+|\*\s+)(.*)$", stripped)
+        rest = stripped
+        if num_match:
+            spans.append((num_match.group(1), "bullet"))
+            rest = num_match.group(2)
+
+        pattern = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`)")
+        pos = 0
+        for m in pattern.finditer(rest):
+            if m.start() > pos:
+                spans.append((rest[pos:m.start()], "text"))
+            tok = m.group(0)
+            if tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
+                spans.append((tok[2:-2], "bold"))
+            elif tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
+                spans.append((tok[1:-1], "code"))
+            else:
+                spans.append((tok, "text"))
+            pos = m.end()
+        if pos < len(rest):
+            spans.append((rest[pos:], "text"))
+        return spans or [(line, "text")]
+
+    def _render_markdown_line(self, y: int, line: str, max_width: int, base_attr: int) -> None:
+        gold_bright_attr = self._named_attr("gold_bright")
+        code_attr = self._named_attr("cyan_code") or gold_bright_attr
+        bold_attr = curses.A_BOLD | (self._named_attr("white") or base_attr)
+        x = 0
+        for text_part, kind in self._parse_markdown_spans(line):
+            if x >= max_width:
+                break
+            avail = max_width - x
+            seg = text_part[:avail]
+            if kind == "heading":
+                attr = curses.A_BOLD | gold_bright_attr
+            elif kind == "bullet":
+                attr = curses.A_BOLD | gold_bright_attr
+            elif kind == "bold":
+                attr = bold_attr
+            elif kind == "code":
+                attr = code_attr
+            else:
+                attr = base_attr
+            self._safe_add(y, x, seg, avail, attr)
+            x += len(seg)
+
     def _safe_add(self, y, x, value, width, attr=0):
         if width <= 0:
             return
@@ -281,13 +417,22 @@ class CursesConversationUI:
             self.screen.erase()
 
             title = self.title
-            status = "● " + self.status
+            if self._activity_label:
+                spinner_char = self.SPINNER_FRAMES[self._activity_frame % len(self.SPINNER_FRAMES)]
+                header_status = f"{spinner_char} THINKING"
+                status_color = "cyan_code"
+            elif getattr(self, "_stream_active", False):
+                header_status = "◉ STREAMING"
+                status_color = "mint"
+            else:
+                header_status = "● " + self.status
+                status_color = (
+                    "mint" if self.status == "ONLINE"
+                    else "cyan" if self.status == "CHECKING"
+                    else "red"
+                )
+            status = header_status
             gap = max(1, width - len(title) - len(status) - 1)
-            status_color = (
-                "mint" if self.status == "ONLINE"
-                else "cyan" if self.status == "CHECKING"
-                else "red"
-            )
             gold_bright_attr = self._named_attr("gold_bright")
             gold_warm_attr = self._named_attr("gold_warm") or gold_bright_attr
             self._safe_add(
@@ -319,18 +464,33 @@ class CursesConversationUI:
             red_attr = curses.color_pair(red_pair) if red_pair else 0
             mint_attr = self._named_attr("mint")
             label_attr = gold_warm_attr
-            status_segments = (
-                ("Vault: ", label_attr),
-                (
-                    self.vault_status,
-                    mint_attr if self.vault_status == "TERBUKA" else red_attr,
-                ),
-                ("  |  Smart Memory: ", label_attr),
-                (
-                    self.memory_status,
-                    mint_attr if self.memory_status == "ON" else red_attr,
-                ),
-            )
+            if width >= 46:
+                status_segments = (
+                    ("Vault: ", label_attr),
+                    (
+                        self.vault_status,
+                        mint_attr if self.vault_status == "TERBUKA" else red_attr,
+                    ),
+                    (" | Mem: ", label_attr),
+                    (
+                        self.memory_status,
+                        mint_attr if self.memory_status == "ON" else red_attr,
+                    ),
+                    (" | Agent: ", label_attr),
+                    (
+                        self.agent_status,
+                        mint_attr if self.agent_status == "ON" else red_attr,
+                    ),
+                )
+            else:
+                status_segments = (
+                    ("V:", label_attr),
+                    (self.vault_status[:4], mint_attr if self.vault_status == "TERBUKA" else red_attr),
+                    (" M:", label_attr),
+                    (self.memory_status, mint_attr if self.memory_status == "ON" else red_attr),
+                    (" A:", label_attr),
+                    (self.agent_status, mint_attr if self.agent_status == "ON" else red_attr),
+                )
             status_x = 0
             for segment, attr in status_segments:
                 available = max(0, width - 1 - status_x)
@@ -400,14 +560,12 @@ class CursesConversationUI:
                         attr = self._neutral_attr()
 
                     y = chat_top + index
-                    self._safe_add(y, 0, line, width - 1, attr)
-
                     if line.startswith("❯ "):
-                        prompt_attr = (
-                            curses.A_BOLD
-                            | gold_bright_attr
-                        )
+                        self._safe_add(y, 0, line, width - 1, attr)
+                        prompt_attr = curses.A_BOLD | gold_bright_attr
                         self._safe_add(y, 0, "❯ ", 2, prompt_attr)
+                    else:
+                        self._render_markdown_line(y, line, width - 1, attr)
 
             if panel_count:
                 selected = self.suggestion_index % len(filtered_suggestions)
@@ -435,6 +593,19 @@ class CursesConversationUI:
                 separator_y, 0, "─" * (width - 1), width - 1,
                 gold_warm_attr,
             )
+            if self._activity_label:
+                sp = self.SPINNER_FRAMES[self._activity_frame % len(self.SPINNER_FRAMES)]
+                elapsed = max(0.0, time.monotonic() - self._activity_started_at)
+                act_text = f" {sp} {self._activity_label} ({elapsed:.1f}s) "
+                act_attr = curses.A_BOLD | (self._named_attr("cyan_code") or gold_bright_attr)
+                self._safe_add(separator_y, 0, act_text, width - 1, act_attr)
+            elif not self.input_buffer and width >= 40:
+                hint = " / perintah · Ctrl+U hapus · PGUP/DN scroll "
+                self._safe_add(separator_y, 0, hint, width - 1, self._named_attr("muted"))
+            if self.scroll_offset > 0:
+                badge = f" [↑ {self.scroll_offset} baris | END] "
+                bx = max(0, width - 1 - len(badge))
+                self._safe_add(separator_y, bx, badge, width - 1 - bx, curses.A_BOLD | gold_bright_attr)
 
             prompt_attr = (
                 curses.A_BOLD | gold_bright_attr
@@ -448,8 +619,29 @@ class CursesConversationUI:
                 if index == 0:
                     self._safe_add(y, 0, "❯ ", 2, prompt_attr)
 
-            cursor_y = height - 1
-            cursor_x = min(width - 1, len(visible_input[-1]))
+            self.cursor_pos = max(0, min(self.cursor_pos, len(self.input_buffer)))
+            if self.cursor_pos == len(self.input_buffer):
+                cursor_y = height - 1
+                cursor_x = min(width - 1, len(visible_input[-1]))
+            else:
+                prefix_text = self.input_buffer[:self.cursor_pos]
+                prefix_lines = (
+                    textwrap.wrap(
+                        prefix_text,
+                        width=input_width,
+                        initial_indent=prompt_label,
+                        subsequent_indent=prompt_indent,
+                        replace_whitespace=False,
+                        drop_whitespace=False,
+                        break_long_words=True,
+                        break_on_hyphens=False,
+                    )
+                    if prefix_text else [prompt_label]
+                )
+                hidden_top = max(0, len(input_lines) - max_prompt_lines)
+                rel_y = max(0, len(prefix_lines) - 1 - hidden_top)
+                cursor_y = min(height - 1, prompt_top + rel_y)
+                cursor_x = min(width - 1, len(prefix_lines[-1]))
             try:
                 self.screen.move(cursor_y, cursor_x)
             except curses.error:
@@ -527,7 +719,9 @@ class CursesConversationUI:
             char for char in value
             if char in ("\n", "\t") or char.isprintable()
         )
-        self.input_buffer += value
+        pos = max(0, min(self.cursor_pos, len(self.input_buffer)))
+        self.input_buffer = self.input_buffer[:pos] + value + self.input_buffer[pos:]
+        self.cursor_pos = pos + len(value)
         self.suggestions_open = self.input_buffer.startswith("/")
         self.suggestion_index = 0
 
@@ -560,6 +754,10 @@ class CursesConversationUI:
                     "OA": curses.KEY_UP,
                     "[B": curses.KEY_DOWN,
                     "OB": curses.KEY_DOWN,
+                    "[C": curses.KEY_RIGHT,
+                    "OC": curses.KEY_RIGHT,
+                    "[D": curses.KEY_LEFT,
+                    "OD": curses.KEY_LEFT,
                     "[5~": curses.KEY_PPAGE,
                     "[6~": curses.KEY_NPAGE,
                     "[H": curses.KEY_HOME,
@@ -589,12 +787,18 @@ class CursesConversationUI:
                 if filtered:
                     selected = self.suggestion_index % len(filtered)
                     self.input_buffer = filtered[selected]
+                    self.cursor_pos = len(self.input_buffer)
                     self.suggestions_open = False
                     self._draw()
                     continue
 
                 value = self.input_buffer
+                if value.strip() and (not self.input_history or self.input_history[-1] != value):
+                    self.input_history.append(value)
+                self.history_index = None
+                self._history_draft = ""
                 self.input_buffer = ""
+                self.cursor_pos = 0
                 self.suggestions_open = False
                 self.write(
                     "\x1b[38;2;240;198;106m❯ \x1b[0m"
@@ -602,8 +806,33 @@ class CursesConversationUI:
                 )
                 return value
 
+            if key == "\x15":  # Ctrl+U
+                self.input_buffer = ""
+                self.cursor_pos = 0
+                self.history_index = None
+                self.suggestions_open = False
+                self._draw()
+                continue
+
+            if key == curses.KEY_LEFT:
+                if self.cursor_pos > 0:
+                    self.cursor_pos -= 1
+                    self._draw()
+                continue
+
+            if key == curses.KEY_RIGHT:
+                if self.cursor_pos < len(self.input_buffer):
+                    self.cursor_pos += 1
+                    self._draw()
+                continue
+
             if key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
-                self.input_buffer = self.input_buffer[:-1]
+                if self.cursor_pos > 0:
+                    self.input_buffer = (
+                        self.input_buffer[:self.cursor_pos - 1]
+                        + self.input_buffer[self.cursor_pos:]
+                    )
+                    self.cursor_pos -= 1
                 self.suggestions_open = self.input_buffer.startswith("/")
                 self.suggestion_index = 0
                 self._draw()
@@ -623,6 +852,28 @@ class CursesConversationUI:
                         self.suggestion_index = (
                             self.suggestion_index + 1
                         ) % len(filtered)
+                    self._draw()
+                    continue
+
+                if self.input_history and (not self.input_buffer or self.history_index is not None):
+                    if key == curses.KEY_UP:
+                        if self.history_index is None:
+                            self._history_draft = self.input_buffer
+                            self.history_index = len(self.input_history) - 1
+                        elif self.history_index > 0:
+                            self.history_index -= 1
+                        self.input_buffer = self.input_history[self.history_index]
+                        self.cursor_pos = len(self.input_buffer)
+                    else:
+                        if self.history_index is not None:
+                            if self.history_index < len(self.input_history) - 1:
+                                self.history_index += 1
+                                self.input_buffer = self.input_history[self.history_index]
+                            else:
+                                self.history_index = None
+                                self.input_buffer = self._history_draft
+                            self.cursor_pos = len(self.input_buffer)
+                    self.suggestions_open = self.input_buffer.startswith("/")
                     self._draw()
                     continue
 
@@ -666,7 +917,12 @@ class CursesConversationUI:
 
 
             if isinstance(key, str) and key.isprintable():
-                self.input_buffer += key
+                pos = max(0, min(self.cursor_pos, len(self.input_buffer)))
+                self.input_buffer = (
+                    self.input_buffer[:pos] + key + self.input_buffer[pos:]
+                )
+                self.cursor_pos = pos + 1
+                self.history_index = None
                 self.suggestions_open = self.input_buffer.startswith("/")
                 self.suggestion_index = 0
                 self._draw()
@@ -741,6 +997,7 @@ class CursesConversationUI:
                 self._draw()
 
         finally:
+            self.stop_activity()
             try:
                 if paste_disable:
                     os.write(1, paste_disable)
