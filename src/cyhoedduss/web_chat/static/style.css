@@ -93,11 +93,10 @@ select {
 
 .brand-mark,
 .welcome-mark {
-    display: grid;
-    place-items: center;
-    color: #0B0905;
-    background: var(--gold);
-    font-weight: 800;
+    display: block;
+    object-fit: cover;
+    overflow: hidden;
+    background: #0D0F12;
     flex-shrink: 0;
 }
 

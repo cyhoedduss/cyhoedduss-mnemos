@@ -31,6 +31,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
             "/static/index.html": ("index.html", "text/html; charset=utf-8"),
             "/static/style.css": ("style.css", "text/css; charset=utf-8"),
             "/static/app.js": ("app.js", "application/javascript; charset=utf-8"),
+            "/static/logo.jpg": ("logo.jpg", "image/jpeg"),
+            "/favicon.ico": ("logo.jpg", "image/jpeg"),
         }
 
         def log_message(self, format, *args):

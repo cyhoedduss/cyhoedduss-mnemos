@@ -21,3 +21,4 @@ cyhoedduss = "cyhoedduss.app:main"
 
 [tool.setuptools.package-data]
 "cyhoedduss.providers" = ["*.wasm"]
+"cyhoedduss.web_chat" = ["static/*"]
