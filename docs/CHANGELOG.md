@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-16 — v2.1.1: Pengerasan Keamanan Sandbox, SSRF & Scheduler
+
+- Memperbaiki pengecekan `os.open(..., flags)` pada `sys.addaudithook` di `src/cyhoedduss/storage/file_storage.py` agar akses tulis via integer flags ke luar `cyhoedduss-storage` (termasuk `lib/` dan `site-packages`) diblokir dengan `PermissionError`.
+- Memperketat `audit_wrapper` sandbox Python untuk mencegat `os.listdir`, `os.scandir`, `os.symlink`, `os.link`, `socket.sendto`, dan `socket.bind`.
+- Menambahkan validasi resolusi DNS (`socket.getaddrinfo`) serta penolakan kredensial URL pada `_is_safe_public_url` di `src/cyhoedduss/web_search.py` untuk mencegah DNS-based SSRF.
+- Menonaktifkan izin `run_storage_python` pada tugas terjadwal (`_run_scheduled_prompt` memanggil `_build_agent_registry(allow_python_exec=False)` di `src/cyhoedduss/app.py`).
+- Menambahkan pemindaian `.cyenc`/symlink direktori pada `move_item`, validasi rantai symlink pada `_write_for_agent_locked`, serta penulisan atomik (`O_EXCL` + `os.replace`) pada `src/cyhoedduss/storage/portable_crypto.py`.
+- Menambahkan `tests/test_security_hardening_v21.py` (**841 passed, 3 skipped**).
+
+## 2026-12-16 — v2.1.0: Hybrid Native Function Calling, Brankas .cyenc, & Autonomous Multi-Agent (Fase 1–3)
+
+- **Hybrid Native Function Calling:** Dukungan tool calling native pada 5 provider (`gemini`, `groq`, `openrouter`, `zai`, `cloudflare`) dengan fallback otomatis di `AgentLoopRunner`.
+- **Brankas File Portabel (`.cyenc`):** Enkripsi/dekripsi terisolasi dengan **AES-256-GCM + Scrypt** (`/brankas` & Menu `13`), terpisah dari Vault utama dan Agent AI.
+- **Web UI Management Panels:** Panel kelola **Skill Agent** (editable & resettable `[bawaan]`), **Smart Memory** (cari/edit/hapus/approve), **Storage** (subfolder, preview, pulihkan/kosongkan `.trash/`), serta **Log Aktivitas Agent** (`Log ▸`).
+- **Autonomous Agent & Multi-Agent Fase 1–3:** Subfolder bersarang (maks. 6 level), `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage` (regex & nama file), `trash_storage_file` (soft-delete `.trash/`), `run_storage_python` (AST guard, `sys.addaudithook`, SHA-256, konfirmasi wajib `ya`), `delegate_tasks` paralel (hingga 4 sub-agen dengan `allow_python_exec=False` dan lock I/O), serta mode **Tugas Panjang** (`max_steps=12` + *Loop Breaker*).
+- Menambahkan `PANDUAN_PENGGUNA.md`, menyelaraskan `README.md`, `pyproject.toml`, dan `installer.sh`, serta menghapus fallback eksekusi Python tanpa konfirmasi (`836 passed, 3 skipped`).
+
 ## 2026-12-14 — Folder Kerja Storage & Pemeriksaan File oleh Agent
 
 - Menambahkan `src/cyhoedduss/storage/file_storage.py` (`FileStorageManager`) dengan folder kerja otomatis di `/sdcard/Download/cyhoedduss-storage` (tanpa enkripsi; mendukung teks/kode/PDF, gambar, dan arsip `.zip`/`.tar.gz`/`.tgz`) serta proteksi *path traversal* dan symlink.
