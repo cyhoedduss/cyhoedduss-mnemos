@@ -581,8 +581,7 @@ class FileStorageManager:
     def _write_for_agent_locked(self, clean_name: str, content: str, norm_mode: str) -> dict:
         root = self.ensure_ready().resolve()
         dest = root / clean_name
-        if dest.is_symlink():
-            raise ValidationError("Symlink tidak diizinkan di folder storage.")
+        self._verify_no_symlink_chain(root, dest)
         resolved_dest = dest.resolve()
         if resolved_dest == root or root not in resolved_dest.parents:
             raise ValidationError("Akses file di luar folder storage ditolak.")
@@ -698,8 +697,16 @@ class FileStorageManager:
         if src.suffix.lower() == ".cyenc" or dst.suffix.lower() == ".cyenc":
             raise ValidationError("File terenkripsi .cyenc tidak dapat dipindahkan oleh agent.")
         self._verify_no_symlink_chain(root, src)
+        if src.is_dir():
+            for child in src.rglob("*"):
+                if child.is_symlink():
+                    raise ValidationError("Folder mengandung symlink dan tidak dapat dipindahkan.")
+                if child.is_file() and child.suffix.lower() == ".cyenc":
+                    raise ValidationError("Folder mengandung file terenkripsi .cyenc dan tidak dapat dipindahkan oleh agent.")
         if src.is_file():
             self.sanitize_relative_path(dst_rel.as_posix(), allow_dir=False)
+        if dst.is_symlink():
+            raise ValidationError("Symlink tidak diizinkan di folder storage.")
         if dst.exists():
             raise ValidationError(f"Tujuan sudah ada: {dst_rel.as_posix()}")
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1014,19 +1021,20 @@ class FileStorageManager:
             "    if event == 'open' and args:\n"
             "        path_arg = args[0]\n"
             "        mode_arg = str(args[1]) if len(args) > 1 and args[1] else 'r'\n"
-            "        is_w = any(c in mode_arg for c in ('w', 'a', 'x', '+'))\n"
+            "        flags_arg = args[2] if len(args) > 2 and isinstance(args[2], int) else 0\n"
+            "        is_w = any(c in mode_arg for c in ('w', 'a', 'x', '+')) or bool(flags_arg & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC))\n"
             "        _check_path(path_arg, write=is_w)\n"
             "    elif event in ('os.remove', 'os.unlink', 'os.rmdir', 'os.mkdir', 'os.chmod') and args:\n"
             "        _check_path(args[0], write=True)\n"
             "    elif event == 'os.rename' and len(args) >= 2:\n"
             "        _check_path(args[0], write=True)\n"
             "        _check_path(args[1], write=True)\n"
-            "    elif event == 'os.chdir' and args:\n"
+            "    elif event in ('os.chdir', 'os.scandir', 'os.listdir') and args:\n"
             "        _check_path(args[0], write=False)\n"
-            "    elif event in ('subprocess.Popen', 'os.system', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
+            "    elif event in ('os.symlink', 'os.link', 'subprocess.Popen', 'os.system', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
             "        raise PermissionError(f'Operasi sistem {event} dilarang di sandbox')\n"
-            "    elif event == 'socket.connect':\n"
-            "        raise PermissionError('Koneksi jaringan dilarang di sandbox storage')\n"
+            "    elif event in ('socket.connect', 'socket.sendto', 'socket.bind'):\n"
+            "        raise PermissionError('Operasi jaringan dilarang di sandbox storage')\n"
             "sys.argv = [_TARGET] + sys.argv[3:]\n"
             "sys.addaudithook(_audit)\n"
             "runpy.run_path(_TARGET, run_name='__main__')\n"

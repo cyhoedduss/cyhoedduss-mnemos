@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 import ipaddress
 import re
+import socket
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
@@ -31,29 +32,46 @@ class WebSearchResult:
     page_excerpt: str = ""
 
 
+def _is_disallowed_ip(addr) -> bool:
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
 def _is_safe_public_url(raw_url: str) -> bool:
     if not isinstance(raw_url, str) or not raw_url.strip():
         return False
     parsed = urlparse(raw_url.strip())
     if parsed.scheme not in ("http", "https"):
         return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
     host = (parsed.hostname or "").strip().lower()
     if not host or host in ("localhost", "localhost.localdomain"):
         return False
-    if host.endswith(".local") or host.endswith(".internal"):
+    if host.endswith(".local") or host.endswith(".internal") or host.endswith(".localhost"):
         return False
     try:
         addr = ipaddress.ip_address(host)
-        if (
-            addr.is_private
-            or addr.is_loopback
-            or addr.is_link_local
-            or addr.is_multicast
-            or addr.is_reserved
-            or addr.is_unspecified
-        ):
-            return False
+        return not _is_disallowed_ip(addr)
     except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for info in infos:
+            ip_str = info[4][0].split("%")[0]
+            try:
+                resolved = ipaddress.ip_address(ip_str)
+            except ValueError:
+                continue
+            if _is_disallowed_ip(resolved):
+                return False
+    except OSError:
         pass
     return True
 

@@ -7,6 +7,7 @@ Format: MAGIC (6 bytes: b"CYENC1") + SALT (16 bytes) + NONCE (12 bytes) + AES-25
 from __future__ import annotations
 
 import os
+import secrets
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -74,11 +75,24 @@ def encrypt_bytes_to_file(
     key = _derive_key(passphrase, salt)
     ciphertext = AESGCM(key).encrypt(nonce, bytes(data), MAGIC)
     payload = MAGIC + salt + nonce + ciphertext
-    dest_path.write_bytes(payload)
+    tmp_path = dest_path.with_name(f".{dest_path.name}.{secrets.token_hex(8)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o600)
     try:
-        os.chmod(dest_path, 0o600)
-    except OSError:
-        pass
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, dest_path)
+    except Exception:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return {
         "name": dest_path.name,
         "path": str(dest_path),

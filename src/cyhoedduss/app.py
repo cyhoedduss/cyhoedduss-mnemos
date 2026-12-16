@@ -3704,7 +3704,7 @@ class NexusApplication:
             self._agent_activity_log = log[-40:]
         self.output(f"⚙ Menjalankan tool: {name}")
 
-    def _build_agent_registry(self, sources_out=None):
+    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True):
         from .agent_tools import build_readonly_agent_registry
 
         return build_readonly_agent_registry(
@@ -3719,6 +3719,7 @@ class NexusApplication:
             file_storage=self.file_storage,
             storage_access_checker=lambda: bool(self.config.get("storage_agent_access")),
             request_python_exec_fn=self._queue_python_exec,
+            allow_python_exec=allow_python_exec,
             on_tool_call=self._record_agent_tool_call,
             delegate_send_fn=(
                 (lambda req: self.engine.send(self.selected_provider, req))
@@ -3861,7 +3862,7 @@ class NexusApplication:
 
         runner = AgentLoopRunner(
             send_fn=lambda req: self.engine.send(self.selected_provider, req),
-            registry=self._build_agent_registry(),
+            registry=self._build_agent_registry(allow_python_exec=False),
             max_steps=4,
             on_tool_call=lambda name, _args: self.output(
                 f"⚙ Menjalankan tool jadwal: {name}"
