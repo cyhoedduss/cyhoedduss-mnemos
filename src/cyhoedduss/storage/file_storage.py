@@ -13,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 from uuid import uuid4
 import tarfile
 import zipfile
@@ -94,6 +95,7 @@ class FileStorageManager:
             Path(root_dir) if root_dir is not None else resolve_default_storage_dir()
         )
         self.max_file_bytes = int(max_file_bytes)
+        self._io_lock = threading.Lock()
 
     def ensure_ready(self) -> Path:
         """Ensure the storage directory exists and is accessible."""
@@ -573,6 +575,10 @@ class FileStorageManager:
                 f"Penulisan hanya diizinkan untuk file teks/kode ({ext} tidak didukung)."
             )
 
+        with self._io_lock:
+            return self._write_for_agent_locked(clean_name, content, norm_mode)
+
+    def _write_for_agent_locked(self, clean_name: str, content: str, norm_mode: str) -> dict:
         root = self.ensure_ready().resolve()
         dest = root / clean_name
         if dest.is_symlink():

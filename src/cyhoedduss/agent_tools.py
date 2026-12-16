@@ -63,6 +63,8 @@ def build_readonly_agent_registry(
     file_storage: Any = None,
     storage_access_checker: Any = None,
     request_python_exec_fn=None,
+    on_tool_call=None,
+    subagent_timeout_sec: float = 45.0,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -396,6 +398,19 @@ def build_readonly_agent_registry(
             if not isinstance(raw_tasks, list) or not raw_tasks:
                 return "Parameter 'tasks' wajib berupa daftar minimal 1 subtugas."
             tasks = raw_tasks[:4]
+
+            seen_targets: set[str] = set()
+            for item in tasks:
+                if isinstance(item, dict):
+                    tf = str(item.get("target_file") or "").strip().lower()
+                    if tf:
+                        if tf in seen_targets:
+                            return (
+                                f"Konflik target_file: '{item.get('target_file')}' ditetapkan ke lebih dari satu subagent. "
+                                "Gunakan target_file berbeda untuk tiap subagent."
+                            )
+                        seen_targets.add(tf)
+
             from .agent_loop import AgentLoopRunner
             from .models import ProviderRequest
 
@@ -438,10 +453,16 @@ def build_readonly_agent_registry(
                     storage_access_checker=storage_access_checker,
                     request_python_exec_fn=None,
                 )
+                child_hook = (
+                    (lambda tool_name, tool_args, r=role: on_tool_call(f"[{r}] {tool_name}", tool_args))
+                    if on_tool_call is not None
+                    else None
+                )
                 child_runner = AgentLoopRunner(
                     send_fn=delegate_send_fn,
                     registry=child_registry,
                     max_steps=3,
+                    on_tool_call=child_hook,
                 )
                 child_req = ProviderRequest(
                     message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
@@ -452,8 +473,18 @@ def build_readonly_agent_registry(
                     ),
                 )
                 try:
-                    resp = await child_runner.run(child_req)
+                    resp = await asyncio.wait_for(
+                        child_runner.run(child_req),
+                        timeout=max(0.01, float(subagent_timeout_sec)),
+                    )
                     return {"index": idx, "role": role, "ok": True, "result": resp.content}
+                except asyncio.TimeoutError:
+                    return {
+                        "index": idx,
+                        "role": role,
+                        "ok": False,
+                        "error": f"Subagent '{role}' timeout setelah {subagent_timeout_sec:g} detik.",
+                    }
                 except Exception as exc:
                     return {"index": idx, "role": role, "ok": False, "error": str(exc)}
 

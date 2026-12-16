@@ -3719,6 +3719,7 @@ class NexusApplication:
             file_storage=self.file_storage,
             storage_access_checker=lambda: bool(self.config.get("storage_agent_access")),
             request_python_exec_fn=self._queue_python_exec,
+            on_tool_call=self._record_agent_tool_call,
             delegate_send_fn=(
                 (lambda req: self.engine.send(self.selected_provider, req))
                 if self.selected_provider and self.selected_provider != "deepseek_web"

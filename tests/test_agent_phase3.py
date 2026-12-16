@@ -54,3 +54,53 @@ def test_phase3_parallel_delegate_tasks_isolated_and_resilient(tmp_path):
     assert out["results"][0]["ok"] is True
     assert out["results"][1]["ok"] is False
     assert out["results"][2]["ok"] is True
+
+
+def test_phase3_polish_subagent_log_timeout_and_conflict(tmp_path):
+    logged = []
+
+    async def slow_or_tool_send(req: ProviderRequest) -> ProviderResponse:
+        if "lambat" in req.message.lower():
+            await asyncio.sleep(0.5)
+            return ProviderResponse(content="terlambat", provider="gemini", model=req.model)
+        if "cek waktu" in req.message.lower() and "[TOOL_RESULT]" not in req.message:
+            return ProviderResponse(
+                content='{"tool_call": {"name": "get_current_time", "arguments": {}}}',
+                provider="gemini",
+                model=req.model,
+            )
+        return ProviderResponse(content="Selesai cepat", provider="gemini", model=req.model)
+
+    registry = build_readonly_agent_registry(
+        selected_provider="gemini",
+        selected_model="gemini-3.1-flash-lite",
+        workspace_root=tmp_path,
+        delegate_send_fn=slow_or_tool_send,
+        allow_delegate=True,
+        on_tool_call=lambda name, args: logged.append(name),
+        subagent_timeout_sec=0.08,
+    )
+    spec = registry.get("delegate_tasks")
+    assert spec is not None
+
+    # Duplicate target_file rejected cleanly
+    conflict = asyncio.run(spec.handler({
+        "tasks": [
+            {"role": "a", "task": "t1", "target_file": "sama.md"},
+            {"role": "b", "task": "t2", "target_file": "sama.md"},
+        ]
+    }))
+    assert isinstance(conflict, str) and "Konflik target_file" in conflict
+
+    # Timeout on 1 subagent does not block the other, and child tool call is logged with role prefix
+    res = asyncio.run(spec.handler({
+        "tasks": [
+            {"role": "jam", "task": "Cek waktu sekarang"},
+            {"role": "siput", "task": "Tugas lambat"},
+        ]
+    }))
+    assert res["count"] == 2
+    assert res["results"][0]["ok"] is True
+    assert res["results"][1]["ok"] is False
+    assert "timeout" in res["results"][1]["error"].lower()
+    assert "[jam] get_current_time" in logged
