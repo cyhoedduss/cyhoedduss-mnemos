@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 import json
+import os
 from pathlib import Path
 import re
 from typing import Any, Awaitable, Callable
@@ -109,12 +110,24 @@ class ScheduleManager:
 
     def _save_raw(self, jobs: list[ScheduledJob]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps([asdict(j) for j in jobs], ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        tmp.replace(self.path)
+        payload = json.dumps([asdict(j) for j in jobs], ensure_ascii=False, indent=2).encode("utf-8")
+        tmp = self.path.with_name(f".{self.path.name}.{uuid4().hex[:8]}.tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(tmp, flags, 0o600)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def list_jobs(self) -> tuple[ScheduledJob, ...]:
         return tuple(self._load_raw())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -179,7 +180,24 @@ class SkillManager:
         if target.exists() and not overwrite:
             raise ValidationError(f"Skill '{slug}' sudah ada.")
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(self._render_skill_md(slug, desc, content), encoding="utf-8")
+        payload = self._render_skill_md(slug, desc, content).encode("utf-8")
+        tmp = target.with_name(f".{target.name}.{uuid4().hex[:8]}.tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(tmp, flags, 0o600)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, target)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         return SkillSpec(name=slug, description=desc, body=content, path=target, builtin=False)
 
     def list_skills(self) -> tuple[SkillSpec, ...]:

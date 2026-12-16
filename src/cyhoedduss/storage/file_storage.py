@@ -204,10 +204,12 @@ class FileStorageManager:
         candidate = root / clean_name
         if not candidate.exists():
             return candidate
-        stem, ext = _split_name_and_ext(clean_name)
+        rel = Path(clean_name)
+        parent = rel.parent
+        stem, ext = _split_name_and_ext(rel.name)
         counter = 1
         while True:
-            numbered = root / f"{stem}_{counter}{ext}"
+            numbered = root / parent / f"{stem}_{counter}{ext}"
             if not numbered.exists():
                 return numbered
             counter += 1
@@ -409,6 +411,7 @@ class FileStorageManager:
         remaining = content_length
 
         try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open("wb") as out:
                 while True:
                     to_read = CHUNK_SIZE
@@ -1024,14 +1027,14 @@ class FileStorageManager:
             "        flags_arg = args[2] if len(args) > 2 and isinstance(args[2], int) else 0\n"
             "        is_w = any(c in mode_arg for c in ('w', 'a', 'x', '+')) or bool(flags_arg & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC))\n"
             "        _check_path(path_arg, write=is_w)\n"
-            "    elif event in ('os.remove', 'os.unlink', 'os.rmdir', 'os.mkdir', 'os.chmod') and args:\n"
+            "    elif event in ('os.remove', 'os.unlink', 'os.rmdir', 'os.mkdir', 'os.chmod', 'os.truncate', 'os.utime', 'os.chown') and args:\n"
             "        _check_path(args[0], write=True)\n"
             "    elif event == 'os.rename' and len(args) >= 2:\n"
             "        _check_path(args[0], write=True)\n"
             "        _check_path(args[1], write=True)\n"
             "    elif event in ('os.chdir', 'os.scandir', 'os.listdir') and args:\n"
             "        _check_path(args[0], write=False)\n"
-            "    elif event in ('os.symlink', 'os.link', 'subprocess.Popen', 'os.system', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
+            "    elif event in ('os.symlink', 'os.link', 'os.mkfifo', 'os.mknod', 'subprocess.Popen', 'os.system', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
             "        raise PermissionError(f'Operasi sistem {event} dilarang di sandbox')\n"
             "    elif event in ('socket.connect', 'socket.sendto', 'socket.bind'):\n"
             "        raise PermissionError('Operasi jaringan dilarang di sandbox storage')\n"
