@@ -19,7 +19,7 @@ Tiga prinsip utama yang menopang CYHOEDDUSS-MNEMOS hari ini:
 
 ### Instalasi Cepat di Termux (Android Non-Root)
 ```bash
-termux-setup-storage && pkg install -y curl && curl -fsSL [https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.0.0/installer.sh](https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.0.0/installer.sh) -o installer.sh && bash installer.sh
+termux-setup-storage && pkg install -y curl && curl -fsSL [https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.1.0/installer.sh](https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.1.0/installer.sh) -o installer.sh && bash installer.sh
 ```
 
 ### Pembaruan dari GitHub
