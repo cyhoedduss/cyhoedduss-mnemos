@@ -237,7 +237,12 @@
             }
 
             if (/^\s*\d+\.\s+/.test(line)) {
+                const firstNum = line.match(/^\s*(\d+)\.\s+/);
                 const ol = document.createElement("ol");
+                if (firstNum) {
+                    const startVal = parseInt(firstNum[1], 10);
+                    if (startVal > 1) ol.start = startVal;
+                }
                 while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
                     const li = document.createElement("li");
                     appendInlineFormatted(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
@@ -511,8 +516,54 @@
                             renderRenameRow();
                         });
 
+                        const deleteBtn = document.createElement("button");
+                        deleteBtn.type = "button";
+                        deleteBtn.className = "session-delete-btn";
+                        deleteBtn.title = "Hapus sesi";
+                        deleteBtn.setAttribute("aria-label", "Hapus sesi");
+                        deleteBtn.textContent = "✕";
+                        deleteBtn.addEventListener("click", (ev) => {
+                            ev.stopPropagation();
+                            renderDeleteConfirmRow();
+                        });
+
                         row.appendChild(btn);
                         row.appendChild(editBtn);
+                        row.appendChild(deleteBtn);
+                    };
+
+                    const renderDeleteConfirmRow = () => {
+                        row.replaceChildren();
+                        const box = document.createElement("div");
+                        box.className = "session-delete-confirm";
+
+                        const label = document.createElement("span");
+                        label.className = "session-delete-label";
+                        label.textContent = "Hapus sesi?";
+
+                        const yesBtn = document.createElement("button");
+                        yesBtn.type = "button";
+                        yesBtn.className = "session-delete-confirm-btn";
+                        yesBtn.title = "Konfirmasi hapus";
+                        yesBtn.textContent = "✓";
+                        yesBtn.addEventListener("click", async () => {
+                            await runAction({
+                                action: "delete_session",
+                                session_id: item.id,
+                            });
+                        });
+
+                        const noBtn = document.createElement("button");
+                        noBtn.type = "button";
+                        noBtn.className = "session-rename-btn";
+                        noBtn.title = "Batal";
+                        noBtn.textContent = "✕";
+                        noBtn.addEventListener("click", renderNormalRow);
+
+                        box.appendChild(label);
+                        box.appendChild(yesBtn);
+                        box.appendChild(noBtn);
+                        row.appendChild(box);
                     };
 
                     const renderRenameRow = () => {

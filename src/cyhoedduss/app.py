@@ -2255,6 +2255,20 @@ class NexusApplication:
                     updated = self.session_manager.rename(sid.strip(), title.strip())
                     if not updated:
                         raise ValueError("Sesi tidak ditemukan.")
+                elif action == "delete_session":
+                    sid = payload.get("session_id")
+                    if not isinstance(sid, str) or not sid.strip():
+                        raise ValueError("session_id tidak valid.")
+                    if getattr(self, "session_manager", None) is None:
+                        raise ValueError("Manajer sesi tidak tersedia.")
+                    target_sid = sid.strip()
+                    deleted = self.session_manager.delete(target_sid)
+                    if not deleted:
+                        raise ValueError("Sesi tidak ditemukan.")
+                    if self._active_conversation_id == target_sid:
+                        self._active_conversation_id = None
+                        ui.clear_messages()
+                        ui.write("Sesi dihapus. Sesi baru dimulai.")
                 elif action == "select_provider":
                     pid = payload.get("provider")
                     if not isinstance(pid, str) or not pid.strip():
@@ -3729,12 +3743,15 @@ class NexusApplication:
         if sub == "list":
             files = self.file_storage.list_files()
             access = bool(self.config.get("storage_agent_access"))
-            self.output(f"Folder kerja storage: {self.file_storage.root_dir} (Izin Agent: {'ON' if access else 'OFF'})")
+            header = f"Folder kerja storage: {self.file_storage.root_dir} (Izin Agent: {'ON' if access else 'OFF'})"
             if not files:
-                self.output("Folder storage masih kosong.")
+                self.output(header + "\nFolder storage masih kosong.")
                 return
-            for item in files:
-                self.output(f"  {item['index']}. {item['name']} ({item['size_human']}, {item['kind']})")
+            lines = [header] + [
+                f"  {item['index']}. {item['name']} ({item['size_human']}, {item['kind']})"
+                for item in files
+            ]
+            self.output("\n".join(lines))
             return
         if sub == "read":
             target = args[1]
