@@ -1,0 +1,92 @@
+import asyncio
+import types
+
+import pytest
+
+from cyhoedduss.app import NexusApplication
+from cyhoedduss.errors import ProviderError
+from cyhoedduss.providers.base import ProviderRequest, ProviderResponse
+
+
+def _make_stub_app():
+    logs = []
+    app = object.__new__(NexusApplication)
+    app.selected_provider = "gemini"
+    app.selected_model = "gemini-4-hydrogen"
+    app.output = logs.append
+    return app, logs
+
+
+def test_send_with_resilience_retries_transient_503():
+    app, logs = _make_stub_app()
+    calls = []
+    sleeps = []
+
+    async def fake_send(provider_id, req):
+        calls.append((provider_id, req.model, req.message))
+        if len(calls) == 1:
+            raise ProviderError("Gemini HTTP 503 (UNAVAILABLE).")
+        return ProviderResponse(
+            provider=provider_id, model=req.model, content="OK"
+        )
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    req = ProviderRequest(
+        model="gemini-4-hydrogen",
+        message="state-tool-result-xyz",
+    )
+    resp = asyncio.run(
+        app._send_with_resilience("gemini", req, sleep_fn=fake_sleep)
+    )
+    assert resp.content == "OK"
+    assert len(calls) == 2
+    assert calls[0][2] == calls[1][2] == "state-tool-result-xyz"
+    assert sleeps == [1.5]
+    assert any("mencoba ulang" in line for line in logs)
+
+
+def test_send_with_resilience_falls_back_preserving_request_message():
+    app, logs = _make_stub_app()
+    models_tried = []
+
+    async def fake_send(provider_id, req):
+        models_tried.append((req.model, req.message))
+        if req.model == "gemini-4-hydrogen":
+            raise ProviderError("Gemini HTTP 503 (UNAVAILABLE).")
+        return ProviderResponse(
+            provider=provider_id, model=req.model, content="FALLBACK_OK"
+        )
+
+    async def fake_sleep(sec):
+        del sec
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    req = ProviderRequest(
+        model="gemini-4-hydrogen",
+        message="keep-this-state",
+    )
+    resp = asyncio.run(
+        app._send_with_resilience("gemini", req, retries=1, sleep_fn=fake_sleep)
+    )
+    assert resp.content == "FALLBACK_OK"
+    assert resp.model == "gemini-3.5-flash-lite"
+    assert all(msg == "keep-this-state" for _, msg in models_tried)
+    assert any("melanjutkan dengan gemini-3.5-flash-lite" in line for line in logs)
+
+
+def test_send_with_resilience_does_not_retry_auth_error():
+    app, _logs = _make_stub_app()
+    calls = []
+
+    async def fake_send(provider_id, req):
+        calls.append(req.model)
+        raise ProviderError("Gemini HTTP 401 (UNAUTHORIZED).")
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    req = ProviderRequest(model="gemini-4-hydrogen", message="hi")
+    with pytest.raises(ProviderError):
+        asyncio.run(app._send_with_resilience("gemini", req))
+    assert len(calls) == 1

@@ -4256,6 +4256,76 @@ class NexusApplication:
             ui.update_activity(f"Tool: {name}")
         self.output(f"⚙ Menjalankan tool: {name}")
 
+    @staticmethod
+    def _is_transient_provider_error(exc):
+        err_low = str(exc).lower()
+        return any(
+            tok in err_low
+            for tok in (
+                "503", "429", "502", "504",
+                "unavailable", "high demand", "overloaded",
+                "timeout", "timed out", "resource_exhausted",
+            )
+        )
+
+    def _fallback_models_for(self, provider_id, active_model):
+        candidates_map = {
+            "gemini": (
+                "gemini-3.5-flash-lite",
+                "gemini-3-flash-preview",
+                "gemini-3.1-flash-lite",
+            ),
+        }
+        return tuple(
+            m for m in candidates_map.get(provider_id, ()) if m != active_model
+        )
+
+    async def _send_with_resilience(
+        self,
+        provider_id,
+        request,
+        *,
+        retries=2,
+        backoff_base=1.5,
+        sleep_fn=None,
+    ):
+        from dataclasses import replace as dc_replace
+
+        if sleep_fn is None:
+            sleep_fn = asyncio.sleep
+
+        active_model = getattr(request, "model", None) or self.selected_model
+        attempts = [active_model] + list(
+            self._fallback_models_for(provider_id, active_model)
+        )
+        last_exc = None
+
+        for model_idx, model_name in enumerate(attempts):
+            max_tries = (retries + 1) if model_idx == 0 else 1
+            req_for_model = (
+                request
+                if model_name == getattr(request, "model", None)
+                else dc_replace(request, model=model_name)
+            )
+            if model_idx > 0:
+                self.output(
+                    f"↻ {attempts[model_idx - 1]} sibuk, melanjutkan dengan {model_name}..."
+                )
+            for try_idx in range(max_tries):
+                try:
+                    return await self.engine.send(provider_id, req_for_model)
+                except Exception as exc:
+                    last_exc = exc
+                    if not self._is_transient_provider_error(exc):
+                        raise
+                    if try_idx < max_tries - 1:
+                        wait_s = backoff_base * (2 ** try_idx)
+                        self.output(
+                            f"↻ {model_name} sibuk, mencoba ulang ({try_idx + 1}/{retries})..."
+                        )
+                        await sleep_fn(wait_s)
+        raise last_exc
+
     def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True):
         from .agent_tools import build_readonly_agent_registry
 
@@ -4413,7 +4483,7 @@ class NexusApplication:
         from .agent_loop import AgentLoopRunner
 
         runner = AgentLoopRunner(
-            send_fn=lambda req: self.engine.send(self.selected_provider, req),
+            send_fn=lambda req: self._send_with_resilience(self.selected_provider, req),
             registry=self._build_agent_registry(allow_python_exec=False),
             max_steps=4,
             on_tool_call=lambda name, _args: self.output(

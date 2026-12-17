@@ -239,8 +239,17 @@ class AgentLoopRunner:
             )
             try:
                 last_response = await self.send_fn(step_req)
-            except Exception:
-                if use_native_tools:
+            except Exception as exc:
+                err_low = str(exc).lower()
+                is_transient = any(
+                    tok in err_low
+                    for tok in (
+                        "503", "429", "502", "504",
+                        "unavailable", "high demand", "overloaded",
+                        "timeout", "timed out", "resource_exhausted",
+                    )
+                )
+                if use_native_tools and not is_transient:
                     use_native_tools = False
                     last_response = await self.send_fn(
                         replace(step_req, system_instruction=system_fallback, tools=())
