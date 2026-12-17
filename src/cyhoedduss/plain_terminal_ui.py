@@ -1,15 +1,29 @@
-"""Lightweight plain terminal UI for CYHOEDDUSS conversations."""
+"""Polished plain terminal UI for CYHOEDDUSS conversations."""
 
+import re
+import shutil
 import sys
+import threading
+import time
 
 
-GOLD = "\033[38;2;245;166;35m"
-BRONZE = "\033[38;2;215;135;0m"
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+GOLD = "\033[38;5;220m"
+BRONZE = "\033[38;5;172m"
+SAGE = "\033[38;5;108m"
+IVORY = "\033[38;5;252m"
+MUTED = "\033[38;5;244m"
+RED = "\033[38;5;167m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
 RESET = "\033[0m"
 
 
 class PlainTerminalConversationUI:
-    """Simple terminal interface with standard input and Tab completion."""
+    """Lightweight terminal interface with Amber Gold theme and Tab completion."""
+
+    SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
     def __init__(
         self,
@@ -18,6 +32,7 @@ class PlainTerminalConversationUI:
         suggestions=None,
         vault_status="TERKUNCI",
         memory_status="OFF",
+        agent_status="OFF",
         color=None,
         model_label="",
     ):
@@ -27,7 +42,14 @@ class PlainTerminalConversationUI:
         self.suggestions = tuple(suggestions or ())
         self.vault_status = str(vault_status)
         self.memory_status = str(memory_status)
+        self.agent_status = str(agent_status)
         self.color = sys.stdout.isatty() if color is None else bool(color)
+        self._stream_active = False
+        self._lock = threading.RLock()
+        self._activity_label = ""
+        self._activity_frame = 0
+        self._activity_stop = None
+        self._activity_thread = None
 
     def set_status(self, status):
         self.status = str(status)
@@ -38,47 +60,220 @@ class PlainTerminalConversationUI:
     def set_memory_status(self, status):
         self.memory_status = str(status)
 
+    def set_agent_status(self, status):
+        self.agent_status = str(status)
+
     def set_model(self, provider=None, model=None):
         parts = [str(p).strip() for p in (provider, model) if p and str(p).strip()]
         self.model_label = " · ".join(parts)
 
-    def render_header(self):
-        import shutil
-
-        width = max(
-            20,
+    def _term_width(self):
+        return max(
+            24,
             min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
         )
-        title = self.title
-        model_part = f"  ·  {self.model_label}" if self.model_label else ""
-        if self.color:
-            header_line = f"\033[1m{GOLD}{title}{RESET}{BRONZE}{model_part}{RESET}"
-            divider = f"{BRONZE}{'─' * width}{RESET}"
+
+    def _active_model_short(self):
+        raw = str(self.model_label or "").strip()
+        if not raw:
+            return ""
+        if " · " in raw:
+            return raw.split(" · ")[-1].strip()
+        return raw
+
+    def _centered_divider(self, label="", *, dim=False):
+        width = self._term_width()
+        if not label:
+            line = "─" * width
         else:
-            header_line = f"{title}{model_part}"
-            divider = "─" * width
-        self.write(header_line)
-        self.write(divider, compact=True)
+            tag = f" {label} "
+            if width <= len(tag) + 2:
+                line = tag.strip()[:width]
+            else:
+                left = (width - len(tag)) // 2
+                right = width - len(tag) - left
+                line = ("─" * left) + tag + ("─" * right)
+        if not self.color:
+            return line
+        prefix = f"{DIM}{BRONZE}" if dim else BRONZE
+        return f"{prefix}{line}{RESET}"
 
-    def write(self, value="", compact=False):
-        if value is not None and str(value):
-            print(str(value), flush=True)
-
-    def begin_stream(self, prefix=""):
-        if prefix:
-            sys.stdout.write(str(prefix))
+    def _clear_spinner_line(self):
+        if self._activity_label and self.color:
+            sys.stdout.write("\r\033[K")
             sys.stdout.flush()
 
+    def begin_activity(self, label="Memikirkan..."):
+        if not self.color:
+            return
+        with self._lock:
+            self._activity_label = str(label or "Memproses...")
+            self._activity_frame = 0
+            if self._activity_thread is None or not self._activity_thread.is_alive():
+                stop_ev = threading.Event()
+                self._activity_stop = stop_ev
+
+                def _tick():
+                    while not stop_ev.wait(0.1):
+                        with self._lock:
+                            if not self._activity_label:
+                                break
+                            frame = self.SPINNER_FRAMES[
+                                self._activity_frame % len(self.SPINNER_FRAMES)
+                            ]
+                            self._activity_frame = (self._activity_frame + 1) % len(
+                                self.SPINNER_FRAMES
+                            )
+                            sys.stdout.write(
+                                f"\r\033[K{MUTED}{frame} {self._activity_label}{RESET}"
+                            )
+                            sys.stdout.flush()
+
+                t = threading.Thread(
+                    target=_tick, daemon=True, name="cyhoedduss-plain-spinner"
+                )
+                self._activity_thread = t
+                t.start()
+
+    def update_activity(self, label):
+        if not self.color:
+            return
+        with self._lock:
+            if not self._activity_label:
+                self.begin_activity(label)
+                return
+            self._activity_label = str(label or self._activity_label)
+
+    def stop_activity(self):
+        thread = None
+        with self._lock:
+            had_label = bool(self._activity_label)
+            self._activity_label = ""
+            if self._activity_stop is not None:
+                self._activity_stop.set()
+            thread = self._activity_thread
+            self._activity_thread = None
+            self._activity_stop = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=0.2)
+        if had_label and self.color:
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+
+    def render_header(self):
+        width = self._term_width()
+        title = self.title
+        status_text = f"● {self.status}"
+        gap = max(1, width - len(title) - len(status_text))
+
+        if self.color:
+            status_color = (
+                SAGE if self.status == "ONLINE"
+                else GOLD if self.status == "CHECKING"
+                else RED
+            )
+            header_line = (
+                f"{BOLD}{GOLD}{title}{RESET}{' ' * gap}{BOLD}{status_color}{status_text}{RESET}"
+            )
+            model_line = (
+                f"{BRONZE}Model: {self.model_label}{RESET}"
+                if self.model_label
+                else f"{BRONZE}Intelligent & Secure AI Provider Gateway{RESET}"
+            )
+            v_col = SAGE if self.vault_status == "TERBUKA" else RED
+            m_col = SAGE if self.memory_status == "ON" else RED
+            a_col = SAGE if self.agent_status == "ON" else RED
+            meta_line = (
+                f"{BRONZE}Vault: {RESET}{v_col}{self.vault_status}{RESET}"
+                f"{BRONZE} | Mem: {RESET}{m_col}{self.memory_status}{RESET}"
+                f"{BRONZE} | Agent: {RESET}{a_col}{self.agent_status}{RESET}"
+            )
+            divider = self._centered_divider("✦ ◈ ✦", dim=False)
+            hint = f"{MUTED}Tab: perintah · /clear · /back{RESET}"
+        else:
+            header_line = f"{title}{' ' * gap}{status_text}"
+            model_line = f"Model: {self.model_label}" if self.model_label else ""
+            meta_line = (
+                f"Vault: {self.vault_status} | Mem: {self.memory_status} | Agent: {self.agent_status}"
+            )
+            divider = self._centered_divider("✦ ◈ ✦", dim=False)
+            hint = "Tab: perintah · /clear · /back"
+
+        print(header_line, flush=True)
+        if model_line:
+            print(model_line, flush=True)
+        print(meta_line, flush=True)
+        print(divider, flush=True)
+        print(hint, flush=True)
+
+    def _style_line(self, raw_line):
+        plain = ANSI_ESCAPE.sub("", raw_line)
+        if not self.color or not plain:
+            return raw_line
+        if plain.startswith("❯ "):
+            return f"{BOLD}{GOLD}{plain}{RESET}"
+        if plain.startswith("▎ "):
+            return f"{BOLD}{SAGE}{plain}{RESET}"
+        if plain.startswith(("⚙", "Waktu respons:", "Token:")):
+            return f"{MUTED}{plain}{RESET}"
+        if plain.startswith("── ") or plain.startswith("───"):
+            return f"{DIM}{BRONZE}{plain}{RESET}"
+        if plain.startswith("Percakapan dimulai."):
+            return f"{MUTED}{plain}{RESET}"
+        return f"{IVORY}{plain}{RESET}"
+
+    def write(self, value="", compact=False):
+        if value is None:
+            return
+        raw = str(value)
+        if not raw:
+            return
+        with self._lock:
+            self._clear_spinner_line()
+            parts = raw.split("\n")
+            for idx, part in enumerate(parts):
+                plain = ANSI_ESCAPE.sub("", part)
+                if idx == 0 and plain.startswith("❯ "):
+                    print(self._centered_divider("✦ ◈ ✦", dim=True), flush=True)
+                print(self._style_line(part), flush=True)
+            self._stream_active = False
+
+    def begin_stream(self, prefix=""):
+        with self._lock:
+            self.stop_activity()
+            raw_prefix = ANSI_ESCAPE.sub("", str(prefix or "")).strip()
+            if prefix:
+                if self.color and raw_prefix:
+                    label = raw_prefix.rstrip(">").strip()
+                    if label.startswith("▎ "):
+                        label = label[2:].strip()
+                    sys.stdout.write(f"\n{BOLD}{SAGE}▎ {label}{RESET}\n")
+                else:
+                    sys.stdout.write(str(prefix))
+                sys.stdout.flush()
+            self._stream_active = True
+
     def write_stream(self, chunk):
-        if chunk:
-            sys.stdout.write(str(chunk))
+        if not chunk:
+            return
+        with self._lock:
+            if self._activity_label:
+                self.stop_activity()
+            text = ANSI_ESCAPE.sub("", str(chunk))
+            if self.color:
+                sys.stdout.write(f"{IVORY}{text}{RESET}")
+            else:
+                sys.stdout.write(text)
             sys.stdout.flush()
 
     def finish_stream(self):
-        sys.stdout.write("\n")
-        sys.stdout.flush()
+        with self._lock:
+            self._stream_active = False
+            sys.stdout.write(f"{RESET}\n" if self.color else "\n")
+            sys.stdout.flush()
 
     def suspend_call(self, callback, *args, **kwargs):
+        self.stop_activity()
         return callback(*args, **kwargs)
 
     def wait_for_enter(self, prompt="Tekan Enter untuk kembali ke percakapan..."):
@@ -123,16 +318,29 @@ class PlainTerminalConversationUI:
             readline.set_completer_delims(previous_delimiters)
 
     def run(self, on_line, should_continue=lambda: True):
-        prompt = f"\001{GOLD}\002❯ \001{RESET}\002" if self.color else "❯ "
+        prompt = f"\001{BOLD}{GOLD}\002❯ \001{RESET}\002" if self.color else "❯ "
 
-        while should_continue():
-            try:
-                line = self._input_with_completion(prompt)
-            except (EOFError, KeyboardInterrupt):
-                break
+        try:
+            while should_continue():
+                model_tag = self._active_model_short()
+                print(self._centered_divider(model_tag, dim=True), flush=True)
+                try:
+                    line = self._input_with_completion(prompt)
+                except (EOFError, KeyboardInterrupt):
+                    break
+                stripped = line.strip().lower()
 
-            if line.strip().lower() in ("/back", "/menu"):
-                break
+                if stripped in ("/back", "/menu"):
+                    break
 
-            if line.strip():
-                on_line(line)
+                if stripped == "/clear":
+                    if self.color:
+                        sys.stdout.write("\033[2J\033[H")
+                        sys.stdout.flush()
+                    self.render_header()
+                    continue
+
+                if line.strip():
+                    on_line(line)
+        finally:
+            self.stop_activity()
