@@ -818,13 +818,18 @@ class NexusApplication:
                 self._pause_menu_result()
 
     def _menu_agent_and_search(self):
+        search_engines = ("auto", "duckduckgo", "tavily", "brave", "serper")
+        search_key_names = ("tavily", "brave", "serper")
+
         while self.running:
             self._refresh_menu_screen()
             agent_status = "ON" if self._agent_enabled else "OFF"
             search_status = "ON (1 pesan)" if self._search_pending else "OFF"
+            active_engine = str(self.config.get("web_search_engine") or "auto").lower()
             self.output("Agent & Web Search")
             self.output(f"Status Agent      : {agent_status}")
             self.output(f"Status Web Search : {search_status}")
+            self.output(f"Search Engine     : {active_engine}")
             self.output("")
             self.output("1. Status Agent")
             self.output("2. Aktifkan Agent (Default ON)")
@@ -832,6 +837,7 @@ class NexusApplication:
             self.output("4. Status Web Search")
             self.output("5. Aktifkan Web Search (1 pesan berikutnya)")
             self.output("6. Nonaktifkan Web Search")
+            self.output("7. Pilih Search Engine")
             self.output("0. Kembali")
 
             try:
@@ -866,6 +872,38 @@ class NexusApplication:
                 elif choice == "6":
                     self._refresh_menu_screen()
                     self.handle_line("/search off")
+                    self._pause_menu_result()
+                elif choice == "7":
+                    self._refresh_menu_screen()
+                    stored = set(self.vault.list_providers()) if self.vault.is_unlocked else set()
+                    self.output("PILIH SEARCH ENGINE")
+                    self.output(f"Aktif saat ini: {active_engine}")
+                    self.output("")
+                    for idx, eng in enumerate(search_engines, 1):
+                        marker = " (aktif)" if eng == active_engine else ""
+                        if eng in search_key_names:
+                            if not self.vault.is_unlocked:
+                                key_info = " [Vault terkunci]"
+                            else:
+                                key_info = " [key tersimpan]" if eng in stored else " [key belum ada]"
+                        elif eng == "duckduckgo":
+                            key_info = " [tanpa API key]"
+                        else:
+                            key_info = " [otomatis + fallback]"
+                        self.output(f"{idx}. {eng}{key_info}{marker}")
+                    self.output("0. Kembali")
+                    try:
+                        selected = self.input_fn("Search Engine > ").strip()
+                    except (EOFError, KeyboardInterrupt, StopIteration):
+                        return
+                    if selected in ("", "0"):
+                        continue
+                    if selected.isdigit() and 1 <= int(selected) <= len(search_engines):
+                        target = search_engines[int(selected) - 1]
+                    else:
+                        target = selected.lower()
+                    self._refresh_menu_screen()
+                    self.handle_line(f"/search engine {target}")
                     self._pause_menu_result()
                 else:
                     self._refresh_menu_screen()
@@ -2197,17 +2235,62 @@ class NexusApplication:
 
             self._pause_menu_result()
 
+    def _vault_credential_groups(self):
+        browser_keys = ("tavily", "brave", "serper")
+        stored = list(self.vault.list_providers()) if self.vault.is_unlocked else []
+        provider_list = []
+        browser_list = []
+        other_list = []
+        for key in stored:
+            if key in browser_keys:
+                browser_list.append(key)
+            elif key == "telegram_bot":
+                other_list.append(key)
+            else:
+                provider_list.append(key)
+        return provider_list, browser_list, other_list
+
     def _menu_vault(self):
+        browser_keys = ("tavily", "brave", "serper")
         while self.running:
             self._refresh_menu_screen()
             self.output("")
-            self.output("Pengelolaan Credential Vault")
+            import textwrap
+            gold = "\033[1;38;5;220m" if self.color else ""
+            reset = "\033[0m" if self.color else ""
+            line = f"{gold}" + ("─" * 63) + f"{reset}"
+
+            state_text = self.vault.state.value
+            self.output(f"{gold}Pengelolaan Credential Vault{reset}")
+            self.output(f"{gold}Status Vault{reset} : {state_text}")
+            if self.vault.is_unlocked:
+                prov_creds, browser_creds, other_creds = self._vault_credential_groups()
+                self.output(line)
+                self.output(f"{gold}Kredensial Tersimpan{reset}")
+
+                def _fmt_group(label, items):
+                    prefix = f"  {gold}{label:<16}{reset} : "
+                    indent = " " * 21
+                    if not items:
+                        self.output(f"{prefix}Kosong")
+                        return
+                    wrapped = textwrap.wrap(", ".join(items), width=40)
+                    self.output(f"{prefix}{wrapped[0]}")
+                    for wline in wrapped[1:]:
+                        self.output(f"{indent}{wline}")
+
+                _fmt_group("Provider AI", prov_creds)
+                _fmt_group("Browser / Search", browser_creds)
+                if other_creds:
+                    _fmt_group("Lainnya", other_creds)
+                self.output(line)
+            self.output("")
             self.output("1. Status Vault")
             self.output("2. Buat Vault")
             self.output("3. Buka Vault")
             self.output("4. Kunci Vault")
-            self.output("5. Simpan kredensial provider")
-            self.output("6. Hapus kredensial provider")
+            self.output("5. Simpan kredensial (Provider / Browser)")
+            self.output("6. Hapus kredensial (Provider / Browser)")
             self.output("7. Daftar credential")
             self.output("0. Kembali")
 
@@ -2235,28 +2318,40 @@ class NexusApplication:
                     self._vault_command(*actions[choice])
                 elif choice in ("5", "6"):
                     self._refresh_menu_screen()
-                    providers = self.engine.list_providers()
+                    providers = list(self.engine.list_providers())
                     if "cloudflare" not in providers:
                         providers.append("cloudflare")
-                    self.output("Pilih provider:")
-                    for index, provider in enumerate(providers, 1):
-                        self.output(f"{index}. {provider}")
+                    all_choices = []
+                    self.output("Pilih kredensial:")
+                    self.output("  [Provider AI]")
+                    for provider in providers:
+                        all_choices.append(provider)
+                        self.output(f"  {len(all_choices)}. {provider}")
+                    self.output("")
+                    self.output("  [Browser / Search]")
+                    for eng in browser_keys:
+                        all_choices.append(eng)
+                        self.output(f"  {len(all_choices)}. {eng}")
+                    self.output("  0. Kembali")
 
                     try:
-                        selected = self.input_fn("Provider > ").strip()
+                        selected = self.input_fn("Pilihan > ").strip()
                     except (EOFError, KeyboardInterrupt, StopIteration):
                         self.output("")
                         return
 
-                    if selected.isdigit() and 1 <= int(selected) <= len(providers):
-                        selected = providers[int(selected) - 1]
+                    if selected in ("", "0"):
+                        continue
+
+                    if selected.isdigit() and 1 <= int(selected) <= len(all_choices):
+                        selected = all_choices[int(selected) - 1]
 
                     if choice == "5":
                         self._vault_command("add", selected)
                     else:
                         self._vault_command("remove", selected)
                 else:
-                    self.output("Pilihan tidak dikenal. Masukkan angka 0 sampai 12.")
+                    self.output("Pilihan tidak dikenal. Masukkan angka 0 sampai 7.")
             except (CyhoeddussError, ValueError) as exc:
                 self.output(f"Error: {exc}")
 
@@ -4205,21 +4300,28 @@ class NexusApplication:
                 self._render_connection_status()
             return
 
+        extra_vault_keys = {"cloudflare", "tavily", "brave", "serper"}
+
         if action == "list":
-            providers = (
-                self.vault.list_providers()
-                if self.vault.is_unlocked else None
-            )
-            if providers is None:
+            if not self.vault.is_unlocked:
                 raise ValidationError("Buka Vault terlebih dahulu.")
+            prov_creds, browser_creds, other_creds = self._vault_credential_groups()
             self.output(
-                "Provider berkredensial: "
-                + (", ".join(providers) if providers else "Kosong")
+                "Kredensial Provider AI      : "
+                + (", ".join(prov_creds) if prov_creds else "Kosong")
             )
+            self.output(
+                "Kredensial Browser / Search : "
+                + (", ".join(browser_creds) if browser_creds else "Kosong")
+            )
+            if other_creds:
+                self.output(
+                    "Kredensial Lainnya          : " + ", ".join(other_creds)
+                )
             return
 
         if action == "add":
-            if provider_id != "cloudflare":
+            if provider_id not in extra_vault_keys:
                 self.engine.provider_registry.get(provider_id)
 
             if not self.vault.is_unlocked:
@@ -4269,7 +4371,7 @@ class NexusApplication:
             return
 
         if action == "remove":
-            if provider_id != "cloudflare":
+            if provider_id not in extra_vault_keys:
                 self.engine.provider_registry.get(provider_id)
             phrase = self._secret_input(
                 "Verifikasi passphrase Vault: "
