@@ -4973,7 +4973,7 @@ class NexusApplication:
                 if not hasattr(self, '_generated_images_buffer'):
                     self._generated_images_buffer = []
                 runner = AgentLoopRunner(
-                    send_fn=lambda req: self.engine.send(self.selected_provider, req),
+                    send_fn=lambda req: self._send_with_resilience(self.selected_provider, req),
                     registry=self._build_agent_registry(
                         sources_out=agent_sources,
                         generated_images_out=self._generated_images_buffer,
@@ -5004,7 +5004,7 @@ class NexusApplication:
                     ui.begin_activity("Menunggu respons...")
                 try:
                     response = asyncio.run(
-                        self.engine.send(self.selected_provider, request)
+                        self._send_with_resilience(self.selected_provider, request)
                     )
                 finally:
                     if ui is not None and hasattr(ui, "stop_activity"):
