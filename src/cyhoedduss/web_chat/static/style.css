@@ -1096,3 +1096,91 @@ textarea:disabled {
     white-space: pre-wrap;
     word-break: break-word;
 }
+
+/* === Web Chat Media Upload & Generated Image Preview === */
+.attachment-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    margin: 0 0 6px 0;
+    border-radius: 10px;
+    background: rgba(255, 204, 0, 0.08);
+    border: 1px solid rgba(255, 204, 0, 0.28);
+    color: #f5f5f5;
+    font-size: 13px;
+}
+.attachment-bar[hidden] {
+    display: none;
+}
+.attachment-thumb {
+    width: 42px;
+    height: 42px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 204, 0, 0.35);
+    flex-shrink: 0;
+}
+.attachment-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.attachment-remove {
+    background: transparent;
+    border: none;
+    color: #ffcc00;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 6px;
+}
+.attach-button {
+    background: transparent;
+    border: 1px solid rgba(255, 204, 0, 0.28);
+    color: #ffcc00;
+    border-radius: 8px;
+    padding: 6px 9px;
+    font-size: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.attach-button:hover {
+    background: rgba(255, 204, 0, 0.14);
+}
+.generated-image-link {
+    display: inline-block;
+    margin: 6px 0;
+}
+.generated-image-preview {
+    max-width: 100%;
+    max-height: 360px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 204, 0, 0.3);
+    display: block;
+    cursor: pointer;
+}
+
+.upload-notice {
+    align-self: flex-end;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    margin: 4px 0;
+    border-radius: 10px;
+    background: rgba(255, 204, 0, 0.12);
+    border: 1px solid rgba(255, 204, 0, 0.35);
+    color: #ffe066;
+    font-size: 12px;
+    max-width: 85%;
+}
+.upload-notice-thumb {
+    width: 34px;
+    height: 34px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 204, 0, 0.35);
+    flex-shrink: 0;
+}

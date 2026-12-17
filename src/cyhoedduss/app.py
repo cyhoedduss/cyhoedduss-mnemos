@@ -2663,7 +2663,85 @@ class NexusApplication:
                     raise ValueError("Aksi tidak dikenal.")
                 return {"ok": True, "state": get_web_state()}
 
-        session = WebChatSession(on_message)
+        def _flush_web_generated_images():
+            gen_buf = getattr(self, "_generated_images_buffer", None)
+            if gen_buf:
+                items = list(gen_buf)
+                gen_buf.clear()
+                for rel_name in items:
+                    ui.write(f"[[IMAGE:{rel_name}]]")
+
+        def on_web_upload(filename, mime_type, data):
+            import base64
+            import io
+            import re
+            safe_name = Path(str(filename)).name.strip()
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", safe_name).strip("._") or "file"
+            ext = Path(safe_name).suffix.lower()
+            img_mimes = {
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".webp": "image/webp",
+                ".gif": "image/gif",
+            }
+            if ext in img_mimes:
+                resolved_mime = img_mimes[ext]
+                b64 = base64.b64encode(data).decode("ascii")
+                self._pending_images = ((resolved_mime, b64),)
+                return {
+                    "ok": True,
+                    "kind": "image",
+                    "name": safe_name,
+                    "mime_type": resolved_mime,
+                    "size": len(data),
+                }
+            rel_name = f"uploads/{safe_name}"
+            saved = self.file_storage.save_stream(
+                rel_name,
+                io.BytesIO(data),
+                content_length=len(data),
+            )
+            saved_name = saved.get("name") or rel_name
+            if "/" not in saved_name:
+                saved_name = f"uploads/{saved_name}"
+            return {
+                "ok": True,
+                "kind": "file",
+                "name": saved_name,
+                "size": len(data),
+            }
+
+        def get_web_file(rel_name):
+            img_mimes = {
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".webp": "image/webp",
+                ".gif": "image/gif",
+            }
+            fp = None
+            for candidate in (rel_name, f"generated/{Path(rel_name).name}"):
+                try:
+                    resolved = self.file_storage.resolve_file(candidate)
+                    if resolved.is_file():
+                        fp = resolved
+                        break
+                except Exception:
+                    continue
+            if fp is None:
+                raise FileNotFoundError(rel_name)
+            ext = fp.suffix.lower()
+            if ext not in img_mimes:
+                raise ValueError("Hanya file gambar yang dapat ditampilkan.")
+            return fp.read_bytes(), img_mimes[ext]
+
+        def _wrapped_on_message(message):
+            res = on_message(message)
+            _flush_web_generated_images()
+            return res
+
+        session = WebChatSession(_wrapped_on_message)
         token = secrets.token_urlsafe(32)
         static_dir = Path(__file__).resolve().parent / "web_chat" / "static"
         handler = create_handler(
@@ -2676,6 +2754,8 @@ class NexusApplication:
             ),
             suggestions=self._conversation_suggestions(),
             get_state=get_web_state,
+            on_upload=on_web_upload,
+            get_file=get_web_file,
             apply_action=apply_web_action,
         )
         server = LocalWebChatServer(handler, token=token)

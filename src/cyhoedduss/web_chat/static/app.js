@@ -180,6 +180,25 @@
 
         while (i < lines.length) {
             const line = lines[i];
+            const imgMatch = line.trim().match(/^\[\[IMAGE:([^\]]+)\]\]$/);
+            if (imgMatch) {
+                const relPath = imgMatch[1].trim().replace(/^\/+/, "");
+                const encodedPath = relPath.split("/").map(encodeURIComponent).join("/");
+                const imgUrl = endpoint(`/api/file/${encodedPath}`);
+                const link = document.createElement("a");
+                link.href = imgUrl;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.className = "generated-image-link";
+                const img = document.createElement("img");
+                img.src = imgUrl;
+                img.alt = relPath;
+                img.className = "generated-image-preview";
+                link.appendChild(img);
+                container.appendChild(link);
+                i += 1;
+                continue;
+            }
 
             if (line.trimStart().startsWith("```")) {
                 const lang = line.trimStart().slice(3).trim() || "kode";
@@ -988,12 +1007,147 @@
         }
     }
 
-    form.addEventListener("submit", event => {
+    const attachButton = document.getElementById("attach-button");
+    const fileInput = document.getElementById("file-input");
+    const attachmentBar = document.getElementById("attachment-bar");
+    let pendingUpload = null;
+
+    function clearPendingUpload() {
+        pendingUpload = null;
+        if (fileInput) fileInput.value = "";
+        if (attachmentBar) {
+            attachmentBar.replaceChildren();
+            attachmentBar.hidden = true;
+        }
+    }
+
+    function renderAttachmentBar() {
+        if (!attachmentBar) return;
+        attachmentBar.replaceChildren();
+        if (!pendingUpload) {
+            attachmentBar.hidden = true;
+            return;
+        }
+        if (pendingUpload.isImage && pendingUpload.dataUrl) {
+            const thumb = document.createElement("img");
+            thumb.src = pendingUpload.dataUrl;
+            thumb.alt = pendingUpload.filename;
+            thumb.className = "attachment-thumb";
+            attachmentBar.appendChild(thumb);
+        }
+        const label = document.createElement("span");
+        label.className = "attachment-name";
+        const kb = Math.max(1, Math.round(pendingUpload.size / 1024));
+        label.textContent = `${pendingUpload.isImage ? "🖼" : "📄"} ${pendingUpload.filename} (${kb} KB)`;
+        attachmentBar.appendChild(label);
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "attachment-remove";
+        removeBtn.textContent = "×";
+        removeBtn.title = "Hapus lampiran";
+        removeBtn.addEventListener("click", clearPendingUpload);
+        attachmentBar.appendChild(removeBtn);
+        attachmentBar.hidden = false;
+    }
+
+    if (attachButton && fileInput) {
+        attachButton.addEventListener("click", () => fileInput.click());
+        fileInput.addEventListener("change", () => {
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) return;
+            if (file.size > 15 * 1024 * 1024) {
+                alert("Ukuran file maksimal 15 MB.");
+                clearPendingUpload();
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                const dataUrl = String(reader.result || "");
+                const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : dataUrl;
+                const isImage = /^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)
+                    || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+                pendingUpload = {
+                    filename: file.name,
+                    mime_type: file.type || "application/octet-stream",
+                    data_b64: b64,
+                    dataUrl: isImage ? dataUrl : "",
+                    size: file.size,
+                    isImage,
+                };
+                renderAttachmentBar();
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function flushPendingUpload() {
+        if (!pendingUpload) return true;
+        const item = pendingUpload;
+        try {
+            const response = await fetch(endpoint("/api/upload"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    filename: item.filename,
+                    mime_type: item.mime_type,
+                    data_b64: item.data_b64,
+                }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+                alert(`Gagal mengunggah file: ${data.error || response.status}`);
+                return false;
+            }
+            const kb = Math.max(1, Math.round(item.size / 1024));
+            const chatBox = document.getElementById("messages") || document.querySelector(".messages") || document.getElementById("chat-log");
+            if (chatBox) {
+                const notice = document.createElement("div");
+                notice.className = "upload-notice";
+                if (item.isImage && item.dataUrl) {
+                    const thumb = document.createElement("img");
+                    thumb.src = item.dataUrl;
+                    thumb.alt = item.filename;
+                    thumb.className = "upload-notice-thumb";
+                    notice.appendChild(thumb);
+                }
+                const textNode = document.createElement("span");
+                textNode.textContent = data.kind === "image"
+                    ? `Gambar terkirim: ${item.filename} (${kb} KB)`
+                    : `File tersimpan: ${data.name} (${kb} KB)`;
+                notice.appendChild(textNode);
+                chatBox.appendChild(notice);
+                chatBox.scrollTop = chatBox.scrollHeight;
+            }
+            clearPendingUpload();
+            if (!input.value.trim()) {
+                if (data.kind === "image") {
+                    input.value = "Jelaskan singkat isi gambar ini.";
+                } else {
+                    input.value = `Baca dan ringkas file berikut:\n[File terlampir di storage: ${data.name}]`;
+                }
+                resizeInput();
+            } else if (data.kind === "file") {
+                input.value = `${input.value.trim()}\n[File terlampir di storage: ${data.name}]`;
+                resizeInput();
+            }
+            return true;
+        } catch (err) {
+            alert(`Gagal mengunggah file: ${err}`);
+            return false;
+        }
+    }
+
+    form.addEventListener("submit", async event => {
         event.preventDefault();
         const selected = suggestions.querySelector(".suggestion-item[aria-selected='true']");
         if (selected) {
             chooseSuggestion(selected.textContent);
             return;
+        }
+        if (pendingUpload) {
+            const ok = await flushPendingUpload();
+            if (!ok) return;
         }
         sendMessage();
     });

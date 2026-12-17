@@ -12,9 +12,11 @@ from ..commands import CommandProcessor
 
 MAX_BODY_SIZE = 16384
 MAX_MESSAGE_LENGTH = 4096
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_UPLOAD_BODY_SIZE = 22 * 1024 * 1024
 
 
-def create_handler(token, static_dir, ui=None, session=None, provider_label=None, suggestions=None, get_state=None, apply_action=None):
+def create_handler(token, static_dir, ui=None, session=None, provider_label=None, suggestions=None, get_state=None, apply_action=None, on_upload=None, get_file=None):
     """Create a handler bound to one authenticated local chat session."""
 
     if not isinstance(token, str) or not token:
@@ -330,6 +332,82 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             self._reply_json(200, {"ok": True})
 
+        def _get_file(self, rel_name):
+            if get_file is None:
+                self._reply_json(404, {"error": "not_available"})
+                return
+            rel_name = unquote(str(rel_name or "")).strip()
+            if not rel_name or ".." in rel_name or rel_name.startswith("/") or "\\" in rel_name:
+                self._reply_json(400, {"error": "invalid_name"})
+                return
+            try:
+                result = get_file(rel_name)
+            except (ValueError, PermissionError):
+                self._reply_json(400, {"error": "invalid_file"})
+                return
+            except FileNotFoundError:
+                self._reply_json(404, {"error": "not_found"})
+                return
+            except OSError:
+                self._reply_json(404, {"error": "not_found"})
+                return
+            if not result:
+                self._reply_json(404, {"error": "not_found"})
+                return
+            data, content_type = result
+            self._reply(200, data, content_type=content_type)
+
+        def _post_upload(self):
+            import base64
+            if on_upload is None:
+                self._reply_json(404, {"error": "not_available"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._reply_json(400, {"error": "invalid_length"})
+                return
+            if length <= 0 or length > MAX_UPLOAD_BODY_SIZE:
+                self._reply_json(413, {"error": "file_too_large"})
+                return
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._reply_json(400, {"error": "invalid_json"})
+                return
+            if not isinstance(payload, dict):
+                self._reply_json(400, {"error": "invalid_payload"})
+                return
+            filename = str(payload.get("filename") or "").strip()
+            mime_type = str(payload.get("mime_type") or "").strip().lower()
+            data_b64 = str(payload.get("data_b64") or "").strip()
+            if not filename or not data_b64:
+                self._reply_json(400, {"error": "missing_fields"})
+                return
+            if "," in data_b64 and data_b64.startswith("data:"):
+                data_b64 = data_b64.split(",", 1)[1]
+            try:
+                data = base64.b64decode(data_b64, validate=True)
+            except Exception:
+                self._reply_json(400, {"error": "invalid_base64"})
+                return
+            if not data:
+                self._reply_json(400, {"error": "empty_file"})
+                return
+            if len(data) > MAX_UPLOAD_BYTES:
+                self._reply_json(413, {"error": "file_too_large"})
+                return
+            try:
+                result = on_upload(filename, mime_type, data)
+            except ValueError as exc:
+                self._reply_json(400, {"error": str(exc)})
+                return
+            except Exception:
+                self._reply_json(500, {"error": "upload_failed"})
+                return
+            self._reply_json(200, result)
+
         def do_GET(self):
             if not self._authorized():
                 self._reply(403, b"Forbidden")
@@ -347,6 +425,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             if path == "/api/state":
                 self._get_state()
+                return
+
+            if path.startswith("/api/file/"):
+                self._get_file(path[len("/api/file/"):])
                 return
 
             self._serve_static()
@@ -375,6 +457,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             if path == "/api/action":
                 self._post_action()
+                return
+
+            if path == "/api/upload":
+                self._post_upload()
                 return
 
             self._reply_json(404, {"error": "not_found"})
