@@ -50,8 +50,8 @@ class SetupFlowTests(unittest.TestCase):
             app._show_main_menu()
             rendered = "\n".join(output)
             for expected in (
-                "Agent        :",
-                "Storage      :",
+                "Agent    :",
+                "Storage  :",
                 "[Percakapan & Sesi]",
                 " 1. Mulai percakapan",
                 " 2. Riwayat & Sesi (History)",

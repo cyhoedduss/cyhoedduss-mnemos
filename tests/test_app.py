@@ -55,7 +55,7 @@ def test_header_uses_nexus_identity_and_hint(tmp_path):
     rendered = "\n".join(output)
     assert "CYHOEDDUSS-MNEMOS" in rendered
     assert "Intelligent & Secure AI Provider Gateway" in rendered
-    assert "Gunakan /help" in rendered
+    assert "v2." in rendered
 
 
 def test_help_advertises_history_and_persona_but_not_memory(tmp_path):
@@ -1311,7 +1311,7 @@ def test_main_menu_and_status_show_active_conversation_ui(tmp_path):
     app.config.update(conversation_ui="telegram")
 
     app._show_main_menu()
-    assert any("Antarmuka: Telegram Bot" in line for line in outputs)
+    assert any("Telegram Bot" in line for line in outputs)
 
     outputs.clear()
     app._status()

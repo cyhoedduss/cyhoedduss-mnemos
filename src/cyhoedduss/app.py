@@ -428,33 +428,82 @@ class NexusApplication:
             for line in status_lines:
                 self.output(self._paint(line, color))
 
+    def _app_version_label(self):
+        try:
+            from importlib.metadata import version
+            return f"v{version('cyhoedduss-mnemos')}"
+        except Exception:
+            return "v2.1.2"
+
     def render_header(self):
         self._header_rendered = False
-        self._divider()
         width = max(
-            20,
+            42,
             min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
         )
+        inner = width - 2
+        pad = 2
+        content_w = max(20, inner - (pad * 2))
+
         title = "CYHOEDDUSS-MNEMOS"
+        ver = self._app_version_label()
+        slogan = "Intelligent & Secure AI Provider Gateway"
         label = self._connection_label()
+
+        gold = "\033[38;5;220m"
+        bronze = "\033[38;5;172m"
+        sage = "\033[38;5;108m"
+        soft_red = "\033[38;5;167m"
         label_color = (
-            MINT if self.connection_status == "ONLINE"
-            else CYAN if self.connection_status == "CHECKING"
-            else "\033[38;2;220;110;110m"
+            sage if self.connection_status == "ONLINE"
+            else gold if self.connection_status == "CHECKING"
+            else soft_red
         )
-        spaces = max(1, width - len(title) - len(label))
-        header = (
-            self._paint("\033[1m" + title + "\033[0m", AMBER_GOLD)
-            + " " * spaces
-            + self._paint(label, label_color)
-        )
-        self.output(header)
-        self.output("")
-        self.output(self._paint(
-            "Intelligent & Secure AI Provider Gateway", CYAN
-        ))
-        self._divider()
-        self.output("Gunakan /help untuk perintah operasional.")
+
+        top_line = "╔" + ("═" * inner) + "╗"
+        orn = " ✦ ◈ ✦ "
+        left_b = (inner - len(orn)) // 2
+        right_b = inner - len(orn) - left_b
+        bot_plain = "╚" + ("═" * left_b) + orn + ("═" * right_b) + "╝"
+
+        def _box_row(left_plain, right_plain="", left_styled=None, right_styled=None):
+            if right_plain:
+                gap = max(1, content_w - len(left_plain) - len(right_plain))
+                lp = left_styled if left_styled is not None else left_plain
+                rp = right_styled if right_styled is not None else right_plain
+                body = (" " * pad) + lp + (" " * gap) + rp + (" " * pad)
+            else:
+                trimmed = left_plain[:content_w]
+                tail = max(0, content_w - len(trimmed))
+                lp = left_styled if left_styled is not None else trimmed
+                body = (" " * pad) + lp + (" " * (tail + pad))
+            if self.color:
+                return f"{gold}║{RESET}{body}{gold}║{RESET}"
+            return f"║{body}║"
+
+        if self.color:
+            self.output(f"{gold}{top_line}{RESET}")
+            self.output(_box_row(
+                title, ver,
+                left_styled=f"\033[1m{gold}{title}{RESET}",
+                right_styled=f"{bronze}{ver}{RESET}",
+            ))
+            self.output(_box_row(
+                "", label,
+                left_styled="",
+                right_styled=f"{label_color}{label}{RESET}",
+            ))
+            self.output(_box_row(
+                slogan, "",
+                left_styled=f"{bronze}{slogan[:content_w]}{RESET}",
+            ))
+            self.output(f"{gold}{bot_plain}{RESET}")
+        else:
+            self.output(top_line)
+            self.output(_box_row(title, ver))
+            self.output(_box_row("", label))
+            self.output(_box_row(slogan))
+            self.output(bot_plain)
         self._header_rendered = self.interactive_terminal
 
     def _clear_screen(self):
@@ -485,61 +534,101 @@ class NexusApplication:
         }.get(current, current)
 
     def _show_main_menu(self):
-        self.output("")
-        self.output("Selamat datang!")
-        self.output("")
-        self.output(f"Provider : {self.selected_provider or 'Belum dipilih'}")
-        self.output(f"Model    : {self.selected_model or 'Belum dipilih'}")
-        self.output(f"Antarmuka: {self._conversation_ui_label()}")
-        connection_color = (
-            MINT if self.connection_status == "ONLINE"
-            else CYAN if self.connection_status == "CHECKING"
-            else "\033[38;2;220;110;110m"
+        width = max(
+            42,
+            min(shutil.get_terminal_size(fallback=(64, 24)).columns, 64),
+        )
+        gold = "\033[38;5;220m"
+        bronze = "\033[38;5;172m"
+        sage = "\033[38;5;108m"
+        ivory = "\033[38;5;252m"
+        muted = "\033[38;5;244m"
+        soft_red = "\033[38;5;167m"
+
+        conn_label = self._connection_label()
+        conn_col = (
+            sage if self.connection_status == "ONLINE"
+            else gold if self.connection_status == "CHECKING"
+            else soft_red
         )
         vault_label = self._vault_status_label()
         memory_label = "ON" if self._memory_status_enabled() else "OFF"
-        off_color = "\033[38;2;220;110;110m"
-        self.output(
-            f"Koneksi  : {self._paint(self._connection_label(), connection_color)}"
-        )
-        self.output(
-            f"Vault    : {self._paint(vault_label, MINT if vault_label == 'TERBUKA' else off_color)}"
-        )
-        self.output(
-            f"Smart Memory : {self._paint(memory_label, MINT if memory_label == 'ON' else off_color)}"
-        )
         agent_label = "ON" if getattr(self, "_agent_enabled", False) else "OFF"
         try:
             storage_access = bool(self.config.get("storage_agent_access"))
         except Exception:
             storage_access = False
         storage_label = "ON" if storage_access else "OFF"
-        self.output(
-            f"Agent        : {self._paint(agent_label, MINT if agent_label == 'ON' else off_color)}"
-        )
-        self.output(
-            f"Storage      : {self._paint(storage_label, MINT if storage_label == 'ON' else off_color)}"
-        )
+
+        prov_val = str(self.selected_provider or "Belum dipilih")
+        model_val = str(self.selected_model or "Belum dipilih")
+        ui_val = str(self._conversation_ui_label())
+
+        def _fit_cell(key, val, col_w, val_color=None):
+            prefix = f"{key:<9}: "
+            avail = max(1, col_w - len(prefix))
+            v_plain = val[:avail]
+            pad = " " * max(0, avail - len(v_plain))
+            if self.color:
+                vc = val_color or ivory
+                return f"{ivory}{prefix}{RESET}{vc}{v_plain}{RESET}{pad}"
+            return f"{prefix}{v_plain}{pad}"
+
+        inner = width - 2
+        left_w = max(20, (inner * 58) // 100)
+        right_w = max(16, inner - left_w - 3)
+        left_w = inner - right_w - 3
+
+        def _status_row(lk, lv, lc, rk, rv, rc):
+            lc_str = _fit_cell(lk, lv, left_w, lc)
+            rc_str = _fit_cell(rk, rv, right_w, rc)
+            if self.color:
+                return f"{gold}│{RESET} {lc_str}{gold}│{RESET} {rc_str}{gold}│{RESET}"
+            return f"│ {lc_str}│ {rc_str}│"
+
         self.output("")
-        self.output(self._paint("[Percakapan & Sesi]", AMBER_GOLD))
-        self.output(" 1. Mulai percakapan")
-        self.output(" 2. Riwayat & Sesi (History)")
-        self.output(" 3. Antarmuka Percakapan")
+        top_s = f"┌{'─' * (left_w + 1)}┬{'─' * (right_w + 1)}┐"
+        bot_s = f"└{'─' * (left_w + 1)}┴{'─' * (right_w + 1)}┘"
+        self.output(f"{gold}{top_s}{RESET}" if self.color else top_s)
+        self.output(_status_row("Provider", prov_val, ivory, "Koneksi", conn_label, conn_col))
+        self.output(_status_row("Model", model_val, ivory, "Vault", vault_label, sage if vault_label == "TERBUKA" else soft_red))
+        self.output(_status_row("UI", ui_val, ivory, "Memory", memory_label, sage if memory_label == "ON" else soft_red))
+        self.output(_status_row("Agent", agent_label, sage if agent_label == "ON" else soft_red, "Storage", storage_label, sage if storage_label == "ON" else soft_red))
+        self.output(f"{gold}{bot_s}{RESET}" if self.color else bot_s)
+
+        def _sec_line():
+            return f"{gold}{'─' * width}{RESET}" if self.color else "─" * width
+
+        def _item(num_str, label, is_muted=False):
+            if self.color:
+                if is_muted:
+                    return f"{muted}{num_str}. {label}{RESET}"
+                return f"{gold}{num_str}.{RESET} {ivory}{label}{RESET}"
+            return f"{num_str}. {label}"
+
+        def _sec_title(text):
+            return f"{bronze}{text}{RESET}" if self.color else text
+
         self.output("")
-        self.output(self._paint("[Model, Memori & Alat]", AMBER_GOLD))
-        self.output(" 4. Provider")
-        self.output(" 5. Smart Memory")
-        self.output(" 6. Agent & Web Search")
-        self.output(" 7. Storage")
-        self.output(" 8. Project & Persona")
-        self.output(" 9. Skill & Schedule")
-        self.output("")
-        self.output(self._paint("[Keamanan & Sistem]", AMBER_GOLD))
-        self.output("10. Vault")
-        self.output("11. Status Sistem")
-        self.output("12. Bantuan")
-        self.output("13. Brankas File (.cyenc)")
-        self.output(" 0. Keluar")
+        self.output(_sec_title("[Percakapan & Sesi]"))
+        self.output(_item(" 1", "Mulai percakapan"))
+        self.output(_item(" 2", "Riwayat & Sesi (History)"))
+        self.output(_item(" 3", "Antarmuka Percakapan"))
+        self.output(_sec_line())
+        self.output(_sec_title("[Model, Memori & Alat]"))
+        self.output(_item(" 4", "Provider"))
+        self.output(_item(" 5", "Smart Memory"))
+        self.output(_item(" 6", "Agent & Web Search"))
+        self.output(_item(" 7", "Storage"))
+        self.output(_item(" 8", "Project & Persona"))
+        self.output(_item(" 9", "Skill & Schedule"))
+        self.output(_sec_line())
+        self.output(_sec_title("[Keamanan & Sistem]"))
+        self.output(_item("10", "Vault"))
+        self.output(_item("11", "Status Sistem"))
+        self.output(_item("12", "Bantuan"))
+        self.output(_item("13", "Brankas File (.cyenc)"))
+        self.output(_item(" 0", "Keluar", is_muted=True))
         self.output("")
 
     def _replay_active_session_messages(self, *, ui=None, limit=20):
@@ -5391,14 +5480,31 @@ class NexusApplication:
             self._clear_screen()
             self.render_header()
             vault_exists = self.vault.path.exists()
+            gold = "\033[38;5;220m"
+            ivory = "\033[38;5;252m"
+            muted = "\033[38;5;244m"
+            self.output("")
             if not vault_exists:
                 self.output(self._paint("Vault belum dibuat. Buat Vault terlebih dahulu sebelum melanjutkan.", AMBER_GOLD))
-                self.output("1. Buat Vault")
-                self.output("2. Keluar")
+                if self.color:
+                    self.output(f"{muted}Lindungi API key, riwayat terenkripsi, & Smart Memory dengan passphrase.{RESET}")
+                    self.output("")
+                    self.output(f"{gold} 1.{RESET} {ivory}Buat Vault{RESET}")
+                    self.output(f"{muted} 2. Keluar{RESET}")
+                else:
+                    self.output("1. Buat Vault")
+                    self.output("2. Keluar")
             else:
                 self.output(self._paint("Vault terkunci.", AMBER_GOLD))
-                self.output("1. Buka Vault")
-                self.output("2. Keluar")
+                if self.color:
+                    self.output(f"{muted}Masukkan passphrase untuk membuka data & API key.{RESET}")
+                    self.output("")
+                    self.output(f"{gold} 1.{RESET} {ivory}Buka Vault{RESET}")
+                    self.output(f"{muted} 2. Keluar{RESET}")
+                else:
+                    self.output("1. Buka Vault")
+                    self.output("2. Keluar")
+            self.output("")
 
             prompt = f"{AMBER_GOLD}Pilihan > " if self.color else "Pilihan > "
             try:
