@@ -300,6 +300,7 @@ class PlainTerminalConversationUI:
 
         previous_completer = readline.get_completer()
         previous_delimiters = readline.get_completer_delims()
+        has_display_hook = hasattr(readline, "set_completion_display_matches_hook")
 
         def complete(text, state):
             matches = self._filtered_suggestions(text)
@@ -307,13 +308,48 @@ class PlainTerminalConversationUI:
                 return matches[state]
             return None
 
+        def display_matches(_substitution, matches, _longest):
+            if not matches:
+                return
+            try:
+                from .terminal_ui import CursesConversationUI
+                descriptions = dict(CursesConversationUI.COMMAND_DESCRIPTIONS)
+            except Exception:
+                descriptions = {}
+            descriptions.setdefault("/clear", "Bersihkan layar & tampilkan header")
+
+            width = self._term_width()
+            col_w = min(26, max(len(m) for m in matches) + 2)
+            sys.stdout.write("\n")
+            for item in matches[:12]:
+                desc = descriptions.get(item, "")
+                left = item.ljust(col_w)[:col_w]
+                avail = max(0, width - col_w - 3)
+                desc_part = f"│ {desc[:avail]}" if desc and avail > 0 else ""
+                if self.color:
+                    sys.stdout.write(
+                        f"  {BOLD}{GOLD}{left}{RESET}{IVORY}{desc_part}{RESET}\n"
+                    )
+                else:
+                    sys.stdout.write(f"  {left}{desc_part}\n")
+            if len(matches) > 12:
+                extra = f"  ... (+{len(matches) - 12} perintah lainnya)"
+                sys.stdout.write(f"{MUTED}{extra}{RESET}\n" if self.color else f"{extra}\n")
+            buf = readline.get_line_buffer() if hasattr(readline, "get_line_buffer") else ""
+            sys.stdout.write(f"{prompt}{buf}")
+            sys.stdout.flush()
+
         try:
             # Perlakukan seluruh perintah, termasuk spasi, sebagai satu input.
             readline.set_completer_delims("\t\n")
             readline.set_completer(complete)
+            if has_display_hook:
+                readline.set_completion_display_matches_hook(display_matches)
             readline.parse_and_bind("tab: complete")
             return input(prompt)
         finally:
+            if has_display_hook:
+                readline.set_completion_display_matches_hook(None)
             readline.set_completer(previous_completer)
             readline.set_completer_delims(previous_delimiters)
 
