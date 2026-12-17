@@ -27,7 +27,7 @@ class CommandProcessor:
             "resume": 1,
             "delete": 1,
         },
-        "search": {"": 0, "status": 0, "off": 0},
+        "search": {"": 0, "status": 0, "off": 0, "engine": 0},
         "agent": {"": 0, "on": 0, "off": 0, "status": 0},
         "skill": {
             "": 0,
