@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.3.1] - 2026-12-18
+
+### Ditambahkan
+- **Aksen emas & *hanging indent* di chat CLI**: nomor urut (`[1]`, `[2]`, ...) dan label di sebelah kiri `:` kini berwarna emas tebal dengan perataan baris lanjutan otomatis lurus di bawah awal nilai.
+- **UX `/image` khusus storage MNEMOS**: perintah `/image list`, `/image last`, `/image open <nomor|last>`, dan pemilihan pakai nomor (`/image <nomor> [pertanyaan]`) khusus memindai `/sdcard/Download/cyhoedduss-storage` (termasuk `generated/`), lengkap dengan deduplikasi case-insensitive Android FUSE.
+- **Upload media & preview gambar di Web Chat**: tombol lampiran **📎** untuk gambar (langsung ke Vision) dan file dokumen (tersimpan ke `cyhoedduss-storage/uploads/` dengan badge konfirmasi emas dan hint path otomatis untuk Agent), serta preview **`<img>`** inline untuk gambar hasil `generate_image` melalui route aman `GET /api/file/<path>?token=...`.
+
+### Diperbaiki
+- **Perataan `/status`**: penambahan 1 spasi pada `Izin Smart Memory  :` agar seluruh tanda `:` sejajar sempurna.
+- **Path `generated/` & `uploads/`**: fallback otomatis ke `generated/<nama_file>` pada `get_web_file()` dan penyertaan awalan `uploads/` pada respons `on_web_upload()`.
+
 ## [2.3.0] - 2026-12-18
 
 ### Ditambahkan
