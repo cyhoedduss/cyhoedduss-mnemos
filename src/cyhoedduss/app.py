@@ -3024,14 +3024,14 @@ class NexusApplication:
             pending = getattr(self, "_pending_images", ()) or ()
             if pending:
                 mimes = ", ".join(m for m, _ in pending)
-                self._emit(f"Gambar aktif siap dikirim: {len(pending)} file ({mimes}). Ketik /image clear untuk membatalkan.")
+                self.output(f"Gambar aktif siap dikirim: {len(pending)} file ({mimes}). Ketik /image clear untuk membatalkan.")
             else:
-                self._emit("Tidak ada gambar aktif. Gunakan: /image <path> [pertanyaan]")
+                self.output("Tidak ada gambar aktif. Gunakan: /image <path> [pertanyaan]")
             return
 
         if len(args) == 1 and args[0].lower() in ("clear", "off", "batal"):
             self._pending_images = ()
-            self._emit("Gambar aktif dibatalkan.")
+            self.output("Gambar aktif dibatalkan.")
             return
 
         raw_path = args[0]
@@ -3039,7 +3039,7 @@ class NexusApplication:
         from pathlib import Path
         target = Path(raw_path).expanduser()
         if not target.is_file():
-            self._emit(f"File gambar tidak ditemukan: {target}")
+            self.output(f"File gambar tidak ditemukan: {target}")
             return
 
         mime_map = {
@@ -3051,31 +3051,31 @@ class NexusApplication:
         }
         mime_type = mime_map.get(target.suffix.lower())
         if not mime_type:
-            self._emit("Format gambar tidak didukung. Gunakan: .png, .jpg, .jpeg, .webp, atau .gif")
+            self.output("Format gambar tidak didukung. Gunakan: .png, .jpg, .jpeg, .webp, atau .gif")
             return
 
         max_bytes = 15 * 1024 * 1024
         try:
             size = target.stat().st_size
             if size <= 0:
-                self._emit("File gambar kosong.")
+                self.output("File gambar kosong.")
                 return
             if size > max_bytes:
-                self._emit(f"Ukuran gambar terlalu besar ({size // (1024 * 1024)} MB). Maksimal 15 MB.")
+                self.output(f"Ukuran gambar terlalu besar ({size // (1024 * 1024)} MB). Maksimal 15 MB.")
                 return
             data = target.read_bytes()
         except OSError as exc:
-            self._emit(f"Gagal membaca gambar: {exc}")
+            self.output(f"Gagal membaca gambar: {exc}")
             return
 
         import base64
         b64 = base64.b64encode(data).decode("ascii")
         self._pending_images = ((mime_type, b64),)
         if prompt:
-            self._emit(f"Gambar dilampirkan: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
+            self.output(f"Gambar dilampirkan: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
             self._chat(prompt)
         else:
-            self._emit(f"Gambar aktif untuk satu pesan berikutnya: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
+            self.output(f"Gambar aktif untuk satu pesan berikutnya: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
 
     def _handle_telegram_photo(self, client, ui, chat_id, photos, caption):
         import base64

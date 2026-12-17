@@ -20,7 +20,7 @@ def test_cli_image_command_flow(tmp_path):
     outputs = []
     app = object.__new__(NexusApplication)
     app._pending_images = ()
-    app._emit = outputs.append
+    app.output = outputs.append
 
     app._image_command(())
     assert "Tidak ada gambar aktif" in outputs[-1]
