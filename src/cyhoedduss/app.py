@@ -3448,6 +3448,7 @@ class NexusApplication:
             ("/search", "Aktifkan Web Search"),
             ("/search status", "Periksa aktivasi Web Search"),
             ("/search off", "Batalkan aktivasi Web Search"),
+            ("/search engine", "Pilih mesin pencari web"),
             ("/status", "Periksa status aktual"),
             ("/provider list", "Daftar provider tersedia"),
             ("/provider select ID", "Pilih provider"),
@@ -5912,14 +5913,35 @@ class NexusApplication:
                 self._search_pending = True
                 self.output('Web Search aktif untuk satu pesan berikutnya.')
             elif args[0] == 'status':
+                engine = str(self.config.get("web_search_engine") or "auto").lower()
                 self.output(
-                    'Web Search menunggu pesan berikutnya.'
+                    f'Web Search menunggu pesan berikutnya (engine: {engine}).'
                     if self._search_pending
-                    else 'Web Search tidak sedang diaktifkan.'
+                    else f'Web Search tidak sedang diaktifkan (engine: {engine}).'
                 )
-            else:
+            elif args[0] == 'engine':
+                allowed = ("auto", "duckduckgo", "tavily", "brave", "serper")
+                if len(args) == 1:
+                    current = str(self.config.get("web_search_engine") or "auto").lower()
+                    self.output(
+                        f"Web Search engine aktif: {current}\n"
+                        f"Pilihan: {', '.join(allowed)}"
+                    )
+                else:
+                    target = args[1].strip().lower()
+                    if target not in allowed:
+                        self.output(
+                            f"Error: Engine tidak dikenal '{target}'. "
+                            f"Gunakan: {', '.join(allowed)}."
+                        )
+                    else:
+                        self.config.update(web_search_engine=target)
+                        self.output(f"Web Search engine diubah ke: {target}")
+            elif args[0] == 'off':
                 self._search_pending = False
                 self.output('Aktivasi Web Search dibatalkan.')
+            else:
+                self.output('Error: Gunakan /search, /search status, /search off, atau /search engine.')
         elif command.name == "agent":
             if not args or args[0] == "status":
                 self.output(

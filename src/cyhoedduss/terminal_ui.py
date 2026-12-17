@@ -34,6 +34,7 @@ class CursesConversationUI:
         "/search": "Cari web cepat untuk prompt aktif",
         "/search status": "Cek status pencarian web",
         "/search off": "Matikan pencarian web",
+        "/search engine": "Pilih engine (auto/duckduckgo/tavily/brave/serper)",
         "/provider list": "Daftar provider yang terkonfigurasi",
         "/provider select": "Pilih provider AI aktif",
         "/provider auth": "Atur API key / token provider",
