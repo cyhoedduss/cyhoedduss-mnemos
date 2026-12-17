@@ -155,7 +155,7 @@ def test_status_reports_powerbrain_default_and_vault_state(tmp_path):
     assert "belum dipilih" not in rendered
     assert "vault              : locked" in rendered
     assert "smart memory       : inactive" in rendered
-    assert "izin smart memory : off" in rendered
+    assert "izin smart memory  : off" in rendered
 
 def test_memory_commands_are_not_exposed_by_testing_shell(tmp_path):
     app, _ = make_app(tmp_path)

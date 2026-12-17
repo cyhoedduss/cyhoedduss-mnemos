@@ -3850,7 +3850,7 @@ class NexusApplication:
                 self.selected_provider, "memory"
             )
             self.output(
-                "  Izin Smart Memory : "
+                "  Izin Smart Memory  : "
                 + ("ON" if memory_allowed else "OFF")
             )
         else:

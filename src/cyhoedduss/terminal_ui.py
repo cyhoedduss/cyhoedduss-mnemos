@@ -428,40 +428,36 @@ class CursesConversationUI:
         finally:
             self.finish_stream()
 
+    @staticmethod
+    def _wrap_line_with_kv_indent(line: str, width: int) -> list[str]:
+        if not line:
+            return [""]
+        safe_width = max(1, width)
+        m = re.match(r"^(\s*[A-Za-z][A-Za-z0-9 /_().-]{1,42}:\s+)(?!//)(.+)$", line)
+        subsequent = ""
+        if m and len(m.group(1)) < safe_width - 8:
+            subsequent = " " * len(m.group(1))
+        return textwrap.wrap(
+            line,
+            width=safe_width,
+            subsequent_indent=subsequent,
+            replace_whitespace=True,
+            drop_whitespace=True,
+            break_long_words=True,
+            break_on_hyphens=False,
+        ) or [""]
+
     def _wrapped_lines(self, width):
         result = []
-
         for line in self.lines:
-            if not line:
-                result.append("")
-                continue
-
-            result.extend(textwrap.wrap(
-                line,
-                width=max(1, width),
-                replace_whitespace=True,
-                drop_whitespace=True,
-                break_long_words=True,
-                break_on_hyphens=False,
-            ) or [""])
-
+            result.extend(self._wrap_line_with_kv_indent(line, width))
         return result
 
     def _wrapped_colors(self, width):
         result = []
         for index, line in enumerate(self.lines):
             attr = self.line_colors[index] if index < len(self.line_colors) else 0
-            count = (
-                len(textwrap.wrap(
-                    line,
-                    width=max(1, width),
-                    replace_whitespace=True,
-                    drop_whitespace=True,
-                    break_long_words=True,
-                    break_on_hyphens=False,
-                ) or [""])
-                if line else 1
-            )
+            count = len(self._wrap_line_with_kv_indent(line, width))
             result.extend([attr] * count)
         return result
 
@@ -482,11 +478,16 @@ class CursesConversationUI:
         if indent:
             spans.append((indent, "text"))
 
-        num_match = re.match(r"^(\d+\.\s+|-\s+|\*\s+)(.*)$", stripped)
+        num_match = re.match(r"^(\[\d+\]\s+|\d+\.\s+|-\s+|\*\s+)(.*)$", stripped)
         rest = stripped
         if num_match:
             spans.append((num_match.group(1), "bullet"))
             rest = num_match.group(2)
+        else:
+            kv_match = re.match(r"^([A-Za-z][A-Za-z0-9 /_().-]{1,42}:)(?!//)(?=\s|$)(.*)$", rest)
+            if kv_match:
+                spans.append((kv_match.group(1), "bullet"))
+                rest = kv_match.group(2)
 
         pattern = re.compile(r"(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)")
         pos = 0
