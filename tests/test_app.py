@@ -366,7 +366,7 @@ def test_vault_init_add_list_and_remove_with_real_session(tmp_path):
         assert vault.get("echo") == "test-api-key-value"
 
         app.handle_line("/vault list")
-        assert "echo" in output[-1]
+        assert "echo" in "\n".join(output[-3:])
 
         # Credential contents must never be printed.
         assert "test-api-key-value" not in "\n".join(output)
@@ -677,9 +677,11 @@ def test_groq_chat_rejects_unverified_legacy_model(tmp_path):
 
 
 def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
+    app_probe, _ = make_app(tmp_path)
+    status_idx = str(next(i for i, (cmd, _) in enumerate(app_probe._help_entries(), 1) if cmd == "/status"))
     app, output = make_app(
         tmp_path,
-        lines=("12", "6", "", "/back", "0"),
+        lines=("12", status_idx, "", "/back", "0"),
     )
     app.run()
     rendered = "\n".join(output)
@@ -692,9 +694,11 @@ def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
 
 
 def test_help_menu_executes_history_list_command(tmp_path):
+    app_probe, _ = make_app(tmp_path)
+    hist_idx = str(next(i for i, (cmd, _) in enumerate(app_probe._help_entries(), 1) if cmd == "/history list"))
     app, output = make_app(
         tmp_path,
-        lines=("12", "17", "", "/back", "0"),
+        lines=("12", hist_idx, "", "/back", "0"),
     )
 
     app.run()
@@ -724,7 +728,8 @@ def test_vault_menu_stays_open_until_back_selection(tmp_path):
     rendered = "\\n".join(output)
 
     assert "Vault: UNLOCKED" in rendered
-    assert "Provider berkredensial: Kosong" in rendered
+    assert "Kredensial Tersimpan" in rendered
+    assert "Kosong" in rendered
     assert app.running is False
     assert app.vault.closed is True
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.3.0] - 2026-12-18
+
+### Ditambahkan
+- **Multi-engine Web Search**: dukungan `auto`, `duckduckgo`, `tavily`, `brave`, dan `serper` dengan pilihan engine dari CLI (`/search engine`), menu setup, serta atribusi sumber (`Sumber (via <engine>):`).
+- **Vault UI terkelompok**: tampilan kredensial Vault dikelompokkan rapi (`Provider AI`, `Browser / Search`, `Lainnya`) dengan garis pemisah emas CYHOEDDUSS dan perataan kolom rapi.
+- **Dukungan Vision (multimodal)**: encoding gambar untuk `gemini`, `openrouter`, `groq`, `zai`, dan `cloudflare`; penerimaan foto di bot Telegram; serta perintah CLI `/image <path> [pertanyaan]`, `/image status`, dan `/image clear` lengkap dengan menu autocomplete `/`.
+- **Generasi gambar (`generate_image`)**: integrasi Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) dengan fallback otomatis ke AI Horde gratis dan pengiriman `sendPhoto` di Telegram.
+- **Alias menu Telegram**: penambahan `/search_engine` ke `DEFAULT_TELEGRAM_COMMANDS` dan `_EXACT_COMMAND_MAP`.
+
+### Diperbaiki
+- **Resilience error transient (`503`)**: seluruh jalur `_chat()` (agent dan non-agent/`/search`) kini melalui `_send_with_resilience` (retry + fallback model otomatis).
+- **Stabilitas terminal & error DDG**: penanganan `KEY_RESIZE` di UI `curses` dan pesan error jaringan DuckDuckGo (DNS/SSL/timeout) yang lebih jelas.
+- **Perintah `/image` CLI**: perbaikan penggunaan `self.output(...)` serta import lokal `Path` dan `base64`.
+
 ## [2.2.0] - 2026-12-17
 
 ### Ditambahkan & Diperbarui

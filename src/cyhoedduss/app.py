@@ -452,7 +452,7 @@ class NexusApplication:
 
             return f"v{version('cyhoedduss-mnemos')}"
         except Exception:
-            return "v2.2.0"
+            return "v2.3.0"
 
     def render_header(self):
         self._header_rendered = False

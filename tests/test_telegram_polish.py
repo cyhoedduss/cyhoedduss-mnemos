@@ -45,6 +45,7 @@ def test_default_telegram_commands_covers_core_features():
         "history_list",
         "storage",
         "ingat_daftar",
+        "search_engine",
         "help",
     }
 
