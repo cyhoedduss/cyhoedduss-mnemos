@@ -29,6 +29,7 @@ class ProviderRequest:
     memory_context: str | None = None
     web_search: bool = False
     tools: tuple[dict[str, Any], ...] = ()
+    images: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self):
         self.validate()

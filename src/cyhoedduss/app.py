@@ -2771,6 +2771,12 @@ class NexusApplication:
                     client, ui, chat_id, document, message.get("caption")
                 )
                 return
+            photos = message.get("photo")
+            if isinstance(photos, list) and photos:
+                self._handle_telegram_photo(
+                    client, ui, chat_id, photos, message.get("caption")
+                )
+                return
             text = message.get("text")
             if not isinstance(text, str) or not text.strip():
                 return
@@ -2916,6 +2922,50 @@ class NexusApplication:
             is_chat=is_chat,
             edit_message_id=nav_edit_id,
         )
+
+    def _handle_telegram_photo(self, client, ui, chat_id, photos, caption):
+        import base64
+
+        if not hasattr(client, "get_file") or not hasattr(client, "download_file"):
+            self._send_telegram_text(
+                client, chat_id, "Klien Telegram ini belum mendukung unduh gambar."
+            )
+            return
+
+        best = photos[-1] if isinstance(photos[-1], dict) else None
+        file_id = best.get("file_id") if best else None
+        if not file_id:
+            return
+
+        asyncio.run(client.send_chat_action(chat_id, "typing"))
+        try:
+            info = asyncio.run(client.get_file(file_id))
+            remote_path = str(info.get("file_path") or "")
+            data = asyncio.run(client.download_file(remote_path))
+            low = remote_path.lower()
+            if low.endswith(".png"):
+                mime_type = "image/png"
+            elif low.endswith(".webp"):
+                mime_type = "image/webp"
+            else:
+                mime_type = "image/jpeg"
+            b64 = base64.b64encode(data).decode("ascii")
+            self._pending_images = ((mime_type, b64),)
+        except (CyhoeddussError, OSError, ValueError) as exc:
+            self._send_telegram_text(client, chat_id, f"Gagal memproses gambar: {exc}")
+            return
+
+        caption_text = str(caption or "").strip()
+        if caption_text:
+            self._run_telegram_command_with_progress(
+                client, ui, chat_id, caption_text, is_chat=True
+            )
+        else:
+            self._send_telegram_text(
+                client,
+                chat_id,
+                "🖼 Gambar diterima & aktif — kirim pertanyaan apa saja tentang gambar ini (berfungsi terbaik di Gemini / model Vision OpenRouter).",
+            )
 
     def _handle_telegram_document(self, client, ui, chat_id, document, caption):
         import io
@@ -4789,6 +4839,7 @@ class NexusApplication:
         if combined_system and len(combined_system) > ProviderRequest.MAX_SYSTEM_INSTRUCTION_LENGTH:
             combined_system = combined_system[:ProviderRequest.MAX_SYSTEM_INSTRUCTION_LENGTH]
 
+        pending_images = tuple(getattr(self, "_pending_images", ()) or ())
         request = ProviderRequest(
             message=prompt,
             model=self.selected_model,
@@ -4796,7 +4847,10 @@ class NexusApplication:
             system_instruction=combined_system,
             memory_context=memory_context,
             web_search=native_web_search,
+            images=pending_images,
         )
+        if pending_images:
+            self._pending_images = ()
 
         started = time.perf_counter()
         self.connection_status = "CHECKING"

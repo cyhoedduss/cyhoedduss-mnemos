@@ -74,9 +74,20 @@ class OpenRouterCompatibility(ProviderCompatibility):
                 ),
             })
 
+        if request.images:
+            user_content: Any = [{"type": "text", "text": request.message}]
+            for mime_type, b64_data in request.images:
+                if mime_type and b64_data:
+                    user_content.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                    })
+        else:
+            user_content = request.message
+
         messages.append({
             "role": "user",
-            "content": request.message,
+            "content": user_content,
         })
 
         payload: dict[str, Any] = {

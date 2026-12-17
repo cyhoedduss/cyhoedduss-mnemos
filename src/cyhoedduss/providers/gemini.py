@@ -43,9 +43,18 @@ class GeminiCompatibility(ProviderCompatibility):
 
         contents = []
 
+        user_parts = [{"text": request.message}]
+        for mime_type, b64_data in (request.images or ()):
+            if mime_type and b64_data:
+                user_parts.append({
+                    "inline_data": {
+                        "mime_type": str(mime_type),
+                        "data": str(b64_data),
+                    }
+                })
         contents.append({
             "role": "user",
-            "parts": [{"text": request.message}],
+            "parts": user_parts,
         })
 
         payload["contents"] = contents
