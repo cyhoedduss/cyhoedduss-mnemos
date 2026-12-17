@@ -67,6 +67,7 @@ def build_readonly_agent_registry(
     subagent_timeout_sec: float = 45.0,
     allow_python_exec: bool = True,
     generated_images_out: list[str] | None = None,
+    search_engine_out: list[str] | None = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -101,6 +102,9 @@ def build_readonly_agent_registry(
             from .web_search import DuckDuckGoWebSearchClient
             client = DuckDuckGoWebSearchClient()
         context, sources = await client.search(query)
+        used_eng = getattr(client, "last_engine", None)
+        if search_engine_out is not None and used_eng and used_eng not in search_engine_out:
+            search_engine_out.append(used_eng)
         if sources_out is not None and sources:
             sources_out.extend(sources)
         return context or "Tidak ada hasil pencarian ditemukan."

@@ -297,7 +297,7 @@ def test_default_telegram_commands_are_valid_and_include_modern_features():
         assert 3 <= len(desc) <= 256
     assert names == {
         "start", "new", "status", "history_list",
-        "storage", "ingat_daftar", "help",
+        "storage", "ingat_daftar", "search_engine", "help",
     }
     assert translate_telegram_command("/agent_on") == ("/agent on", None)
     assert translate_telegram_command("/schedule_delete 1") == ("/schedule delete 1", None)

@@ -19,6 +19,7 @@ DEFAULT_TELEGRAM_COMMANDS = (
     ("storage", "Daftar & kirim file storage"),
     ("ingat_daftar", "Lihat kandidat ingatan tertunda"),
     ("help", "Bantuan & semua perintah"),
+    ("search_engine", "Cek atau ganti engine Web Search"),
 )
 
 _EXACT_COMMAND_MAP = {
@@ -34,6 +35,7 @@ _EXACT_COMMAND_MAP = {
     "/model_refresh": "/model refresh",
     "/search_status": "/search status",
     "/search_off": "/search off",
+    "/search_engine": "/search engine",
     "/ingat_daftar": "/ingat daftar",
     "/persona": "/persona address",
     "/persona_list": "/persona list",

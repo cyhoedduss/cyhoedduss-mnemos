@@ -4403,7 +4403,9 @@ class NexusApplication:
 
     def _perform_client_web_search(self, query):
         client = self._build_web_search_client()
-        return asyncio.run(client.search(query))
+        result = asyncio.run(client.search(query))
+        self._last_search_engine = getattr(client, "last_engine", None)
+        return result
 
     def _queue_python_exec(self, item):
         self._pending_python_exec = item
@@ -4524,7 +4526,7 @@ class NexusApplication:
                         await sleep_fn(wait_s)
         raise last_exc
 
-    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None):
+    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None):
         from .agent_tools import build_readonly_agent_registry
 
         return build_readonly_agent_registry(
@@ -4541,6 +4543,7 @@ class NexusApplication:
             request_python_exec_fn=self._queue_python_exec,
             allow_python_exec=allow_python_exec,
             generated_images_out=generated_images_out,
+            search_engine_out=search_engine_out,
             search_client_factory=self._build_web_search_client,
             on_tool_call=self._record_agent_tool_call,
             delegate_send_fn=(
@@ -4881,6 +4884,8 @@ class NexusApplication:
         native_web_search = False
         client_search_context = None
         client_search_sources = ()
+        self._last_search_engine = None
+        agent_search_engines = []
         if web_search_requested:
             if self.selected_provider in self.WEB_SEARCH_EXCLUDED_PROVIDERS:
                 raise ValidationError(
@@ -5079,6 +5084,7 @@ class NexusApplication:
                     registry=self._build_agent_registry(
                         sources_out=agent_sources,
                         generated_images_out=self._generated_images_buffer,
+                        search_engine_out=agent_search_engines,
                     ),
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
@@ -5247,7 +5253,14 @@ class NexusApplication:
                 self.output(self._paint(self._wrap_response(response.content), CYAN))
             sources = getattr(response, "sources", ()) or client_search_sources
             if sources:
-                self.output("Sumber:")
+                used_engines = []
+                if getattr(self, "_last_search_engine", None):
+                    used_engines.append(self._last_search_engine)
+                for eng in agent_search_engines:
+                    if eng and eng not in used_engines:
+                        used_engines.append(eng)
+                eng_suffix = f" (via {', '.join(used_engines)})" if used_engines else ""
+                self.output(f"Sumber{eng_suffix}:")
                 for index, (title, uri) in enumerate(sources, 1):
                     self.output(f"  {index}. {title} — {uri}")
         if history_warning:
