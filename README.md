@@ -83,10 +83,10 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
   - Panel **Akses Storage** (daftar file dan pratinjau isi file teks secara read-only).
   - Sinkronisasi penuh antara pilihan **Provider** dan daftar **Model** di sidebar Web UI.
 
-## Status Verifikasi Terbaru (2026-12-16)
+## Status Verifikasi Terbaru (2026-12-17)
 
 - **Rilis:** CYHOEDDUSS-MNEMOS `v2.2.0` (`pyproject.toml` `2.2.0`, tag `v2.2.0`, dan aset `installer.sh` di GitHub Releases).
-- **Suite pengujian lengkap:** **841 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Suite pengujian lengkap:** **859 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.2.0`.
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.
