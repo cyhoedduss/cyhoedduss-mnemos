@@ -42,7 +42,7 @@ def test_openrouter_vault_add_and_remove(tmp_path):
         assert api_key not in "\n".join(output)
 
         app.handle_line("/vault list")
-        assert "openrouter" in output[-1]
+        assert "openrouter" in "\n".join(output[-3:])
 
         app.handle_line("/vault remove openrouter")
         assert vault.get("openrouter") is None

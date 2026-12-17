@@ -28,6 +28,7 @@ class CommandProcessor:
             "delete": 1,
         },
         "search": {"": 0, "status": 0, "off": 0, "engine": 0},
+        "image": {"": 0, "status": 0, "clear": 0},
         "agent": {"": 0, "on": 0, "off": 0, "status": 0},
         "skill": {
             "": 0,
@@ -432,6 +433,8 @@ class CommandProcessor:
                 raise ValidationError(
                     'Gunakan /search, /search status, /search off, atau /search engine.'
                 )
+        elif name == 'image':
+            return Command(name=name, args=args)
         elif name == 'agent':
             if len(args) > 1 or (
                 args and args[0] not in ('on', 'off', 'status')

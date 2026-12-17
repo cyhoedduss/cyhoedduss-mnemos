@@ -3018,6 +3018,64 @@ class NexusApplication:
             edit_message_id=nav_edit_id,
         )
 
+    def _image_command(self, args=()):
+        """Lampirkan gambar lokal untuk permintaan Vision berikutnya."""
+        if not args or (len(args) == 1 and args[0].lower() == "status"):
+            pending = getattr(self, "_pending_images", ()) or ()
+            if pending:
+                mimes = ", ".join(m for m, _ in pending)
+                self._emit(f"Gambar aktif siap dikirim: {len(pending)} file ({mimes}). Ketik /image clear untuk membatalkan.")
+            else:
+                self._emit("Tidak ada gambar aktif. Gunakan: /image <path> [pertanyaan]")
+            return
+
+        if len(args) == 1 and args[0].lower() in ("clear", "off", "batal"):
+            self._pending_images = ()
+            self._emit("Gambar aktif dibatalkan.")
+            return
+
+        raw_path = args[0]
+        prompt = " ".join(args[1:]).strip()
+        from pathlib import Path
+        target = Path(raw_path).expanduser()
+        if not target.is_file():
+            self._emit(f"File gambar tidak ditemukan: {target}")
+            return
+
+        mime_map = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        }
+        mime_type = mime_map.get(target.suffix.lower())
+        if not mime_type:
+            self._emit("Format gambar tidak didukung. Gunakan: .png, .jpg, .jpeg, .webp, atau .gif")
+            return
+
+        max_bytes = 15 * 1024 * 1024
+        try:
+            size = target.stat().st_size
+            if size <= 0:
+                self._emit("File gambar kosong.")
+                return
+            if size > max_bytes:
+                self._emit(f"Ukuran gambar terlalu besar ({size // (1024 * 1024)} MB). Maksimal 15 MB.")
+                return
+            data = target.read_bytes()
+        except OSError as exc:
+            self._emit(f"Gagal membaca gambar: {exc}")
+            return
+
+        b64 = base64.b64encode(data).decode("ascii")
+        self._pending_images = ((mime_type, b64),)
+        if prompt:
+            self._emit(f"Gambar dilampirkan: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
+            self._chat(prompt)
+        else:
+            self._emit(f"Gambar aktif untuk satu pesan berikutnya: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
+
     def _handle_telegram_photo(self, client, ui, chat_id, photos, caption):
         import base64
 
@@ -3544,6 +3602,9 @@ class NexusApplication:
             ("/search status", "Periksa aktivasi Web Search"),
             ("/search off", "Batalkan aktivasi Web Search"),
             ("/search engine", "Pilih mesin pencari web"),
+            ("/image", "Lampirkan gambar lokal (Vision)"),
+            ("/image status", "Periksa gambar aktif"),
+            ("/image clear", "Batalkan gambar aktif"),
             ("/status", "Periksa status aktual"),
             ("/provider list", "Daftar provider tersedia"),
             ("/provider select ID", "Pilih provider"),
@@ -6023,6 +6084,8 @@ class NexusApplication:
             )
         elif command.name == "copy":
             self._copy_last_response()
+        elif command.name == "image":
+            self._image_command(command.args)
         elif command.name == "search":
             if not args:
                 self._search_pending = True
