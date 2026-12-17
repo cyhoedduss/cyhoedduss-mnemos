@@ -429,11 +429,26 @@ class NexusApplication:
                 self.output(self._paint(line, color))
 
     def _app_version_label(self):
+        import re
+        from pathlib import Path
+
+        try:
+            pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+            if pyproject.is_file():
+                m = re.search(
+                    r'(?m)^version\s*=\s*"([^"]+)"',
+                    pyproject.read_text(encoding="utf-8"),
+                )
+                if m:
+                    return f"v{m.group(1)}"
+        except Exception:
+            pass
         try:
             from importlib.metadata import version
+
             return f"v{version('cyhoedduss-mnemos')}"
         except Exception:
-            return "v2.1.2"
+            return "v2.2.0"
 
     def render_header(self):
         self._header_rendered = False
