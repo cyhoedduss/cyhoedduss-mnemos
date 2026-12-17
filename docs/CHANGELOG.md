@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.2.0] - 2026-12-17
+
+### Ditambahkan & Diperbarui
+- **Telegram Bot Overhaul**: formatting Markdown ke HTML aman (dengan dukungan bold lintas baris, blok kode, dan fallback plain text), inline keyboard & `callback_query`, navigasi menu 1 pesan (`editMessageText`), pop-up `/` diringkas menjadi 7 perintah inti (`start`, `new`, `status`, `history_list`, `storage`, `ingat_daftar`, `help`), progressive streaming (`editMessageText`) + auto-refresh indikator `typing`, tombol hapus sesi (`🗑`), serta kirim/terima file storage (`/storage_send` file picker, batas unduhan 5 MB, dan konteks file aktif).
+- **Curses UI & Plain Terminal UI**: tema seragam Amber Gold & Soft Sage, spinner Braille, deskripsi perintah `/` & Tab 2 kolom, riwayat input `Ctrl+P`/`Ctrl+N`, dukungan multi-baris `Alt+Enter`, pembersihan label provider dobel di Telegram, serta redesign header/panel status 2 kolom/pembatas menu/layar Vault di CLI.
+- **Agent & Sinkronisasi Versi**: pengurutan 2 tahap *researcher-before-writer* pada `delegate_tasks`, pembaruan header `/help` menjadi `Daftar Perintah CYHOEDDUSS-MNEMOS:`, pembersihan `
+` literal di ringkasan sesi Telegram, serta `_app_version_label()` yang membaca langsung dari `pyproject.toml`.
+
+### Keamanan
+- Termasuk pengerasan dari `v2.1.2`: perluasan sandbox `_audit` hook (`os.truncate`, `os.utime`, `os.chown`, `os.mkfifo`, `os.mknod`), perbaikan path subfolder pada `save_stream`, serta penulisan atomik `O_NOFOLLOW` (`0o600`) pada scheduler dan skills.
+
 ## 2026-12-16 — v2.1.1: Pengerasan Keamanan Sandbox, SSRF & Scheduler
 
 - Memperbaiki pengecekan `os.open(..., flags)` pada `sys.addaudithook` di `src/cyhoedduss/storage/file_storage.py` agar akses tulis via integer flags ke luar `cyhoedduss-storage` (termasuk `lib/` dan `site-packages`) diblokir dengan `PermissionError`.
