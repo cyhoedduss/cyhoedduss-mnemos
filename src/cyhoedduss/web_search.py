@@ -351,7 +351,17 @@ class DuckDuckGoWebSearchClient:
                     data={"q": cleaned},
                     headers=headers,
                 )
-        except Exception:
+        except httpx.TimeoutException:
+            raise ProviderError(
+                "Pencarian web CYHOEDDUSS melewati batas waktu (timeout)."
+            ) from None
+        except Exception as exc:
+            err_low = str(exc).lower()
+            if any(k in err_low for k in ("certificate verify failed", "hostname mismatch", "ssl")):
+                raise ProviderError(
+                    "Koneksi ke DuckDuckGo diblokir DNS/SSL (sertifikat tidak cocok). "
+                    "Aktifkan Private DNS (mis. one.one.one.one atau dns.google) di perangkat."
+                ) from None
             raise ProviderError("Pencarian web CYHOEDDUSS gagal.") from None
 
         if response.status_code != 200:

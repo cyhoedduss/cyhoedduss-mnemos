@@ -569,6 +569,20 @@ class CursesConversationUI:
             if item.casefold().startswith(prefix)
         ]
 
+    def _handle_resize(self):
+        """Sync terminal dimensions and force a full curses redraw."""
+        if hasattr(curses, "update_lines_cols"):
+            try:
+                curses.update_lines_cols()
+            except curses.error:
+                pass
+        if self.screen is not None:
+            try:
+                self.screen.clear()
+            except curses.error:
+                pass
+        self._draw()
+
     def _draw(self):
         if self.screen is None:
             return
@@ -873,7 +887,7 @@ class CursesConversationUI:
                     break
 
                 if key == curses.KEY_RESIZE:
-                    self._draw()
+                    self._handle_resize()
                     continue
                 if not isinstance(key, str):
                     continue
@@ -920,7 +934,7 @@ class CursesConversationUI:
                 continue
 
             if key == curses.KEY_RESIZE:
-                self._draw()
+                self._handle_resize()
                 continue
 
             if key == "\x1b":
@@ -1140,7 +1154,7 @@ class CursesConversationUI:
                     continue
 
                 if key == curses.KEY_RESIZE:
-                    self._draw()
+                    self._handle_resize()
                     continue
 
                 if key in ("\n", "\r", curses.KEY_ENTER, "\x1b"):
