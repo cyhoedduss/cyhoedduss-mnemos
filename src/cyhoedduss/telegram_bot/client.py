@@ -390,6 +390,49 @@ class TelegramBotClient:
         except httpx.HTTPError as exc:
             raise TelegramBotError("Gagal mengunduh file dari Telegram.") from exc
 
+    async def send_photo(self, chat_id, file_path, *, caption=None):
+        from pathlib import Path as _Path
+
+        path = _Path(file_path)
+        if not path.is_file():
+            raise TelegramBotError(f"Gambar tidak ditemukan: {path.name}")
+        data = {"chat_id": str(int(chat_id))}
+        if caption:
+            data["caption"] = str(caption)[:1024]
+        try:
+            with path.open("rb") as fh:
+                files = {"photo": (path.name, fh)}
+                async with self._build_client(45.0) as client:
+                    response = await client.post(
+                        self._endpoint("sendPhoto"),
+                        data=data,
+                        files=files,
+                    )
+        except httpx.TimeoutException as exc:
+            raise TelegramBotError(
+                "Unggahan foto Telegram melewati batas waktu."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise TelegramBotError(
+                "Gagal mengirim foto ke Telegram."
+            ) from exc
+
+        if response.status_code != 200:
+            raise TelegramBotError(
+                f"Telegram API (sendPhoto) mengembalikan HTTP {response.status_code}."
+            )
+        payload = response.json()
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            desc = (
+                payload.get("description")
+                if isinstance(payload, dict)
+                else "kesalahan tidak diketahui"
+            )
+            raise TelegramBotError(
+                f"Telegram API (sendPhoto) menolak permintaan: {desc}"
+            )
+        return payload.get("result")
+
     async def send_document(self, chat_id, file_path, *, caption=None):
         from pathlib import Path as _Path
 

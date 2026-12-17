@@ -66,6 +66,7 @@ def build_readonly_agent_registry(
     on_tool_call=None,
     subagent_timeout_sec: float = 45.0,
     allow_python_exec: bool = True,
+    generated_images_out: list[str] | None = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -837,5 +838,50 @@ def build_readonly_agent_registry(
                 },
                 handler=_run_storage_python,
             ))
+
+
+    if file_storage is not None:
+        async def _generate_image_tool(args: dict[str, Any]) -> Any:
+            if storage_access_checker is not None and not storage_access_checker():
+                return "Akses storage oleh Agent sedang OFF."
+            prompt = str(args.get("prompt") or "").strip()
+            name_hint = str(args.get("name") or "").strip()
+            if not prompt:
+                return "Parameter 'prompt' wajib diisi."
+            from .image_gen import generate_and_save_image
+
+            result = await generate_and_save_image(
+                prompt,
+                vault=vault,
+                file_storage=file_storage,
+                filename_hint=name_hint,
+            )
+            saved_name = result["name"]
+            if generated_images_out is not None:
+                generated_images_out.append(saved_name)
+            return (
+                f"Gambar berhasil dibuat oleh {result['provider']} dan disimpan "
+                f"ke storage: {saved_name} ({result['size']} B)."
+            )
+
+        registry.register(ToolSpec(
+            name="generate_image",
+            description="Buat gambar baru dari deskripsi teks (menggunakan Cloudflare Workers AI atau fallback gratis AI Horde) dan simpan ke storage/generated/.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "prompt": {
+                        "type": "string",
+                        "description": "Deskripsi detail gambar yang ingin dibuat (sebaiknya bahasa Inggris).",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Nama file singkat opsional (tanpa ekstensi).",
+                    },
+                },
+                "required": ["prompt"],
+            },
+            handler=_generate_image_tool,
+        ))
 
     return registry

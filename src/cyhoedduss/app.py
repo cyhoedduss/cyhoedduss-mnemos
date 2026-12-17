@@ -3153,13 +3153,24 @@ class NexusApplication:
                 reply_markup=reply_markup,
                 edit_message_id=edit_message_id,
             )
-            return
+        else:
+            for idx, reply_chunk in enumerate(chunks):
+                markup = reply_markup if idx == len(chunks) - 1 else None
+                self._send_telegram_text(
+                    client, chat_id, reply_chunk, reply_markup=markup
+                )
 
-        for idx, reply_chunk in enumerate(chunks):
-            markup = reply_markup if idx == len(chunks) - 1 else None
-            self._send_telegram_text(
-                client, chat_id, reply_chunk, reply_markup=markup
-            )
+        gen_buf = getattr(self, "_generated_images_buffer", None)
+        if gen_buf and hasattr(client, "send_photo"):
+            to_send = list(gen_buf)
+            gen_buf.clear()
+            for rel_name in to_send:
+                try:
+                    fp = self.file_storage.resolve_file(rel_name)
+                    asyncio.run(client.send_chat_action(chat_id, "upload_photo"))
+                    asyncio.run(client.send_photo(chat_id, fp, caption=f"🎨 {fp.name}"))
+                except Exception:
+                    pass
 
     def _run_telegram_chat(self, *, client=None, max_polls=None):
         import time
@@ -4410,7 +4421,7 @@ class NexusApplication:
                         await sleep_fn(wait_s)
         raise last_exc
 
-    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True):
+    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None):
         from .agent_tools import build_readonly_agent_registry
 
         return build_readonly_agent_registry(
@@ -4426,6 +4437,7 @@ class NexusApplication:
             storage_access_checker=lambda: bool(self.config.get("storage_agent_access")),
             request_python_exec_fn=self._queue_python_exec,
             allow_python_exec=allow_python_exec,
+            generated_images_out=generated_images_out,
             search_client_factory=self._build_web_search_client,
             on_tool_call=self._record_agent_tool_call,
             delegate_send_fn=(
@@ -4957,9 +4969,14 @@ class NexusApplication:
                 from .agent_loop import AgentLoopRunner
 
                 agent_sources = []
+                if not hasattr(self, '_generated_images_buffer'):
+                    self._generated_images_buffer = []
                 runner = AgentLoopRunner(
                     send_fn=lambda req: self.engine.send(self.selected_provider, req),
-                    registry=self._build_agent_registry(sources_out=agent_sources),
+                    registry=self._build_agent_registry(
+                        sources_out=agent_sources,
+                        generated_images_out=self._generated_images_buffer,
+                    ),
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
                     supports_native_tools=self.selected_provider in {
