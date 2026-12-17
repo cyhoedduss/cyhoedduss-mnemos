@@ -11,7 +11,7 @@ TELEGRAM_MESSAGE_LIMIT = 4000
 _CODE_BLOCK_RE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\n?(.*?)```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
-_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__", re.DOTALL)
 _STRIKE_RE = re.compile(r"~~(.+?)~~")
 _ITALIC_RE = re.compile(r"(?<!\*)\*([^*\n]+?)\*(?!\*)")
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
@@ -124,12 +124,19 @@ class TelegramConversationUI:
             return
 
         cleaned = self._clean(value)
-        if cleaned.lstrip().startswith(self._INTERNAL_PREFIXES):
+        stripped = cleaned.lstrip()
+        if stripped.startswith(self._INTERNAL_PREFIXES):
+            return
+        if re.fullmatch(r"[A-Za-z0-9_-]{2,32}\s*>\s*", stripped):
             return
 
         with self._lock:
             if not self._closed:
-                self._messages.append(cleaned)
+                cleaned = re.sub(r"^[A-Za-z0-9_-]{2,32}\s*>\s*\n?", "", cleaned)
+                cleaned = re.sub(r"\[File aktif di storage:[^\]]+\]\s*", "", cleaned)
+                cleaned = cleaned.replace("\\nassistant:", " · ").replace("\\nuser:", " · ").replace("\\n", " ")
+                if cleaned.strip():
+                    self._messages.append(cleaned)
 
     def begin_stream(self, prefix=""):
         del prefix
@@ -148,6 +155,13 @@ class TelegramConversationUI:
             if self._closed or not self._streaming:
                 return
             self._stream_chunks.append(self._clean(chunk))
+
+    def peek_stream(self):
+        """Return current streamed text without clearing the buffer."""
+        with self._lock:
+            if not self._stream_chunks:
+                return ""
+            return "".join(self._stream_chunks).strip()
 
     def finish_stream(self):
         with self._lock:

@@ -2608,6 +2608,34 @@ class NexusApplication:
                     self._conversation_active = False
 
     @staticmethod
+    def _deliver_telegram_menu(
+        client, chat_id, text, *, reply_markup=None, edit_message_id=None
+    ):
+        if edit_message_id is not None and hasattr(client, "edit_message_text"):
+            try:
+                asyncio.run(
+                    client.edit_message_text(
+                        chat_id,
+                        edit_message_id,
+                        text,
+                        reply_markup=reply_markup,
+                        parse_mode="HTML",
+                    )
+                )
+                return
+            except Exception:
+                pass
+        if reply_markup is None:
+            asyncio.run(client.send_message(chat_id, text))
+            return
+        try:
+            asyncio.run(
+                client.send_message(chat_id, text, reply_markup=reply_markup)
+            )
+        except TypeError:
+            asyncio.run(client.send_message(chat_id, text))
+
+    @staticmethod
     def _send_telegram_text(client, chat_id, text, *, reply_markup=None):
         if reply_markup is None:
             asyncio.run(client.send_message(chat_id, text))
@@ -2639,7 +2667,11 @@ class NexusApplication:
             ids = re.findall(r"(?m)^\s*\[?(\d+)\]?[.)\s]", str(reply_text or ""))
             return build_memory_pending_keyboard(ids) or build_back_menu_keyboard()
         if cmd == "/history list":
-            ids = re.findall(r"(?m)^\s*(\d+)[.)]\s+", str(reply_text or ""))
+            matches = re.findall(
+                r"(?m)^\s*(?:\[(\d+)\]|(\d+)[.)])\s+",
+                str(reply_text or ""),
+            )
+            ids = [a or b for a, b in matches]
             return build_history_keyboard(ids) or build_back_menu_keyboard()
         if cmd == "/provider list":
             registry = getattr(self, "registry", None)
@@ -2662,6 +2694,24 @@ class NexusApplication:
             )
             return (
                 build_selection_keyboard(models, "/model_select", columns=1)
+                or build_back_menu_keyboard()
+            )
+        if cmd == "/storage list":
+            items = []
+            try:
+                for entry in self.file_storage.list_files():
+                    name = entry.get("name") or ""
+                    if name:
+                        items.append(name)
+            except Exception:
+                pass
+            if not items:
+                items = re.findall(
+                    r"(?m)^\s*\d+[.)]\s+([^\s(]+)",
+                    str(reply_text or ""),
+                )
+            return (
+                build_selection_keyboard(items, "/storage_send", limit=8, columns=1)
                 or build_back_menu_keyboard()
             )
         return None
@@ -2694,9 +2744,15 @@ class NexusApplication:
             chat = message.get("chat") or {}
             sender_id = sender.get("id")
             chat_id = chat.get("id")
-            text = message.get("text")
             if sender_id != allowed_user_id or chat_id is None:
                 return
+            document = message.get("document")
+            if isinstance(document, dict) and document.get("file_id"):
+                self._handle_telegram_document(
+                    client, ui, chat_id, document, message.get("caption")
+                )
+                return
+            text = message.get("text")
             if not isinstance(text, str) or not text.strip():
                 return
             cleaned = text.strip()
@@ -2713,11 +2769,17 @@ class NexusApplication:
                 f"Agent: `{'ON' if agent_on else 'OFF'}`\n\n"
                 f"Pilih tombol cepat di bawah atau langsung kirim pesan."
             )
-            self._send_telegram_text(
+            edit_mid = (
+                source_message.get("message_id")
+                if isinstance(source_message, dict)
+                else None
+            )
+            self._deliver_telegram_menu(
                 client,
                 chat_id,
                 welcome,
                 reply_markup=build_main_menu_keyboard(),
+                edit_message_id=edit_mid,
             )
             return
 
@@ -2741,7 +2803,7 @@ class NexusApplication:
             and source_message.get("message_id") is not None
             and hasattr(client, "edit_message_reply_markup")
             and str(command_line or "").startswith(
-                ("/ingat setujui ", "/ingat tolak ")
+                ("/ingat setujui ", "/ingat tolak ", "/history delete ")
             )
         ):
             asyncio.run(
@@ -2752,18 +2814,278 @@ class NexusApplication:
                 )
             )
 
+        if lowered.startswith("/storage_send"):
+            parts = cleaned.split(maxsplit=2)
+            target = parts[1].strip() if len(parts) > 1 else ""
+            extra_caption = parts[2].strip() if len(parts) > 2 else ""
+            if not target:
+                from .telegram_bot.client import (
+                    build_back_menu_keyboard,
+                    build_selection_keyboard,
+                )
+
+                names = []
+                try:
+                    names = [
+                        e.get("name")
+                        for e in self.file_storage.list_files()
+                        if e.get("name")
+                    ]
+                except Exception:
+                    pass
+                markup = (
+                    build_selection_keyboard(
+                        names, "/storage_send", limit=8, columns=1
+                    )
+                    or build_back_menu_keyboard()
+                )
+                msg = (
+                    "Pilih file storage yang ingin dikirim:"
+                    if names
+                    else "Storage masih kosong."
+                )
+                edit_mid = (
+                    source_message.get("message_id")
+                    if isinstance(source_message, dict)
+                    else None
+                )
+                self._deliver_telegram_menu(
+                    client,
+                    chat_id,
+                    msg,
+                    reply_markup=markup,
+                    edit_message_id=edit_mid,
+                )
+                return
+            self._handle_telegram_send_storage(
+                client, chat_id, target, caption=extra_caption or None
+            )
+            return
+
+        if lowered == "/new":
+            self._last_telegram_file = None
+
+        is_chat = not str(command_line or "").lstrip().startswith("/")
+        effective_command = command_line
+        last_file = getattr(self, "_last_telegram_file", None)
+        if is_chat and last_file and last_file not in str(command_line):
+            effective_command = (
+                f"[File aktif di storage: `{last_file}`. Gunakan file ini jika pertanyaan pengguna merujuk pada file/isinya.]\n"
+                f"{command_line}"
+            )
+            self._last_telegram_file = None
+
+        nav_edit_id = None
+        if (
+            isinstance(source_message, dict)
+            and source_message.get("message_id") is not None
+            and not is_chat
+            and str(command_line or "").strip().lower().startswith((
+                "/status", "/provider", "/model", "/history list",
+                "/history show ", "/history delete ", "/storage list",
+                "/ingat daftar", "/ingat setujui ", "/ingat tolak ",
+                "/agent", "/help",
+            ))
+        ):
+            nav_edit_id = source_message.get("message_id")
+
+        self._run_telegram_command_with_progress(
+            client,
+            ui,
+            chat_id,
+            effective_command,
+            is_chat=is_chat,
+            edit_message_id=nav_edit_id,
+        )
+
+    def _handle_telegram_document(self, client, ui, chat_id, document, caption):
+        import io
+        from pathlib import PurePosixPath
+
+        file_id = document.get("file_id")
+        raw_name = str(document.get("file_name") or "lampiran.bin").strip()
+        file_name = PurePosixPath(raw_name.replace("\\", "/")).name or "lampiran.bin"
+        file_size = document.get("file_size") or 0
+        if file_size and int(file_size) > 5 * 1024 * 1024:
+            self._send_telegram_text(
+                client, chat_id, "Ukuran file melebihi batas maksimal 5 MB."
+            )
+            return
+        if not hasattr(client, "get_file") or not hasattr(client, "download_file"):
+            self._send_telegram_text(
+                client, chat_id, "Klien Telegram ini belum mendukung unduh dokumen."
+            )
+            return
+
         asyncio.run(client.send_chat_action(chat_id, "typing"))
         try:
-            self.handle_line(command_line)
-        except (CyhoeddussError, ValueError) as exc:
+            info = asyncio.run(client.get_file(file_id))
+            remote_path = info.get("file_path")
+            data = asyncio.run(client.download_file(remote_path))
+            saved = self.file_storage.save_stream(
+                file_name,
+                io.BytesIO(data),
+                content_length=len(data),
+            )
+            saved_name = saved.get("name") or file_name
+            size_kb = max(1, round(len(data) / 1024))
+            self._last_telegram_file = saved_name
+            self._send_telegram_text(
+                client,
+                chat_id,
+                f"✅ File disimpan: `{saved_name}` ({size_kb} KB)\nFile ini aktif — kamu bisa langsung tanya, ringkas, edit, atau terjemahkan isinya.",
+            )
+        except (CyhoeddussError, OSError, ValueError) as exc:
+            self._send_telegram_text(client, chat_id, f"Gagal menyimpan file: {exc}")
+            return
+
+        caption_text = str(caption or "").strip()
+        if caption_text:
+            prompt = (
+                f"Saya baru mengunggah file `{saved_name}` ke storage. "
+                f"{caption_text}"
+            )
+            self._run_telegram_command_with_progress(
+                client, ui, chat_id, prompt, is_chat=True
+            )
+
+    def _handle_telegram_send_storage(
+        self, client, chat_id, target, *, caption=None
+    ):
+        if not hasattr(client, "send_document"):
+            self._send_telegram_text(
+                client, chat_id, "Klien Telegram ini belum mendukung kirim dokumen."
+            )
+            return
+        try:
+            file_path = self.file_storage.resolve_file(target)
+            asyncio.run(client.send_chat_action(chat_id, "upload_document"))
+            doc_caption = caption if caption else f"📎 {file_path.name}"
+            self._last_telegram_file = file_path.name
+            asyncio.run(
+                client.send_document(
+                    chat_id,
+                    file_path,
+                    caption=doc_caption,
+                )
+            )
+        except (CyhoeddussError, OSError, ValueError) as exc:
+            self._send_telegram_text(client, chat_id, f"Gagal mengirim file: {exc}")
+
+    def _run_telegram_command_with_progress(
+        self,
+        client,
+        ui,
+        chat_id,
+        command_line,
+        *,
+        is_chat=False,
+        edit_message_id=None,
+    ):
+        import threading
+        import time
+
+        asyncio.run(client.send_chat_action(chat_id, "typing"))
+        can_stream = hasattr(client, "edit_message_text") and hasattr(ui, "peek_stream")
+        header = f"▎ {self.selected_provider}\n\n" if (is_chat and self.selected_provider) else ""
+
+        done = threading.Event()
+        err_holder = []
+
+        def _worker():
+            try:
+                self.handle_line(command_line)
+            except (CyhoeddussError, ValueError) as exc:
+                err_holder.append(exc)
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+
+        live_message_id = None
+        last_sent_text = ""
+        last_typing = time.monotonic()
+        last_edit = 0.0
+
+        while not done.wait(timeout=0.35):
+            now = time.monotonic()
+            if now - last_typing >= 4.0:
+                asyncio.run(client.send_chat_action(chat_id, "typing"))
+                last_typing = now
+            if can_stream and now - last_edit >= 1.1:
+                partial = ui.peek_stream()
+                if partial and partial != last_sent_text:
+                    preview = f"{header}{partial[:3900]}"
+                    try:
+                        if live_message_id is None:
+                            sent = asyncio.run(
+                                client.send_message(chat_id, preview, parse_mode="HTML")
+                            )
+                            if sent and isinstance(sent[0], dict):
+                                live_message_id = sent[0].get("message_id")
+                        else:
+                            asyncio.run(
+                                client.edit_message_text(
+                                    chat_id, live_message_id, preview, parse_mode="HTML"
+                                )
+                            )
+                        last_sent_text = partial
+                    except Exception:
+                        pass
+                    last_edit = now
+
+        thread.join(timeout=1.0)
+        for exc in err_holder:
             ui.write(f"Error: {exc}")
 
         chunks = ui.drain_messages()
         if not chunks:
             return
+        if is_chat and header and not chunks[0].startswith("Error:"):
+            chunks[0] = f"{header}{chunks[0]}"
+            if len(chunks[0]) > 4000:
+                from .telegram_bot.conversation_ui import split_telegram_message
+
+                chunks = split_telegram_message("\n\n".join(chunks))
+
         reply_markup = self._build_telegram_reply_markup(
             command_line, "\n".join(chunks)
         )
+
+        if live_message_id is not None and can_stream:
+            first_markup = reply_markup if len(chunks) == 1 else None
+            try:
+                asyncio.run(
+                    client.edit_message_text(
+                        chat_id,
+                        live_message_id,
+                        chunks[0],
+                        reply_markup=first_markup,
+                        parse_mode="HTML",
+                    )
+                )
+            except Exception:
+                self._send_telegram_text(
+                    client, chat_id, chunks[0], reply_markup=first_markup
+                )
+            for idx, reply_chunk in enumerate(chunks[1:], start=1):
+                markup = reply_markup if idx == len(chunks) - 1 else None
+                self._send_telegram_text(
+                    client, chat_id, reply_chunk, reply_markup=markup
+                )
+            return
+
+        if edit_message_id is not None and len(chunks) == 1:
+            self._deliver_telegram_menu(
+                client,
+                chat_id,
+                chunks[0],
+                reply_markup=reply_markup,
+                edit_message_id=edit_message_id,
+            )
+            return
+
         for idx, reply_chunk in enumerate(chunks):
             markup = reply_markup if idx == len(chunks) - 1 else None
             self._send_telegram_text(
@@ -3208,7 +3530,7 @@ class NexusApplication:
     def _help(self):
         import shutil
 
-        self.output("Perintah NEXUS Testing:")
+        self.output("Daftar Perintah CYHOEDDUSS-MNEMOS:")
         entries = list(self._help_entries())
         if getattr(self, "_conversation_active", False):
             entries.extend((

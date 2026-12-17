@@ -684,7 +684,7 @@ def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
     app.run()
     rendered = "\n".join(output)
 
-    assert "Perintah NEXUS Testing:" in rendered
+    assert "Daftar Perintah CYHOEDDUSS-MNEMOS:" in rendered
     assert "Status NEXUS:" in rendered
     assert "Provider terdaftar" in rendered
     assert app.running is False
@@ -1267,7 +1267,7 @@ def test_noninteractive_help_menu_keeps_text_help(tmp_path):
     app._help_menu()
 
     rendered = "\n".join(output)
-    assert "Perintah NEXUS Testing:" in rendered
+    assert "Daftar Perintah CYHOEDDUSS-MNEMOS:" in rendered
 
 
 

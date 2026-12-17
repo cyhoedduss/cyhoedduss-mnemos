@@ -13,25 +13,12 @@ _TOKEN_PATTERN = re.compile(r"^\d{5,20}:[A-Za-z0-9_-]{20,128}$")
 
 DEFAULT_TELEGRAM_COMMANDS = (
     ("start", "Menu utama & status bot"),
-    ("status", "Status koneksi, provider & model aktif"),
     ("new", "Mulai sesi percakapan baru"),
-    ("provider", "Daftar & pilih provider AI"),
-    ("model", "Daftar & pilih model AI"),
-    ("agent", "Status & kontrol mode Agent"),
-    ("search_status", "Status fitur Web Search"),
-    ("history_list", "Daftar sesi tersimpan"),
-    ("history_continue", "Lanjutkan sesi (/history_continue <no>)"),
-    ("ingat", "Simpan ingatan baru (/ingat <teks>)"),
+    ("status", "Status koneksi, provider & model"),
+    ("history_list", "Daftar & kelola riwayat sesi"),
+    ("storage", "Daftar & kirim file storage"),
     ("ingat_daftar", "Lihat kandidat ingatan tertunda"),
-    ("ingat_setujui", "Setujui kandidat (/ingat_setujui <id>)"),
-    ("ingat_tolak", "Tolak kandidat (/ingat_tolak <id>)"),
-    ("project", "Daftar & kelola project aktif"),
-    ("skill", "Daftar skill yang tersedia"),
-    ("schedule", "Daftar jadwal otomatis"),
-    ("storage", "Daftar file di storage"),
-    ("vault", "Status Vault & API key"),
-    ("compact", "Ringkas konteks percakapan"),
-    ("help", "Tampilkan semua daftar perintah"),
+    ("help", "Bantuan & semua perintah"),
 )
 
 _EXACT_COMMAND_MAP = {
@@ -319,6 +306,138 @@ class TelegramBotClient:
         except TelegramBotError:
             pass
 
+    async def edit_message_text(
+        self, chat_id, message_id, text, *, reply_markup=None, parse_mode="HTML"
+    ):
+        value = str(text or "").strip()
+        if not value:
+            return None
+        if len(value) > 4000:
+            value = value[:3997] + "..."
+
+        if parse_mode == "HTML":
+            payload = {
+                "chat_id": int(chat_id),
+                "message_id": int(message_id),
+                "text": markdown_to_telegram_html(value),
+                "parse_mode": "HTML",
+            }
+            if reply_markup is not None:
+                payload["reply_markup"] = reply_markup
+            try:
+                return await self._call(
+                    "editMessageText",
+                    payload=payload,
+                    timeout=15.0,
+                )
+            except TelegramBotError as exc:
+                low = str(exc).lower()
+                if "not modified" in low:
+                    return None
+                if "parse" not in low and "entit" not in low:
+                    raise
+
+        fallback_payload = {
+            "chat_id": int(chat_id),
+            "message_id": int(message_id),
+            "text": value,
+        }
+        if reply_markup is not None:
+            fallback_payload["reply_markup"] = reply_markup
+        try:
+            return await self._call(
+                "editMessageText",
+                payload=fallback_payload,
+                timeout=15.0,
+            )
+        except TelegramBotError as exc:
+            if "not modified" in str(exc).lower():
+                return None
+            raise
+
+    async def get_file(self, file_id):
+        result = await self._call(
+            "getFile",
+            payload={"file_id": str(file_id)},
+            timeout=15.0,
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def download_file(self, file_path, *, max_bytes=5 * 1024 * 1024):
+        rel = str(file_path or "").strip().lstrip("/")
+        if not rel or ".." in rel.split("/"):
+            raise TelegramBotError("Path file Telegram tidak valid.")
+        url = f"{self.BASE_URL}/file/bot{self._token}/{rel}"
+        try:
+            async with self._build_client(30.0) as client:
+                async with client.stream("GET", url) as response:
+                    if response.status_code != 200:
+                        raise TelegramBotError(
+                            f"Gagal mengunduh file Telegram (HTTP {response.status_code})."
+                        )
+                    buf = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            raise TelegramBotError(
+                                "Ukuran file melebihi batas unduhan 5 MB."
+                            )
+                    return bytes(buf)
+        except httpx.TimeoutException as exc:
+            raise TelegramBotError(
+                "Unduhan file Telegram melewati batas waktu."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise TelegramBotError("Gagal mengunduh file dari Telegram.") from exc
+
+    async def send_document(self, chat_id, file_path, *, caption=None):
+        from pathlib import Path as _Path
+
+        path = _Path(file_path)
+        if not path.is_file():
+            raise TelegramBotError(f"File tidak ditemukan: {path.name}")
+        data = {"chat_id": str(int(chat_id))}
+        if caption:
+            data["caption"] = str(caption)[:1024]
+        try:
+            with path.open("rb") as fh:
+                files = {"document": (path.name, fh)}
+                async with self._build_client(45.0) as client:
+                    response = await client.post(
+                        self._endpoint("sendDocument"),
+                        data=data,
+                        files=files,
+                    )
+        except httpx.TimeoutException as exc:
+            raise TelegramBotError(
+                "Unggahan dokumen Telegram melewati batas waktu."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise TelegramBotError(
+                "Gagal mengirim dokumen ke Telegram."
+            ) from exc
+
+        if response.status_code != 200:
+            raise TelegramBotError(
+                f"Telegram API (sendDocument) mengembalikan HTTP {response.status_code}."
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise TelegramBotError(
+                "Respons Telegram API (sendDocument) bukan JSON yang valid."
+            ) from exc
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            desc = (
+                payload.get("description")
+                if isinstance(payload, dict)
+                else "kesalahan tidak diketahui"
+            )
+            raise TelegramBotError(
+                f"Telegram API (sendDocument) menolak permintaan: {desc}"
+            )
+        return payload.get("result")
+
     async def edit_message_reply_markup(
         self, chat_id, message_id, *, reply_markup=None
     ):
@@ -441,6 +560,7 @@ def build_history_keyboard(item_ids, *, limit=5):
         rows.append([
             {"text": f"▶️ Lanjut #{sid}", "callback_data": f"cmd:/history_continue {sid}"[:64]},
             {"text": f"👁 Lihat #{sid}", "callback_data": f"cmd:/history_show {sid}"[:64]},
+            {"text": f"🗑 #{sid}", "callback_data": f"cmd:/history_delete {sid}"[:64]},
         ])
     if not rows:
         return None

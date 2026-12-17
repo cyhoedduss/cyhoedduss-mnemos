@@ -38,25 +38,15 @@ def test_markdown_to_telegram_html_formats_and_escapes():
 
 def test_default_telegram_commands_covers_core_features():
     names = {name for name, _ in DEFAULT_TELEGRAM_COMMANDS}
-    for expected in (
+    assert names == {
         "start",
-        "status",
         "new",
-        "provider",
-        "model",
-        "agent",
+        "status",
         "history_list",
-        "ingat",
-        "ingat_daftar",
-        "project",
-        "skill",
-        "schedule",
         "storage",
-        "vault",
+        "ingat_daftar",
         "help",
-    ):
-        assert expected in names
-
+    }
 
 def test_inline_keyboard_builders():
     main_kb = build_main_menu_keyboard()
@@ -69,6 +59,7 @@ def test_inline_keyboard_builders():
 
     hist_kb = build_history_keyboard([3])
     assert hist_kb["inline_keyboard"][0][0]["callback_data"] == "cmd:/history_continue 3"
+    assert hist_kb["inline_keyboard"][0][2]["callback_data"] == "cmd:/history_delete 3"
 
     sel_kb = build_selection_keyboard(["gemini", "groq"], "/provider_select")
     assert sel_kb["inline_keyboard"][0][0]["callback_data"] == "cmd:/provider_select gemini"
@@ -103,3 +94,40 @@ def test_send_message_html_with_plain_fallback_and_callback_updates():
     assert calls[2][1].get("parse_mode") is None
     assert calls[2][1]["text"] == "Halo **Partner**"
     assert "reply_markup" in calls[2][1]
+
+
+def test_peek_stream_and_edit_message_text_and_download_guard():
+    from cyhoedduss.telegram_bot import TelegramBotError, TelegramConversationUI
+    import pytest
+
+    ui = TelegramConversationUI()
+    ui.begin_stream()
+    ui.write_stream("Halo ")
+    assert ui.peek_stream() == "Halo"
+    ui.write_stream("dunia")
+    assert ui.peek_stream() == "Halo dunia"
+    assert ui.drain_messages() == ["Halo dunia"]
+    assert ui.peek_stream() == ""
+
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content.decode("utf-8"))
+        calls.append((request.url.path, body))
+        if request.url.path.endswith("/editMessageText") and body.get("parse_mode") == "HTML":
+            return httpx.Response(
+                200,
+                json={"ok": False, "description": "Bad Request: can't parse entities"},
+            )
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 7}})
+
+    client = TelegramBotClient(
+        "123456:abcdefghijklmnopqrstuvwxyz12345",
+        transport=httpx.MockTransport(handler),
+    )
+    asyncio.run(client.edit_message_text(1, 7, "**Hai**"))
+    assert calls[0][1]["parse_mode"] == "HTML"
+    assert calls[1][1].get("parse_mode") is None
+
+    with pytest.raises(TelegramBotError):
+        asyncio.run(client.download_file("../secret.txt"))
