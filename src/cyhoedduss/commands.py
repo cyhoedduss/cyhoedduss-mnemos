@@ -418,11 +418,19 @@ class CommandProcessor:
         specification = self.COMMANDS[name]
 
         if name == 'search':
-            if len(args) > 1 or (
+            if args and args[0] == 'engine':
+                if len(args) > 2 or (
+                    len(args) == 2
+                    and args[1].lower() not in ('auto', 'duckduckgo', 'tavily', 'brave', 'serper')
+                ):
+                    raise ValidationError(
+                        'Gunakan /search engine [auto|duckduckgo|tavily|brave|serper].'
+                    )
+            elif len(args) > 1 or (
                 args and args[0] not in ('status', 'off')
             ):
                 raise ValidationError(
-                    'Gunakan /search, /search status, atau /search off.'
+                    'Gunakan /search, /search status, /search off, atau /search engine.'
                 )
         elif name == 'agent':
             if len(args) > 1 or (

@@ -396,3 +396,326 @@ class DuckDuckGoWebSearchClient:
         context_text = format_search_context(cleaned, results)
         sources = tuple((item.title, item.url) for item in results)
         return context_text, sources
+
+
+SUPPORTED_SEARCH_ENGINES = ("auto", "duckduckgo", "tavily", "brave", "serper")
+TAVILY_SEARCH_URL = "https://api.tavily.com/search"
+BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
+SERPER_SEARCH_URL = "https://google.serper.dev/search"
+
+
+class TavilyWebSearchClient:
+    """HTTPS client for Tavily Search API (AI-agent-optimized results)."""
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout: float = 15.0,
+        max_results: int = MAX_RESULTS,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        self.api_key = str(api_key or "").strip()
+        self.timeout = float(timeout)
+        self.max_results = max_results
+        self._httpx_transport = httpx_transport
+
+    async def search(self, query: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        cleaned = re.sub(r"\s+", " ", (query or "").strip())
+        if not cleaned:
+            raise ProviderError("Query pencarian web tidak boleh kosong.")
+        if not self.api_key:
+            raise ProviderError("API key Tavily belum diatur di Vault.")
+
+        payload = {
+            "api_key": self.api_key,
+            "query": cleaned,
+            "max_results": self.max_results,
+            "include_answer": False,
+        }
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                response = await client.post(TAVILY_SEARCH_URL, json=payload)
+        except httpx.TimeoutException:
+            raise ProviderError("Pencarian Tavily melewati batas waktu.") from None
+        except Exception:
+            raise ProviderError("Pencarian Tavily gagal terhubung.") from None
+
+        if response.status_code != 200:
+            raise ProviderError(
+                f"Tavily Search mengembalikan status HTTP {response.status_code}."
+            )
+
+        data = response.json()
+        raw_items = data.get("results") if isinstance(data, dict) else None
+        results = []
+        for item in (raw_items or [])[: self.max_results]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            if not url:
+                continue
+            results.append(
+                WebSearchResult(
+                    title=str(item.get("title") or url).strip(),
+                    url=url,
+                    snippet=str(item.get("content") or "").strip(),
+                )
+            )
+        context_text = format_search_context(cleaned, results)
+        sources = tuple((item.title, item.url) for item in results)
+        return context_text, sources
+
+
+class BraveWebSearchClient:
+    """HTTPS client for Brave Search API."""
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout: float = 15.0,
+        max_results: int = MAX_RESULTS,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        self.api_key = str(api_key or "").strip()
+        self.timeout = float(timeout)
+        self.max_results = max_results
+        self._httpx_transport = httpx_transport
+
+    async def search(self, query: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        cleaned = re.sub(r"\s+", " ", (query or "").strip())
+        if not cleaned:
+            raise ProviderError("Query pencarian web tidak boleh kosong.")
+        if not self.api_key:
+            raise ProviderError("API key Brave Search belum diatur di Vault.")
+
+        headers = {
+            "Accept": "application/json",
+            "X-Subscription-Token": self.api_key,
+        }
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                response = await client.get(
+                    BRAVE_SEARCH_URL,
+                    params={"q": cleaned, "count": self.max_results},
+                    headers=headers,
+                )
+        except httpx.TimeoutException:
+            raise ProviderError("Pencarian Brave melewati batas waktu.") from None
+        except Exception:
+            raise ProviderError("Pencarian Brave gagal terhubung.") from None
+
+        if response.status_code != 200:
+            raise ProviderError(
+                f"Brave Search mengembalikan status HTTP {response.status_code}."
+            )
+
+        data = response.json()
+        web_items = (
+            data.get("web", {}).get("results")
+            if isinstance(data, dict) and isinstance(data.get("web"), dict)
+            else None
+        )
+        results = []
+        for item in (web_items or [])[: self.max_results]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            if not url:
+                continue
+            results.append(
+                WebSearchResult(
+                    title=str(item.get("title") or url).strip(),
+                    url=url,
+                    snippet=str(item.get("description") or "").strip(),
+                )
+            )
+        context_text = format_search_context(cleaned, results)
+        sources = tuple((item.title, item.url) for item in results)
+        return context_text, sources
+
+
+class SerperWebSearchClient:
+    """HTTPS client for Serper.dev (Google Search JSON API)."""
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout: float = 15.0,
+        max_results: int = MAX_RESULTS,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        self.api_key = str(api_key or "").strip()
+        self.timeout = float(timeout)
+        self.max_results = max_results
+        self._httpx_transport = httpx_transport
+
+    async def search(self, query: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        cleaned = re.sub(r"\s+", " ", (query or "").strip())
+        if not cleaned:
+            raise ProviderError("Query pencarian web tidak boleh kosong.")
+        if not self.api_key:
+            raise ProviderError("API key Serper belum diatur di Vault.")
+
+        headers = {
+            "X-API-KEY": self.api_key,
+            "Content-Type": "application/json",
+        }
+        payload = {"q": cleaned, "num": self.max_results}
+        try:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                response = await client.post(
+                    SERPER_SEARCH_URL,
+                    json=payload,
+                    headers=headers,
+                )
+        except httpx.TimeoutException:
+            raise ProviderError("Pencarian Serper melewati batas waktu.") from None
+        except Exception:
+            raise ProviderError("Pencarian Serper gagal terhubung.") from None
+
+        if response.status_code != 200:
+            raise ProviderError(
+                f"Serper Search mengembalikan status HTTP {response.status_code}."
+            )
+
+        data = response.json()
+        organic = data.get("organic") if isinstance(data, dict) else None
+        results = []
+        for item in (organic or [])[: self.max_results]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("link") or "").strip()
+            if not url:
+                continue
+            results.append(
+                WebSearchResult(
+                    title=str(item.get("title") or url).strip(),
+                    url=url,
+                    snippet=str(item.get("snippet") or "").strip(),
+                )
+            )
+        context_text = format_search_context(cleaned, results)
+        sources = tuple((item.title, item.url) for item in results)
+        return context_text, sources
+
+
+class MultiWebSearchClient:
+    """Try the preferred search engine first, then fall back cleanly."""
+
+    def __init__(
+        self,
+        *,
+        primary: str = "auto",
+        api_keys: dict[str, str] | None = None,
+        timeout: float = 15.0,
+        max_results: int = MAX_RESULTS,
+        max_fetched_pages: int = MAX_FETCHED_PAGES,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+        clients: dict[str, object] | None = None,
+    ):
+        norm = str(primary or "auto").strip().lower()
+        self.primary = norm if norm in SUPPORTED_SEARCH_ENGINES else "auto"
+        self.api_keys = {
+            str(k).lower(): str(v).strip()
+            for k, v in (api_keys or {}).items()
+            if str(v or "").strip()
+        }
+        self.timeout = float(timeout)
+        self.max_results = max_results
+        self.max_fetched_pages = max_fetched_pages
+        self._httpx_transport = httpx_transport
+        self._clients = dict(clients or {})
+        self.last_engine: str | None = None
+        self._page_reader = self._clients.get("duckduckgo") or DuckDuckGoWebSearchClient(
+            timeout=self.timeout,
+            max_results=self.max_results,
+            max_fetched_pages=self.max_fetched_pages,
+            httpx_transport=self._httpx_transport,
+        )
+
+    def _build_engine_client(self, engine: str):
+        if engine in self._clients:
+            return self._clients[engine]
+        if engine == "duckduckgo":
+            return self._page_reader
+        key = self.api_keys.get(engine, "")
+        if not key:
+            return None
+        if engine == "tavily":
+            return TavilyWebSearchClient(
+                key,
+                timeout=self.timeout,
+                max_results=self.max_results,
+                httpx_transport=self._httpx_transport,
+            )
+        if engine == "brave":
+            return BraveWebSearchClient(
+                key,
+                timeout=self.timeout,
+                max_results=self.max_results,
+                httpx_transport=self._httpx_transport,
+            )
+        if engine == "serper":
+            return SerperWebSearchClient(
+                key,
+                timeout=self.timeout,
+                max_results=self.max_results,
+                httpx_transport=self._httpx_transport,
+            )
+        return None
+
+    def engine_order(self) -> list[str]:
+        all_order = ["duckduckgo", "tavily", "brave", "serper"]
+        if self.primary == "auto":
+            ordered = all_order
+        else:
+            ordered = [self.primary] + [e for e in all_order if e != self.primary]
+        return [
+            eng
+            for eng in ordered
+            if eng == "duckduckgo" or eng in self._clients or self.api_keys.get(eng)
+        ]
+
+    async def fetch_page(self, url: str) -> tuple[str, str]:
+        return await self._page_reader.fetch_page(url)
+
+    async def search(self, query: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        order = self.engine_order()
+        errors = []
+        for eng in order:
+            client = self._build_engine_client(eng)
+            if client is None:
+                continue
+            try:
+                context, sources = await client.search(query)
+                if sources or context:
+                    self.last_engine = eng
+                    return context, sources
+            except Exception as exc:
+                errors.append(f"{eng}: {exc}")
+        if errors:
+            raise ProviderError(
+                "Semua mesin pencari gagal (" + " | ".join(errors) + ")."
+            )
+        raise ProviderError("Tidak ada mesin pencari yang tersedia.")

@@ -4222,10 +4222,23 @@ class NexusApplication:
 
         raise ValidationError("Operasi Vault tidak dikenal.")
 
-    def _perform_client_web_search(self, query):
-        from .web_search import DuckDuckGoWebSearchClient
+    def _build_web_search_client(self):
+        from .web_search import MultiWebSearchClient
 
-        client = DuckDuckGoWebSearchClient()
+        primary = str(self.config.get("web_search_engine") or "auto").lower()
+        api_keys = {}
+        if getattr(self.vault, "is_unlocked", False):
+            for key_name in ("tavily", "brave", "serper"):
+                try:
+                    val = self.vault.get(key_name)
+                    if val:
+                        api_keys[key_name] = val
+                except Exception:
+                    pass
+        return MultiWebSearchClient(primary=primary, api_keys=api_keys)
+
+    def _perform_client_web_search(self, query):
+        client = self._build_web_search_client()
         return asyncio.run(client.search(query))
 
     def _queue_python_exec(self, item):
@@ -4363,9 +4376,10 @@ class NexusApplication:
             storage_access_checker=lambda: bool(self.config.get("storage_agent_access")),
             request_python_exec_fn=self._queue_python_exec,
             allow_python_exec=allow_python_exec,
+            search_client_factory=self._build_web_search_client,
             on_tool_call=self._record_agent_tool_call,
             delegate_send_fn=(
-                (lambda req: self.engine.send(self.selected_provider, req))
+                (lambda req: self._send_with_resilience(self.selected_provider, req))
                 if self.selected_provider and self.selected_provider != "deepseek_web"
                 else None
             ),

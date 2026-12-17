@@ -22,10 +22,12 @@ DEFAULTS = {
     "agent_deep_mode": False,
     "smart_memory_providers": [],
     "storage_agent_access": False,
+    "web_search_engine": "auto",
 }
 
 ALLOWED_KEYS = set(DEFAULTS)
 ALLOWED_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR"}
+ALLOWED_SEARCH_ENGINES = {"auto", "duckduckgo", "tavily", "brave", "serper"}
 MAX_CONFIG_SIZE = 256 * 1024
 
 
@@ -200,6 +202,11 @@ class ConfigManager:
         result["smart_memory_providers"] = list(dict.fromkeys(
             item.strip().lower() for item in providers_mem
         ))
+
+        engine = result["web_search_engine"]
+        if not isinstance(engine, str) or engine.strip().lower() not in ALLOWED_SEARCH_ENGINES:
+            raise ConfigError("Invalid web_search_engine setting.")
+        result["web_search_engine"] = engine.strip().lower()
 
         if not isinstance(result["storage_agent_access"], bool):
             raise ConfigError("Invalid storage_agent_access setting.")
