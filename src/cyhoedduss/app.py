@@ -2607,40 +2607,125 @@ class NexusApplication:
                     self._conversation_ui = None
                     self._conversation_active = False
 
+    @staticmethod
+    def _send_telegram_text(client, chat_id, text, *, reply_markup=None):
+        if reply_markup is None:
+            asyncio.run(client.send_message(chat_id, text))
+            return
+        try:
+            asyncio.run(
+                client.send_message(chat_id, text, reply_markup=reply_markup)
+            )
+        except TypeError:
+            asyncio.run(client.send_message(chat_id, text))
+
+    def _build_telegram_reply_markup(self, command_line, reply_text):
+        import re
+
+        from .telegram_bot.client import (
+            build_back_menu_keyboard,
+            build_history_keyboard,
+            build_main_menu_keyboard,
+            build_memory_pending_keyboard,
+            build_selection_keyboard,
+        )
+
+        cmd = str(command_line or "").strip().lower()
+        if cmd in ("/start", "/status"):
+            return build_main_menu_keyboard()
+        if cmd == "/help":
+            return build_back_menu_keyboard()
+        if cmd == "/ingat daftar":
+            ids = re.findall(r"(?m)^\s*\[?(\d+)\]?[.)\s]", str(reply_text or ""))
+            return build_memory_pending_keyboard(ids) or build_back_menu_keyboard()
+        if cmd == "/history list":
+            ids = re.findall(r"(?m)^\s*(\d+)[.)]\s+", str(reply_text or ""))
+            return build_history_keyboard(ids) or build_back_menu_keyboard()
+        if cmd == "/provider list":
+            registry = getattr(self, "registry", None)
+            names = []
+            if registry is not None and hasattr(registry, "names"):
+                names = list(registry.names())
+            if not names:
+                names = re.findall(
+                    r"(?m)^\s*(?:\d+[.)]\s+|[-*]\s+)?([a-z][a-z0-9_-]{1,30})\b",
+                    str(reply_text or ""),
+                )
+            return (
+                build_selection_keyboard(names, "/provider_select")
+                or build_back_menu_keyboard()
+            )
+        if cmd == "/model list":
+            models = re.findall(
+                r"(?m)^\s*\d+[.)]\s+([A-Za-z0-9._:/-]+)",
+                str(reply_text or ""),
+            )
+            return (
+                build_selection_keyboard(models, "/model_select", columns=1)
+                or build_back_menu_keyboard()
+            )
+        return None
+
     def _process_telegram_update(self, client, ui, allowed_user_id, update):
-        message = update.get("message")
-        if not isinstance(message, dict):
-            return
+        callback_query = update.get("callback_query")
+        source_message = None
+        if isinstance(callback_query, dict):
+            sender = callback_query.get("from") or {}
+            cb_message = callback_query.get("message") or {}
+            chat = cb_message.get("chat") or {}
+            sender_id = sender.get("id")
+            chat_id = chat.get("id")
+            cb_id = callback_query.get("id")
+            data = str(callback_query.get("data") or "").strip()
 
-        sender = message.get("from") or {}
-        chat = message.get("chat") or {}
-        sender_id = sender.get("id")
-        chat_id = chat.get("id")
-        text = message.get("text")
+            if sender_id != allowed_user_id or chat_id is None:
+                return
+            if cb_id and hasattr(client, "answer_callback_query"):
+                asyncio.run(client.answer_callback_query(cb_id))
+            if not data.startswith("cmd:"):
+                return
+            cleaned = data[4:].strip()
+            source_message = cb_message
+        else:
+            message = update.get("message")
+            if not isinstance(message, dict):
+                return
+            sender = message.get("from") or {}
+            chat = message.get("chat") or {}
+            sender_id = sender.get("id")
+            chat_id = chat.get("id")
+            text = message.get("text")
+            if sender_id != allowed_user_id or chat_id is None:
+                return
+            if not isinstance(text, str) or not text.strip():
+                return
+            cleaned = text.strip()
 
-        if sender_id != allowed_user_id or chat_id is None:
-            return
-        if not isinstance(text, str) or not text.strip():
-            return
-
-        cleaned = text.strip()
         lowered = cleaned.lower()
 
         if lowered == "/start":
+            from .telegram_bot.client import build_main_menu_keyboard
+
+            agent_on = bool(getattr(self, "_agent_enabled", False))
             welcome = (
-                f"CYHOEDDUSS terhubung.\n"
-                f"Provider: {self.selected_provider} ({self.selected_model})\n"
-                f"Perintah: /provider, /model, /search, /memory, /status, /help"
+                f"**CYHOEDDUSS-MNEMOS** terhubung.\n"
+                f"Provider: `{self.selected_provider}` (`{self.selected_model}`)\n"
+                f"Agent: `{'ON' if agent_on else 'OFF'}`\n\n"
+                f"Pilih tombol cepat di bawah atau langsung kirim pesan."
             )
-            asyncio.run(client.send_message(chat_id, welcome))
+            self._send_telegram_text(
+                client,
+                chat_id,
+                welcome,
+                reply_markup=build_main_menu_keyboard(),
+            )
             return
 
         if lowered in ("/back", "/menu", "/exit"):
-            asyncio.run(
-                client.send_message(
-                    chat_id,
-                    "Untuk menghentikan bot dan kembali ke menu, tekan Ctrl+C di Termux.",
-                )
+            self._send_telegram_text(
+                client,
+                chat_id,
+                "Untuk menghentikan bot dan kembali ke menu, tekan Ctrl+C di Termux.",
             )
             return
 
@@ -2648,8 +2733,24 @@ class NexusApplication:
 
         command_line, immediate_reply = translate_telegram_command(cleaned)
         if immediate_reply is not None:
-            asyncio.run(client.send_message(chat_id, immediate_reply))
+            self._send_telegram_text(client, chat_id, immediate_reply)
             return
+
+        if (
+            isinstance(source_message, dict)
+            and source_message.get("message_id") is not None
+            and hasattr(client, "edit_message_reply_markup")
+            and str(command_line or "").startswith(
+                ("/ingat setujui ", "/ingat tolak ")
+            )
+        ):
+            asyncio.run(
+                client.edit_message_reply_markup(
+                    chat_id,
+                    source_message["message_id"],
+                    reply_markup={"inline_keyboard": []},
+                )
+            )
 
         asyncio.run(client.send_chat_action(chat_id, "typing"))
         try:
@@ -2657,8 +2758,17 @@ class NexusApplication:
         except (CyhoeddussError, ValueError) as exc:
             ui.write(f"Error: {exc}")
 
-        for reply_chunk in ui.drain_messages():
-            asyncio.run(client.send_message(chat_id, reply_chunk))
+        chunks = ui.drain_messages()
+        if not chunks:
+            return
+        reply_markup = self._build_telegram_reply_markup(
+            command_line, "\n".join(chunks)
+        )
+        for idx, reply_chunk in enumerate(chunks):
+            markup = reply_markup if idx == len(chunks) - 1 else None
+            self._send_telegram_text(
+                client, chat_id, reply_chunk, reply_markup=markup
+            )
 
     def _run_telegram_chat(self, *, client=None, max_polls=None):
         import time

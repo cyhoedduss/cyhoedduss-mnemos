@@ -1,11 +1,65 @@
 """Telegram conversation adapter for CYHOEDDUSS."""
 
+import html
 import re
 import threading
 
 
 _ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 TELEGRAM_MESSAGE_LIMIT = 4000
+
+_CODE_BLOCK_RE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\n?(.*?)```", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+_STRIKE_RE = re.compile(r"~~(.+?)~~")
+_ITALIC_RE = re.compile(r"(?<!\*)\*([^*\n]+?)\*(?!\*)")
+_HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
+_BULLET_RE = re.compile(r"^([ \t]*)[*-]\s+", re.MULTILINE)
+
+
+def markdown_to_telegram_html(text):
+    """Convert common Markdown syntax into safe Telegram HTML."""
+    value = str(text or "").replace("\x00", "")
+    if not value:
+        return ""
+
+    placeholders = []
+
+    def _stash(replacement):
+        token = f"\x00PH{len(placeholders)}\x00"
+        placeholders.append(replacement)
+        return token
+
+    value = _CODE_BLOCK_RE.sub(
+        lambda m: _stash(
+            f"<pre><code>{html.escape(m.group(1).rstrip(chr(10)), quote=False)}</code></pre>"
+        ),
+        value,
+    )
+    value = _INLINE_CODE_RE.sub(
+        lambda m: _stash(f"<code>{html.escape(m.group(1), quote=False)}</code>"),
+        value,
+    )
+    value = _LINK_RE.sub(
+        lambda m: _stash(
+            f'<a href="{html.escape(m.group(2), quote=True)}">'
+            f"{html.escape(m.group(1), quote=False)}</a>"
+        ),
+        value,
+    )
+
+    value = html.escape(value, quote=False)
+    value = _HEADING_RE.sub(r"<b>\1</b>", value)
+    value = _BULLET_RE.sub(r"\1• ", value)
+    value = _BOLD_RE.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", value)
+    value = _STRIKE_RE.sub(r"<s>\1</s>", value)
+    value = _ITALIC_RE.sub(r"<i>\1</i>", value)
+
+    for idx, replacement in enumerate(placeholders):
+        value = value.replace(f"\x00PH{idx}\x00", replacement)
+
+    return value
 
 
 def split_telegram_message(text, limit=TELEGRAM_MESSAGE_LIMIT):

@@ -225,7 +225,7 @@ def test_run_telegram_chat_filters_unauthorized_and_replies_authorized(
 
     assert all(chat_id == 777888 for chat_id, _ in fake_client.sent)
     assert len(fake_client.sent) == 2
-    assert "CYHOEDDUSS terhubung" in fake_client.sent[0][1]
+    assert "CYHOEDDUSS-MNEMOS** terhubung" in fake_client.sent[0][1]
     assert "Echo: Halo bot" in fake_client.sent[1][1]
     assert fake_client.actions == [(777888, "typing")]
     assert any("@cyho_test_bot" in line for line in outputs)
@@ -296,8 +296,10 @@ def test_default_telegram_commands_are_valid_and_include_modern_features():
         assert re.fullmatch(r"[a-z0-9_]{1,32}", cmd)
         assert 3 <= len(desc) <= 256
     assert names == {
-        "start", "status", "new", "history_list", "history_continue",
+        "start", "status", "new", "provider", "model", "agent",
+        "search_status", "history_list", "history_continue",
         "ingat", "ingat_daftar", "ingat_setujui", "ingat_tolak",
+        "project", "skill", "schedule", "storage", "vault",
         "compact", "help",
     }
     assert translate_telegram_command("/agent_on") == ("/agent on", None)

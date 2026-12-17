@@ -6,21 +6,30 @@ import httpx
 
 from ..errors import CyhoeddussError
 from ..providers.transport import create_secure_ssl_context
-from .conversation_ui import split_telegram_message
+from .conversation_ui import markdown_to_telegram_html, split_telegram_message
 
 
 _TOKEN_PATTERN = re.compile(r"^\d{5,20}:[A-Za-z0-9_-]{20,128}$")
 
 DEFAULT_TELEGRAM_COMMANDS = (
-    ("start", "Mulai & cek status bot CYHOEDDUSS-MNEMOS"),
+    ("start", "Menu utama & status bot"),
     ("status", "Status koneksi, provider & model aktif"),
     ("new", "Mulai sesi percakapan baru"),
+    ("provider", "Daftar & pilih provider AI"),
+    ("model", "Daftar & pilih model AI"),
+    ("agent", "Status & kontrol mode Agent"),
+    ("search_status", "Status fitur Web Search"),
     ("history_list", "Daftar sesi tersimpan"),
     ("history_continue", "Lanjutkan sesi (/history_continue <no>)"),
     ("ingat", "Simpan ingatan baru (/ingat <teks>)"),
     ("ingat_daftar", "Lihat kandidat ingatan tertunda"),
     ("ingat_setujui", "Setujui kandidat (/ingat_setujui <id>)"),
     ("ingat_tolak", "Tolak kandidat (/ingat_tolak <id>)"),
+    ("project", "Daftar & kelola project aktif"),
+    ("skill", "Daftar skill yang tersedia"),
+    ("schedule", "Daftar jadwal otomatis"),
+    ("storage", "Daftar file di storage"),
+    ("vault", "Status Vault & API key"),
     ("compact", "Ringkas konteks percakapan"),
     ("help", "Tampilkan semua daftar perintah"),
 )
@@ -253,7 +262,7 @@ class TelegramBotClient:
     async def get_updates(self, *, offset=None, timeout=25):
         payload = {
             "timeout": int(timeout),
-            "allowed_updates": ["message"],
+            "allowed_updates": ["message", "callback_query"],
         }
         if offset is not None:
             payload["offset"] = int(offset)
@@ -293,14 +302,171 @@ class TelegramBotClient:
         except TelegramBotError:
             pass
 
-    async def send_message(self, chat_id, text):
+    async def answer_callback_query(
+        self, callback_query_id, *, text=None, show_alert=False
+    ):
+        payload = {"callback_query_id": str(callback_query_id)}
+        if text:
+            payload["text"] = str(text)[:200]
+        if show_alert:
+            payload["show_alert"] = True
+        try:
+            await self._call(
+                "answerCallbackQuery",
+                payload=payload,
+                timeout=10.0,
+            )
+        except TelegramBotError:
+            pass
+
+    async def edit_message_reply_markup(
+        self, chat_id, message_id, *, reply_markup=None
+    ):
+        payload = {
+            "chat_id": int(chat_id),
+            "message_id": int(message_id),
+            "reply_markup": (
+                reply_markup
+                if reply_markup is not None
+                else {"inline_keyboard": []}
+            ),
+        }
+        try:
+            return await self._call(
+                "editMessageReplyMarkup",
+                payload=payload,
+                timeout=10.0,
+            )
+        except TelegramBotError:
+            return None
+
+    async def send_message(
+        self, chat_id, text, *, reply_markup=None, parse_mode="HTML"
+    ):
         chunks = split_telegram_message(text)
         sent = []
-        for chunk in chunks:
+        last_idx = len(chunks) - 1
+        for idx, chunk in enumerate(chunks):
+            markup = reply_markup if (reply_markup is not None and idx == last_idx) else None
+            if parse_mode == "HTML":
+                html_chunk = markdown_to_telegram_html(chunk)
+                payload = {
+                    "chat_id": int(chat_id),
+                    "text": html_chunk,
+                    "parse_mode": "HTML",
+                }
+                if markup is not None:
+                    payload["reply_markup"] = markup
+                try:
+                    result = await self._call(
+                        "sendMessage",
+                        payload=payload,
+                        timeout=20.0,
+                    )
+                    sent.append(result)
+                    continue
+                except TelegramBotError as exc:
+                    if "parse" not in str(exc).lower() and "entit" not in str(exc).lower():
+                        raise
+
+            fallback_payload = {"chat_id": int(chat_id), "text": chunk}
+            if markup is not None:
+                fallback_payload["reply_markup"] = markup
             result = await self._call(
                 "sendMessage",
-                payload={"chat_id": int(chat_id), "text": chunk},
+                payload=fallback_payload,
                 timeout=20.0,
             )
             sent.append(result)
         return sent
+
+
+def build_main_menu_keyboard():
+    """Return the main inline keyboard menu for Telegram."""
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "📊 Status", "callback_data": "cmd:/status"},
+                {"text": "🆕 Sesi Baru", "callback_data": "cmd:/new"},
+            ],
+            [
+                {"text": "🤖 Provider", "callback_data": "cmd:/provider"},
+                {"text": "🧠 Model", "callback_data": "cmd:/model"},
+            ],
+            [
+                {"text": "💭 Memory", "callback_data": "cmd:/ingat_daftar"},
+                {"text": "⚙️ Agent", "callback_data": "cmd:/agent"},
+            ],
+            [
+                {"text": "📜 Riwayat", "callback_data": "cmd:/history_list"},
+                {"text": "❓ Bantuan", "callback_data": "cmd:/help"},
+            ],
+        ]
+    }
+
+
+def build_back_menu_keyboard():
+    """Return a single-button keyboard back to the main menu."""
+    return {
+        "inline_keyboard": [
+            [{"text": "🏠 Menu Utama", "callback_data": "cmd:/start"}]
+        ]
+    }
+
+
+def build_memory_pending_keyboard(item_ids, *, limit=5):
+    """Return approve/reject inline buttons for pending memory IDs."""
+    rows = []
+    for item_id in list(item_ids)[:limit]:
+        sid = str(item_id).strip()
+        if not sid:
+            continue
+        rows.append([
+            {"text": f"✅ Setujui #{sid}", "callback_data": f"cmd:/ingat_setujui {sid}"[:64]},
+            {"text": f"❌ Tolak #{sid}", "callback_data": f"cmd:/ingat_tolak {sid}"[:64]},
+        ])
+    if not rows:
+        return None
+    rows.append([{"text": "🏠 Menu Utama", "callback_data": "cmd:/start"}])
+    return {"inline_keyboard": rows}
+
+
+def build_history_keyboard(item_ids, *, limit=5):
+    """Return continue/view inline buttons for saved history sessions."""
+    rows = []
+    for item_id in list(item_ids)[:limit]:
+        sid = str(item_id).strip()
+        if not sid:
+            continue
+        rows.append([
+            {"text": f"▶️ Lanjut #{sid}", "callback_data": f"cmd:/history_continue {sid}"[:64]},
+            {"text": f"👁 Lihat #{sid}", "callback_data": f"cmd:/history_show {sid}"[:64]},
+        ])
+    if not rows:
+        return None
+    rows.append([{"text": "🏠 Menu Utama", "callback_data": "cmd:/start"}])
+    return {"inline_keyboard": rows}
+
+
+def build_selection_keyboard(items, command_prefix, *, limit=8, columns=2):
+    """Return a compact grid of inline selection buttons."""
+    rows = []
+    current = []
+    for raw in list(items)[:limit]:
+        value = str(raw).strip()
+        if not value:
+            continue
+        callback = f"cmd:{command_prefix} {value}"
+        if len(callback.encode("utf-8")) > 64:
+            continue
+        label = value if len(value) <= 20 else value[:19] + "…"
+        current.append({"text": label, "callback_data": callback})
+        if len(current) >= columns:
+            rows.append(current)
+            current = []
+    if current:
+        rows.append(current)
+    if not rows:
+        return None
+    rows.append([{"text": "🏠 Menu Utama", "callback_data": "cmd:/start"}])
+    return {"inline_keyboard": rows}
