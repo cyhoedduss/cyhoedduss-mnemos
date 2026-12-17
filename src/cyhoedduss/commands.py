@@ -28,7 +28,7 @@ class CommandProcessor:
             "delete": 1,
         },
         "search": {"": 0, "status": 0, "off": 0, "engine": 0},
-        "image": {"": 0, "status": 0, "clear": 0},
+        "image": {"": 0, "list": 0, "last": 0, "open": 0, "status": 0, "clear": 0},
         "agent": {"": 0, "on": 0, "off": 0, "status": 0},
         "skill": {
             "": 0,

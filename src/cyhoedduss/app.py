@@ -450,7 +450,7 @@ class NexusApplication:
         try:
             from importlib.metadata import version
 
-            return f"v{version('cyhoedduss-mnemos')}"
+            return f"v{version('cyhoedduss-storage')}"
         except Exception:
             return "v2.3.0"
 
@@ -3018,26 +3018,156 @@ class NexusApplication:
             edit_message_id=nav_edit_id,
         )
 
+    def _storage_image_roots(self):
+        """Return only the approved CYHOEDDUSS-MNEMOS working storage folder."""
+        from pathlib import Path
+        roots = []
+        fs = getattr(self, "file_storage", None)
+        if fs is not None:
+            for attr in ("root", "base_dir", "storage_dir"):
+                val = getattr(fs, attr, None)
+                if val:
+                    roots.append(Path(val).expanduser())
+        for candidate in (
+            Path("/sdcard/Download/cyhoedduss-storage"),
+            Path("/sdcard/download/cyhoedduss-storage"),
+            Path.home() / "storage" / "downloads" / "cyhoedduss-storage",
+        ):
+            roots.append(candidate)
+        unique = []
+        seen = set()
+        for r in roots:
+            try:
+                key = str(r.resolve()).lower()
+            except OSError:
+                key = str(r).lower()
+            if key not in seen:
+                seen.add(key)
+                unique.append(r)
+        return unique
+
+    def _scan_recent_images(self, limit: int = 10, extra_dirs=None):
+        """Scan only CYHOEDDUSS-MNEMOS storage folders recursively for recent images."""
+        from pathlib import Path
+        exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+        max_bytes = 15 * 1024 * 1024
+        roots = [Path(d).expanduser() for d in extra_dirs] if extra_dirs is not None else self._storage_image_roots()
+        seen = set()
+        found = []
+        for root in roots:
+            try:
+                if not root.is_dir():
+                    continue
+                for item in root.rglob("*"):
+                    if not item.is_file() or item.suffix.lower() not in exts:
+                        continue
+                    try:
+                        resolved = item.resolve()
+                        dedup_key = str(resolved).lower()
+                        if dedup_key in seen:
+                            continue
+                        st = item.stat()
+                        if st.st_size <= 0 or st.st_size > max_bytes:
+                            continue
+                        seen.add(dedup_key)
+                        found.append((st.st_mtime, st.st_size, resolved))
+                    except OSError:
+                        continue
+            except OSError:
+                continue
+        found.sort(key=lambda x: x[0], reverse=True)
+        return found[:limit]
+
+    def _resolve_image_target(self, token: str):
+        """Resolve <nomor>, last, filename in storage, or explicit path."""
+        from pathlib import Path
+        low = token.lower()
+        if low == "last":
+            items = self._scan_recent_images(limit=1)
+            if not items:
+                self.output("Tidak ada gambar di storage MNEMOS untuk /image last.")
+                return None
+            return items[0][2]
+        if low.isdigit():
+            idx = int(low)
+            candidates = list(getattr(self, "_last_image_candidates", ()) or ())
+            if not candidates:
+                items = self._scan_recent_images(limit=10)
+                candidates = [path for _, _, path in items]
+                self._last_image_candidates = candidates
+            if idx < 1 or idx > len(candidates):
+                self.output(f"Nomor gambar tidak valid ({idx}). Ketik /image list (1-{len(candidates)}).")
+                return None
+            return Path(candidates[idx - 1])
+        direct = Path(token).expanduser()
+        if direct.is_file():
+            return direct
+        # Fallback: cari nama file di storage MNEMOS
+        for _, _, path in self._scan_recent_images(limit=100):
+            if path.name.lower() == low:
+                return path
+        return direct
+
     def _image_command(self, args=()):
-        """Lampirkan gambar lokal untuk permintaan Vision berikutnya."""
+        """Kelola & lampirkan gambar dari storage MNEMOS (Vision & termux-open)."""
+        import base64
+        import shutil
+        import subprocess
+        from datetime import datetime
+
         if not args or (len(args) == 1 and args[0].lower() == "status"):
             pending = getattr(self, "_pending_images", ()) or ()
             if pending:
                 mimes = ", ".join(m for m, _ in pending)
                 self.output(f"Gambar aktif siap dikirim: {len(pending)} file ({mimes}). Ketik /image clear untuk membatalkan.")
             else:
-                self.output("Tidak ada gambar aktif. Gunakan: /image <path> [pertanyaan]")
+                self.output("Tidak ada gambar aktif. Gunakan: /image list | /image last | /image open <nomor|last> | /image <nomor|path> [pertanyaan]")
             return
 
-        if len(args) == 1 and args[0].lower() in ("clear", "off", "batal"):
+        first = args[0].lower()
+        if len(args) == 1 and first in ("clear", "off", "batal"):
             self._pending_images = ()
             self.output("Gambar aktif dibatalkan.")
             return
 
-        raw_path = args[0]
+        if first == "list":
+            items = self._scan_recent_images(limit=10)
+            self._last_image_candidates = [path for _, _, path in items]
+            if not items:
+                self.output("Tidak ada gambar ditemukan di storage CYHOEDDUSS-MNEMOS.")
+                return
+            self.output("Daftar Gambar (Storage MNEMOS):")
+            for idx, (mtime, size, path) in enumerate(items, 1):
+                kb = max(1, size // 1024)
+                stamp = datetime.fromtimestamp(mtime).strftime("%d/%m %H:%M")
+                folder = path.parent.name
+                self.output(f"  [{idx}] {path.name} ({kb} KB | {folder} | {stamp})")
+            self.output("Pilih: /image <nomor> [pertanyaan] | /image last | /image open <nomor|last>")
+            return
+
+        if first == "open":
+            token = args[1] if len(args) >= 2 else "last"
+            target = self._resolve_image_target(token)
+            if target is None:
+                return
+            if not target.is_file():
+                self.output(f"File gambar tidak ditemukan: {target}")
+                return
+            opener = shutil.which("termux-open") or shutil.which("xdg-open")
+            if not opener:
+                self.output(f"termux-open tidak tersedia. Lokasi file: {target}")
+                return
+            try:
+                subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.output(f"Membuka gambar: {target.name}")
+            except OSError as exc:
+                self.output(f"Gagal membuka gambar: {exc}")
+            return
+
         prompt = " ".join(args[1:]).strip()
-        from pathlib import Path
-        target = Path(raw_path).expanduser()
+        target = self._resolve_image_target(args[0])
+        if target is None:
+            return
         if not target.is_file():
             self.output(f"File gambar tidak ditemukan: {target}")
             return
@@ -3068,14 +3198,13 @@ class NexusApplication:
             self.output(f"Gagal membaca gambar: {exc}")
             return
 
-        import base64
         b64 = base64.b64encode(data).decode("ascii")
         self._pending_images = ((mime_type, b64),)
         if prompt:
-            self.output(f"Gambar dilampirkan: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
+            self.output(f"Gambar dilampirkan: {target.name} ({mime_type}, {max(1, len(data) // 1024)} KB)")
             self._chat(prompt)
         else:
-            self.output(f"Gambar aktif untuk satu pesan berikutnya: {target.name} ({mime_type}, {len(data) // 1024 or 1} KB)")
+            self.output(f"Gambar aktif untuk satu pesan berikutnya: {target.name} ({mime_type}, {max(1, len(data) // 1024)} KB)")
 
     def _handle_telegram_photo(self, client, ui, chat_id, photos, caption):
         import base64
@@ -3603,7 +3732,10 @@ class NexusApplication:
             ("/search status", "Periksa aktivasi Web Search"),
             ("/search off", "Batalkan aktivasi Web Search"),
             ("/search engine", "Pilih mesin pencari web"),
-            ("/image", "Lampirkan gambar lokal (Vision)"),
+            ("/image", "Lampirkan gambar (nomor/last/path)"),
+            ("/image list", "Daftar gambar di storage MNEMOS"),
+            ("/image last", "Pilih gambar terbaru di storage"),
+            ("/image open", "Buka gambar di HP (termux-open)"),
             ("/image status", "Periksa gambar aktif"),
             ("/image clear", "Batalkan gambar aktif"),
             ("/status", "Periksa status aktual"),
