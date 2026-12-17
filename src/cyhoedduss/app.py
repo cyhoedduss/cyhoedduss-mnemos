@@ -3068,6 +3068,7 @@ class NexusApplication:
             self._emit(f"Gagal membaca gambar: {exc}")
             return
 
+        import base64
         b64 = base64.b64encode(data).decode("ascii")
         self._pending_images = ((mime_type, b64),)
         if prompt:
