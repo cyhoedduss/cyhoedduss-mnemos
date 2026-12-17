@@ -90,3 +90,21 @@ def test_send_with_resilience_does_not_retry_auth_error():
     with pytest.raises(ProviderError):
         asyncio.run(app._send_with_resilience("gemini", req))
     assert len(calls) == 1
+
+
+def test_fallback_models_cover_all_multi_model_providers():
+    app, _logs = _make_stub_app()
+    assert app._fallback_models_for("gemini", "gemini-4-hydrogen") == (
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+    )
+    assert "openai/gpt-oss-20b" in app._fallback_models_for("groq", "openai/gpt-oss-120b")
+    assert app._fallback_models_for("zai", "glm-4.7-flash") == ("glm-4.5-flash",)
+    assert app._fallback_models_for("cloudflare", "@cf/zai-org/glm-4.7-flash") == (
+        "@cf/google/gemma-4-26b-a4b-it",
+    )
+    assert "openrouter/free" not in app._fallback_models_for("openrouter", "openrouter/free")
+    assert len(app._fallback_models_for("aihorde", "koboldcpp/Qwen3-14B")) == 3
+    assert app._fallback_models_for("powerbrain", "gpt-5") == ()
+    assert app._fallback_models_for("deepseek_web", "deepseek-web") == ()

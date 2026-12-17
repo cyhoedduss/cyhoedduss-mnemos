@@ -4268,17 +4268,38 @@ class NexusApplication:
             )
         )
 
-    def _fallback_models_for(self, provider_id, active_model):
-        candidates_map = {
+    def _fallback_models_for(self, provider_id, active_model, *, limit=3):
+        priority_map = {
             "gemini": (
                 "gemini-3.5-flash-lite",
                 "gemini-3-flash-preview",
                 "gemini-3.1-flash-lite",
             ),
+            "groq": (
+                "openai/gpt-oss-120b",
+                "openai/gpt-oss-20b",
+                "qwen/qwen3.8-27b",
+            ),
+            "zai": (
+                "glm-4.7-flash",
+                "glm-4.5-flash",
+            ),
+            "cloudflare": (
+                "@cf/zai-org/glm-4.7-flash",
+                "@cf/google/gemma-4-26b-a4b-it",
+            ),
+            "openrouter": (
+                "openrouter/free",
+                "google/gemma-4-26b-a4b-it:free",
+                "nvidia/nemotron-3.5-lightning:free",
+                "meta/muse-ember-1.1:free",
+            ),
         }
-        return tuple(
-            m for m in candidates_map.get(provider_id, ()) if m != active_model
-        )
+        base = priority_map.get(provider_id)
+        if base is None:
+            verified = self._verified_models_for(provider_id) or ()
+            base = tuple(verified)
+        return tuple(m for m in base if m != active_model)[:limit]
 
     async def _send_with_resilience(
         self,
