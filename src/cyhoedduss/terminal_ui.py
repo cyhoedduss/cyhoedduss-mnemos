@@ -375,17 +375,56 @@ class CursesConversationUI:
                 self.line_colors.append(0)
             self._stream_active = True
 
-        if self.screen is not None and len(chunk) > 18:
-            step = max(3, len(chunk) // 24)
+        if self.screen is not None and len(chunk) > 12:
             pos = 0
-            while pos < len(chunk):
+            total = len(chunk)
+            while pos < total:
+                step = self._stream_ease_out_step(total - pos)
                 sub = chunk[pos:pos + step]
                 pos += step
                 self._append_stream_raw(sub)
-                if pos < len(chunk):
-                    time.sleep(0.01)
+                if pos < total:
+                    time.sleep(0.016)
             return
         self._append_stream_raw(chunk)
+
+    def _fast_redraw_stream_line(self, line_text, attr):
+        meta = getattr(self, "_last_draw_meta", None)
+        if not meta or self.screen is None:
+            return False
+        height, width, chat_top, chat_height, total_wrapped = meta
+        if height < 5 or width < 20 or chat_height <= 0 or total_wrapped <= 0:
+            return False
+        if (
+            self.scroll_offset != 0
+            or self.suggestions_open
+            or self._activity_label
+            or not getattr(self, "_stream_active", False)
+        ):
+            return False
+        try:
+            cur_h, cur_w = self.screen.getmaxyx()
+            if (cur_h, cur_w) != (height, width):
+                return False
+            y = chat_top + min(chat_height, total_wrapped) - 1
+            if hasattr(self.screen, "move") and hasattr(self.screen, "clrtoeol"):
+                self.screen.move(y, 0)
+                self.screen.clrtoeol()
+            else:
+                self._safe_add(y, 0, " " * max(1, width - 1), max(1, width - 1))
+            use_attr = attr or self._neutral_attr()
+            self._render_markdown_line(y, line_text, width - 1, use_attr)
+            gold_bright_attr = self._named_attr("gold_bright")
+            cx = min(max(0, width - 2), len(line_text))
+            self._safe_add(y, cx, "▌", 1, curses.A_BOLD | gold_bright_attr)
+            if hasattr(self.screen, "noutrefresh"):
+                self.screen.noutrefresh()
+                curses.doupdate()
+            else:
+                self.screen.refresh()
+            return True
+        except curses.error:
+            return False
 
     def _append_stream_raw(self, chunk):
         with self._lock:
@@ -393,11 +432,28 @@ class CursesConversationUI:
                 self.lines.append("")
                 self.line_colors.append(0)
             parts = chunk.split("\n")
-            self.lines[-1] += parts[0]
-            stream_attr = (
-                self.line_colors[-1]
-                if self.line_colors else 0
+            stream_attr = self.line_colors[-1] if self.line_colors else 0
+            meta = getattr(self, "_last_draw_meta", None)
+            can_fast = (
+                len(parts) == 1
+                and meta is not None
+                and self.screen is not None
+                and self.scroll_offset == 0
+                and not self.suggestions_open
+                and not self._activity_label
+                and getattr(self, "_stream_active", False)
             )
+            old_wrap_count = 0
+            wrap_w = 0
+            if can_fast:
+                wrap_w = max(1, meta[1] - 1)
+                old_wrap_count = len(self._wrap_line_with_kv_indent(self.lines[-1], wrap_w))
+            self.lines[-1] += parts[0]
+            if can_fast:
+                new_wrapped = self._wrap_line_with_kv_indent(self.lines[-1], wrap_w)
+                if len(new_wrapped) == old_wrap_count and new_wrapped:
+                    if self._fast_redraw_stream_line(new_wrapped[-1], stream_attr):
+                        return
             for part in parts[1:]:
                 self.lines.append(part)
                 self.line_colors.append(stream_attr)
@@ -462,19 +518,23 @@ class CursesConversationUI:
             break_on_hyphens=False,
         ) or [""]
 
-    def _wrapped_lines(self, width):
-        result = []
-        for line in self.lines:
-            result.extend(self._wrap_line_with_kv_indent(line, width))
-        return result
-
-    def _wrapped_colors(self, width):
-        result = []
+    def _wrapped_lines_and_colors(self, width):
+        lines_out = []
+        attrs_out = []
         for index, line in enumerate(self.lines):
             attr = self.line_colors[index] if index < len(self.line_colors) else 0
-            count = len(self._wrap_line_with_kv_indent(line, width))
-            result.extend([attr] * count)
-        return result
+            wrapped = self._wrap_line_with_kv_indent(line, width)
+            lines_out.extend(wrapped)
+            attrs_out.extend([attr] * len(wrapped))
+        return lines_out, attrs_out
+
+    def _wrapped_lines(self, width):
+        lines_out, _ = self._wrapped_lines_and_colors(width)
+        return lines_out
+
+    def _wrapped_colors(self, width):
+        _, attrs_out = self._wrapped_lines_and_colors(width)
+        return attrs_out
 
     def _max_scroll_offset(self, width, chat_height):
         total = len(self._wrapped_lines(width))
@@ -741,7 +801,7 @@ class CursesConversationUI:
             chat_height = max(0, chat_bottom - chat_top + 1)
 
             if chat_height:
-                wrapped = self._wrapped_lines(width - 1)
+                wrapped, all_attrs = self._wrapped_lines_and_colors(width - 1)
                 max_offset = max(0, len(wrapped) - chat_height)
                 self.scroll_offset = min(
                     max(0, self.scroll_offset), max_offset
@@ -749,8 +809,9 @@ class CursesConversationUI:
                 end = len(wrapped) - self.scroll_offset
                 start = max(0, end - chat_height)
                 visible = wrapped[start:end]
+                self._last_draw_meta = (height, width, chat_top, chat_height, len(wrapped))
 
-                visible_attrs = self._wrapped_colors(width - 1)[start:end]
+                visible_attrs = all_attrs[start:end]
                 for index, line in enumerate(visible):
                     attr = (
                         visible_attrs[index]
