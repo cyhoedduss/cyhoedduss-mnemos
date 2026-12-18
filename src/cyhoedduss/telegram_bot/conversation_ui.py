@@ -3,6 +3,7 @@
 import html
 import re
 import threading
+import time
 
 
 _ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -113,6 +114,7 @@ class TelegramConversationUI:
         self._stream_chunks = []
         self._streaming = False
         self._closed = False
+        self._activity_label = ""
 
     @staticmethod
     def _clean(value):
@@ -172,6 +174,22 @@ class TelegramConversationUI:
             self._streaming = False
             if combined:
                 self._messages.append(combined)
+
+    def begin_activity(self, label=""):
+        with self._lock:
+            self._activity_label = self._clean(label).strip()
+
+    def update_activity(self, label=""):
+        with self._lock:
+            self._activity_label = self._clean(label).strip()
+
+    def stop_activity(self):
+        with self._lock:
+            self._activity_label = ""
+
+    def peek_activity(self):
+        with self._lock:
+            return self._activity_label
 
     def drain_messages(self):
         """Return and clear buffered messages, split for Telegram limits."""

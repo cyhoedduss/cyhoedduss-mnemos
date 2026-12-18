@@ -3457,10 +3457,11 @@ class NexusApplication:
             if now - last_typing >= 4.0:
                 asyncio.run(client.send_chat_action(chat_id, "typing"))
                 last_typing = now
-            if can_stream and now - last_edit >= 1.1:
-                partial = ui.peek_stream()
-                if partial and partial != last_sent_text:
-                    preview = f"{header}{partial[:3900]}"
+            if can_stream and now - last_edit >= 0.7:
+                activity = ui.peek_activity() if hasattr(ui, "peek_activity") else ""
+                preview = f"{header}⚙ {activity}" if activity else ""
+                preview_key = f"__act__:{activity}" if activity else ""
+                if preview and preview_key != last_sent_text:
                     try:
                         if live_message_id is None:
                             sent = asyncio.run(
@@ -3474,7 +3475,7 @@ class NexusApplication:
                                     chat_id, live_message_id, preview, parse_mode="HTML"
                                 )
                             )
-                        last_sent_text = partial
+                        last_sent_text = preview_key
                     except Exception:
                         pass
                     last_edit = now

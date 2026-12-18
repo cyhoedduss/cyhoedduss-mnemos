@@ -409,8 +409,19 @@ class CursesConversationUI:
             self._stream_active = False
         self.stop_activity()
 
-    def stream_text_smooth(self, text, prefix="", chunk_size=3, delay_sec=0.012):
-        """Stream complete text smoothly word-by-word/chunk-by-chunk to the curses UI."""
+    @staticmethod
+    def _stream_ease_out_step(remaining: int) -> int:
+        if remaining > 80:
+            return max(1, (remaining + 5) // 6)
+        if remaining >= 31:
+            return 4
+        if remaining >= 13:
+            return 2
+        return 1
+
+    def stream_text_smooth(self, text, prefix="", chunk_size=3, delay_sec=0.016):
+        """Stream complete text smoothly with an ease-out curve to the curses UI."""
+        del chunk_size
         raw = str(text or "")
         self.begin_stream(prefix)
         try:
@@ -419,17 +430,18 @@ class CursesConversationUI:
             if self.screen is None:
                 self.write_stream(raw)
                 return
-            step = max(int(chunk_size), len(raw) // 95)
             pos = 0
             total = len(raw)
             while pos < total:
+                step = self._stream_ease_out_step(total - pos)
                 end = min(total, pos + step)
-                self.write_stream(raw[pos:end])
+                self._append_stream_raw(raw[pos:end])
                 pos = end
                 if pos < total and delay_sec > 0:
                     time.sleep(delay_sec)
         finally:
             self.finish_stream()
+            self._draw()
 
     @staticmethod
     def _wrap_line_with_kv_indent(line: str, width: int) -> list[str]:
@@ -759,6 +771,17 @@ class CursesConversationUI:
                         self._safe_add(y, 0, line, width - 1, model_attr)
                     else:
                         self._render_markdown_line(y, line, width - 1, attr)
+
+                if (
+                    getattr(self, "_stream_active", False)
+                    and self.scroll_offset == 0
+                    and not self._activity_label
+                    and visible
+                ):
+                    last_line = visible[-1]
+                    cy = chat_top + len(visible) - 1
+                    cx = min(max(0, width - 2), len(last_line))
+                    self._safe_add(cy, cx, "▌", 1, curses.A_BOLD | gold_bright_attr)
 
             if panel_count:
                 selected = self.suggestion_index % len(filtered_suggestions)
