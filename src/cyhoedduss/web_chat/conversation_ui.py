@@ -121,6 +121,19 @@ class WebChatConversationUI:
             })
             self._streaming = False
 
+    def stream_text_smooth(self, text, prefix=""):
+        """Emit a completed response as stream events for smooth browser reveal."""
+        raw = self._clean(text) if text is not None else ""
+        if not raw:
+            return
+        if not self.begin_stream(prefix):
+            self.write(raw)
+            return
+        try:
+            self.write_stream(raw)
+        finally:
+            self.finish_stream()
+
     def drain(self, limit=100):
         """Return events in order, including an explicit overflow marker."""
         if (

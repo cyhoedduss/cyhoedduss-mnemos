@@ -370,23 +370,24 @@
 
         if (activeStream) {
             activeStream.rawText += text;
-            activeStream.body.textContent = activeStream.rawText;
-            scrollToBottom(false);
+            scheduleStreamTick();
             return;
         }
 
         createAssistantCard(text, compact, false);
     }
 
-    function startStream(text) {
-        activeStream = createAssistantCard(text || "", false, true);
-        updateThinking();
-    }
-
-    function finishStream() {
-        if (!activeStream) return;
-        const { card, body, rawText } = activeStream;
-        activeStream = null;
+    function finalizeStream(stream) {
+        if (!stream) return;
+        if (stream.rafId !== null) {
+            window.cancelAnimationFrame(stream.rafId);
+            stream.rafId = null;
+        }
+        if (activeStream === stream) {
+            activeStream = null;
+        }
+        const { card, body, rawText } = stream;
+        body.classList.remove("is-streaming");
         renderMarkdown(body, rawText);
 
         if (rawText.trim() && !card.querySelector(".assistant-actions")) {
@@ -404,8 +405,66 @@
         scrollToBottom(false);
     }
 
+    function scheduleStreamTick() {
+        const stream = activeStream;
+        if (!stream || stream.rafId !== null) return;
+        const tick = () => {
+            if (activeStream !== stream) return;
+            stream.rafId = null;
+            const target = stream.rawText;
+            const remaining = target.length - stream.shownLen;
+            if (remaining > 0) {
+                let step = 1;
+                if (remaining > 80) {
+                    step = Math.ceil(remaining / 6);
+                } else if (remaining >= 31) {
+                    step = 4;
+                } else if (remaining >= 13) {
+                    step = 2;
+                }
+                const wasNearBottom = isNearBottom();
+                stream.shownLen = Math.min(target.length, stream.shownLen + step);
+                stream.body.textContent = target.slice(0, stream.shownLen);
+                const sh = messages.scrollHeight;
+                if (sh !== stream.lastScrollHeight) {
+                    stream.lastScrollHeight = sh;
+                    scrollToBottom(wasNearBottom);
+                }
+            }
+            if (stream.shownLen < stream.rawText.length) {
+                stream.rafId = window.requestAnimationFrame(tick);
+            } else if (stream.endingStream) {
+                finalizeStream(stream);
+            }
+        };
+        stream.rafId = window.requestAnimationFrame(tick);
+    }
+
+    function startStream(text) {
+        const initial = text || "";
+        const stream = createAssistantCard(initial, false, true);
+        stream.shownLen = initial.length;
+        stream.rafId = null;
+        stream.endingStream = false;
+        stream.lastScrollHeight = 0;
+        stream.body.classList.add("is-streaming");
+        activeStream = stream;
+        updateThinking();
+    }
+
+    function finishStream(immediate = false) {
+        if (!activeStream) return;
+        const stream = activeStream;
+        if (immediate || stream.shownLen >= stream.rawText.length) {
+            finalizeStream(stream);
+            return;
+        }
+        stream.endingStream = true;
+        scheduleStreamTick();
+    }
+
     function clearMessagesView() {
-        finishStream();
+        finishStream(true);
         messages.replaceChildren();
     }
 
@@ -432,8 +491,7 @@
             case "stream_chunk":
                 if (activeStream && typeof event.text === "string") {
                     activeStream.rawText += event.text;
-                    activeStream.body.textContent = activeStream.rawText;
-                    scrollToBottom(false);
+                    scheduleStreamTick();
                 }
                 break;
 
@@ -1003,7 +1061,7 @@
             if (!ending) setStatus("Menghubungkan kembali...");
         } finally {
             polling = false;
-            if (!ending) window.setTimeout(pollEvents, 250);
+            if (!ending) window.setTimeout(pollEvents, (activeStream || busy) ? 80 : 250);
         }
     }
 

@@ -1184,3 +1184,19 @@ textarea:disabled {
     border: 1px solid rgba(255, 204, 0, 0.35);
     flex-shrink: 0;
 }
+
+.assistant-message.is-streaming {
+    white-space: pre-wrap;
+}
+@keyframes cyhoedduss-cursor-blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.2; }
+}
+.assistant-message.is-streaming::after {
+    content: "▌";
+    display: inline-block;
+    margin-left: 2px;
+    color: #f5a623;
+    font-weight: 400;
+    animation: cyhoedduss-cursor-blink 1.1s ease-in-out infinite;
+}
