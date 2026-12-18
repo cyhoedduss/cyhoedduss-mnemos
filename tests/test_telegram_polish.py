@@ -132,3 +132,35 @@ def test_peek_stream_and_edit_message_text_and_download_guard():
 
     with pytest.raises(TelegramBotError):
         asyncio.run(client.download_file("../secret.txt"))
+
+
+def test_telegram_sends_generated_image_with_generated_dir_fallback(tmp_path):
+    from pathlib import Path
+    from cyhoedduss.app import NexusApplication
+    from cyhoedduss.storage.file_storage import FileStorageManager
+
+    storage = FileStorageManager(root_dir=tmp_path / "storage")
+    gen_dir = storage.ensure_ready() / "generated"
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    img = gen_dir / "rumah_pegunungan.jpg"
+    img.write_bytes(b"\xff\xd8\xffdemo")
+
+    sent = []
+
+    class DummyClient:
+        async def send_chat_action(self, chat_id, action):
+            sent.append(("action", chat_id, action))
+
+        async def send_photo(self, chat_id, path, caption=None):
+            sent.append(("photo", chat_id, Path(path).name, caption))
+
+    app = object.__new__(NexusApplication)
+    app.file_storage = storage
+    app._generated_images_buffer = ["rumah_pegunungan.jpg"]
+    app._send_telegram_text = lambda client, chat_id, text, reply_markup=None, edit_message_id=None: sent.append(
+        ("text", chat_id, text)
+    )
+
+    app._flush_telegram_generated_images(DummyClient(), 123)
+    assert any(item[0] == "photo" and item[2] == "rumah_pegunungan.jpg" for item in sent)
+    assert app._generated_images_buffer == []

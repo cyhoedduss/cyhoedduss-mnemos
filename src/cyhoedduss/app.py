@@ -3518,6 +3518,7 @@ class NexusApplication:
                 self._send_telegram_text(
                     client, chat_id, reply_chunk, reply_markup=markup
                 )
+            self._flush_telegram_generated_images(client, chat_id)
             return
 
         if edit_message_id is not None and len(chunks) == 1:
@@ -3535,17 +3536,43 @@ class NexusApplication:
                     client, chat_id, reply_chunk, reply_markup=markup
                 )
 
+        self._flush_telegram_generated_images(client, chat_id)
+
+    def _flush_telegram_generated_images(self, client, chat_id):
+        import asyncio
+        from pathlib import Path
+
         gen_buf = getattr(self, "_generated_images_buffer", None)
-        if gen_buf and hasattr(client, "send_photo"):
-            to_send = list(gen_buf)
-            gen_buf.clear()
-            for rel_name in to_send:
+        if not gen_buf or not hasattr(client, "send_photo"):
+            return
+        to_send = list(gen_buf)
+        gen_buf.clear()
+        for rel_name in to_send:
+            fp = None
+            for candidate in (rel_name, f"generated/{Path(rel_name).name}"):
                 try:
-                    fp = self.file_storage.resolve_file(rel_name)
-                    asyncio.run(client.send_chat_action(chat_id, "upload_photo"))
-                    asyncio.run(client.send_photo(chat_id, fp, caption=f"🎨 {fp.name}"))
+                    resolved = self.file_storage.resolve_file(candidate)
+                    if resolved.is_file():
+                        fp = resolved
+                        break
                 except Exception:
-                    pass
+                    continue
+            if fp is None:
+                self._send_telegram_text(
+                    client,
+                    chat_id,
+                    f"Gambar '{Path(rel_name).name}' tersimpan, tapi gagal ditemukan untuk dikirim otomatis.",
+                )
+                continue
+            try:
+                asyncio.run(client.send_chat_action(chat_id, "upload_photo"))
+                asyncio.run(client.send_photo(chat_id, fp, caption=f"🎨 {fp.name}"))
+            except Exception as exc:
+                self._send_telegram_text(
+                    client,
+                    chat_id,
+                    f"Gambar '{fp.name}' tersimpan di storage, tapi gagal dikirim ke Telegram: {exc}",
+                )
 
     def _run_telegram_chat(self, *, client=None, max_polls=None):
         import time
@@ -3583,6 +3610,7 @@ class NexusApplication:
         self._header_rendered = True
 
         try:
+            previous_output("Menghubungkan ke Telegram Bot...")
             me = asyncio.run(client.get_me())
             if hasattr(client, "set_my_commands"):
                 try:
@@ -3608,7 +3636,7 @@ class NexusApplication:
 
                 try:
                     updates = asyncio.run(
-                        client.get_updates(offset=offset, timeout=25)
+                        client.get_updates(offset=offset, timeout=15)
                     )
                 except CyhoeddussError as exc:
                     previous_output(f"Peringatan Telegram: {exc}")
