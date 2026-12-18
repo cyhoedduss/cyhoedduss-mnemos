@@ -452,7 +452,7 @@ class NexusApplication:
 
             return f"v{version('cyhoedduss-storage')}"
         except Exception:
-            return "v2.3.2"
+            return "v2.3.3"
 
     def render_header(self):
         self._header_rendered = False
@@ -3739,6 +3739,8 @@ class NexusApplication:
         elif auto_resume and getattr(self, "_active_conversation_id", None) is None:
             self._resume_latest_session()
 
+        self._play_diamond_loader("Memasuki ruang percakapan...", duration=1.0)
+
         if (
             self.interactive_terminal
             and self.input_fn is input
@@ -6543,7 +6545,13 @@ class NexusApplication:
                     self._refresh_menu_screen()
                     self.output(f"Error: {exc}")
                     self._pause_menu_result()
+        except KeyboardInterrupt:
+            pass
         finally:
+            try:
+                self._play_diamond_loader("Menutup CYHOEDDUSS-MNEMOS...", duration=0.6)
+            except Exception:
+                pass
             try:
                 self._close_smart_memory()
             finally:
@@ -6551,10 +6559,77 @@ class NexusApplication:
             self.output("CYHOEDDUSS NEXUS ditutup.")
 
 
+    def _play_diamond_loader(self, label, *, duration=1.0, interval=0.10):
+        """Render a smooth CYHOEDDUSS Pulse Diamonds loading bar on TTY terminals."""
+        import time
+
+        if (
+            not getattr(self, "interactive_terminal", False)
+            or getattr(self, "input_fn", None) is not input
+            or not sys.stdout.isatty()
+        ):
+            return
+
+        dim = "\033[38;2;175;130;35m"
+        mid = "\033[38;5;220m"
+        peak = "\033[1m\033[38;5;220m"
+        if not getattr(self, "color", True):
+            frames = (
+                "◇ ✦ ◇ · ·",
+                "· ◇ ✦ ◇ ·",
+                "· · ◇ ✦ ◇",
+                "· ◇ ✦ ◇ ·",
+            )
+            lbl = str(label)
+        else:
+            frames = (
+                f"{mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET} {dim}· ·{RESET}",
+                f"{dim}·{RESET} {mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET} {dim}·{RESET}",
+                f"{dim}· ·{RESET} {mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET}",
+                f"{dim}·{RESET} {mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET} {dim}·{RESET}",
+            )
+            lbl = f"{mid}{label}{RESET}"
+
+        if hasattr(self, "_clear_screen"):
+            self._clear_screen()
+        if hasattr(self, "render_header"):
+            self.render_header()
+        if hasattr(self, "output"):
+            self.output("")
+
+        import shutil
+        term = shutil.get_terminal_size((60, 24))
+        cols = max(20, term.columns)
+        pad_frame = " " * max(0, (cols - 9) // 2)
+        pad_lbl = " " * max(0, (cols - len(str(label))) // 2)
+
+        end_at = time.monotonic() + max(0.0, float(duration))
+        idx = 0
+        try:
+            sys.stdout.write(f"\033[?25l\n\r\033[2K{pad_lbl}{lbl}\033[1A")
+            sys.stdout.flush()
+            while True:
+                frame = frames[idx % len(frames)]
+                sys.stdout.write(f"\r\033[2K{pad_frame}{frame}")
+                sys.stdout.flush()
+                idx += 1
+                remaining = end_at - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(interval, remaining))
+        except KeyboardInterrupt:
+            pass
+        finally:
+            sys.stdout.write("\r\033[2K\n\r\033[2K\033[1A\033[?25h")
+            sys.stdout.flush()
+
     def _ensure_vault_gate(self):
         if getattr(self.vault, "is_unlocked", False):
             self._open_smart_memory()
             return True
+
+        if self.interactive_terminal and self.input_fn is input:
+            self._play_diamond_loader("Menyiapkan Vault...", duration=1.0)
 
         while self.running:
             self._clear_screen()
@@ -6619,6 +6694,7 @@ class NexusApplication:
                     self.vault.unlock(phrase)
                     self._open_smart_memory()
                     self.output("Vault berhasil dibuka.")
+                self._play_diamond_loader("Mempersiapkan sesi...", duration=0.9)
                 return True
             except (CyhoeddussError, ValueError) as exc:
                 self.output(f"Error: {exc}")

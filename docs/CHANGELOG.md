@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.3.3] - 2026-12-18
+
+### Ditambahkan
+- **Animasi transisi *Pulse Diamonds* (`app.py`)**: loader 2 baris rata tengah tepat di bawah header dengan warna gold terang (`\033[38;5;220m`) selaras garis header, membersihkan layar sebelum animasi, serta berjalan mulus (kursor disembunyikan saat animasi) saat menyiapkan Vault, setelah Vault terbuka, sebelum memasuki percakapan, dan saat keluar (`0` atau `Ctrl+C`).
+
+### Diperbaiki
+- **Auto-kirim gambar hasil `generate_image` di Telegram (`app.py`)**: mengekstrak helper `_flush_telegram_generated_images()` dan memanggilnya di jalur *streaming* (sebelum early `return`) maupun non-*streaming*, lengkap dengan fallback `generated/<nama_file>` dan pemberitahuan error bila gagal.
+- **UX mulai & tutup Telegram Bot (`app.py`)**: menampilkan `"Menghubungkan ke Telegram Bot..."` sebelum `get_me()` dan menurunkan timeout polling `get_updates` dari `25` ke `15` detik.
+
 ## [2.3.2] - 2026-12-18
 
 ### Keamanan
