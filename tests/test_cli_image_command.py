@@ -58,3 +58,27 @@ def test_cli_image_command_storage_picker_and_open(tmp_path, monkeypatch):
 
     app._image_command(("clear",))
     assert app._pending_images == ()
+
+
+def test_cli_image_command_blocks_path_outside_storage(tmp_path):
+    from types import SimpleNamespace
+
+    storage_dir = tmp_path / "storage"
+    storage_dir.mkdir()
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"\x89PNG\r\n\x1a\nout")
+    inside = storage_dir / "inside.png"
+    inside.write_bytes(b"\x89PNG\r\n\x1a\nin")
+
+    outputs = []
+    app = object.__new__(NexusApplication)
+    app._pending_images = ()
+    app.output = outputs.append
+    app.file_storage = SimpleNamespace(root_dir=storage_dir)
+    app._scan_recent_images = lambda limit=100: []
+
+    assert app._resolve_image_target(str(outside)) is None
+    assert "dibatasi" in outputs[-1]
+
+    resolved_in = app._resolve_image_target(str(inside))
+    assert resolved_in == inside.resolve()

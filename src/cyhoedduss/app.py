@@ -452,7 +452,7 @@ class NexusApplication:
 
             return f"v{version('cyhoedduss-storage')}"
         except Exception:
-            return "v2.3.1"
+            return "v2.3.2"
 
     def render_header(self):
         self._header_rendered = False
@@ -3179,14 +3179,26 @@ class NexusApplication:
                 self.output(f"Nomor gambar tidak valid ({idx}). Ketik /image list (1-{len(candidates)}).")
                 return None
             return Path(candidates[idx - 1])
-        direct = Path(token).expanduser()
-        if direct.is_file():
-            return direct
-        # Fallback: cari nama file di storage MNEMOS
+        # Cari nama file di dalam storage MNEMOS terlebih dahulu
         for _, _, path in self._scan_recent_images(limit=100):
             if path.name.lower() == low:
                 return path
-        return direct
+        direct = Path(token).expanduser()
+        if direct.exists():
+            storage = getattr(self, "file_storage", None)
+            if storage is not None and getattr(storage, "root_dir", None) is not None:
+                root = Path(storage.root_dir).resolve()
+            else:
+                from .storage.file_storage import resolve_default_storage_dir
+                root = resolve_default_storage_dir().resolve()
+            resolved = direct.resolve()
+            if resolved != root and root not in resolved.parents:
+                self.output("Akses gambar dibatasi di dalam folder storage MNEMOS.")
+                return None
+            if resolved.is_file():
+                return resolved
+        self.output(f"File gambar tidak ditemukan di storage MNEMOS: {token}")
+        return None
 
     def _image_command(self, args=()):
         """Kelola & lampirkan gambar dari storage MNEMOS (Vision & termux-open)."""

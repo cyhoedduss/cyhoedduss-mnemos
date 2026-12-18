@@ -362,15 +362,28 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
             if on_upload is None:
                 self._reply_json(404, {"error": "not_available"})
                 return
+            if self.headers.get("Transfer-Encoding") is not None:
+                self._reply_json(400, {"error": "unsupported_transfer_encoding"})
+                return
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) != 1:
+                self._reply_json(400, {"error": "invalid_length"})
+                return
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
+                length = int(lengths[0])
+            except (ValueError, TypeError):
                 self._reply_json(400, {"error": "invalid_length"})
                 return
             if length <= 0 or length > MAX_UPLOAD_BODY_SIZE:
                 self._reply_json(413, {"error": "file_too_large"})
                 return
+            if self.headers.get_content_type() != "application/json":
+                self._reply_json(400, {"error": "invalid_content_type"})
+                return
             raw = self.rfile.read(length)
+            if len(raw) != length:
+                self._reply_json(400, {"error": "incomplete_body"})
+                return
             try:
                 payload = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):

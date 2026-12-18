@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.3.2] - 2026-12-18
+
+### Keamanan
+- **Hardening sandbox Python (`run_storage_python`)**: memblokir impor langsung `from os import execv/fork/...` di AST guard, menutup event runtime `os.exec`, `os.fork`, `os.forkpty`, dan `os.popen` di `sys.addaudithook`, serta memperbaiki bug prioritas operator pada `_SITE_ALLOW`.
+- **Proteksi SSRF & batas ukuran unduhan AI Horde (`image_gen.py`)**: memvalidasi URL gambar dengan `_is_safe_public_url()` dan membatasi unduhan *streaming* maupun hasil *decode* base64 maksimal 10 MB.
+- **Validasi header ketat di `/api/upload` Web Chat (`handlers.py`)**: menolak `Transfer-Encoding`, duplikat `Content-Length`, `Content-Type` selain `application/json`, serta memeriksa kelengkapan body sambil mempertahankan status `413 file_too_large`.
+- **Verifikasi rantai symlink di `save_stream()` (`file_storage.py`)**: mencegah penulisan keluar `cyhoedduss-storage` lewat symlink pada folder `uploads/` atau subfolder.
+- **Pembatasan path `/image` CLI di storage MNEMOS (`app.py`)**: `/image <path>` dan `/image open <path>` menolak file maupun symlink yang mengarah ke luar `cyhoedduss-storage` (Web Chat 📎 dan Telegram tetap bebas).
+
 ## [2.3.1] - 2026-12-18
 
 ### Ditambahkan

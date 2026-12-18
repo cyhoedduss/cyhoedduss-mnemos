@@ -12,10 +12,12 @@ import httpx
 
 from .errors import ProviderError
 from .providers.transport import create_secure_ssl_context
+from .web_search import _is_safe_public_url
 
 CF_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 AIHORDE_BASE_URL = "https://stablehorde.net/api/v2"
 DEFAULT_AIHORDE_KEY = "0000000000"
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 def _slugify(text: str, *, max_len: int = 36) -> str:
@@ -131,13 +133,35 @@ async def generate_image_aihorde(
                         raise ProviderError("AI Horde selesai tanpa hasil gambar.")
                     raw_img = str(gens[0].get("img") or "").strip()
                     if raw_img.startswith("https://"):
-                        img_res = await client.get(raw_img)
-                        if img_res.status_code == 200:
-                            return img_res.content, ".webp"
+                        if not _is_safe_public_url(raw_img):
+                            raise ProviderError(
+                                "URL gambar dari AI Horde tidak aman atau mengarah ke jaringan internal."
+                            )
+                        async with client.stream("GET", raw_img) as img_res:
+                            if img_res.status_code != 200:
+                                raise ProviderError(
+                                    f"Gagal mengunduh hasil AI Horde (HTTP {img_res.status_code})."
+                                )
+                            chunks = []
+                            total = 0
+                            async for chunk in img_res.aiter_bytes():
+                                total += len(chunk)
+                                if total > MAX_IMAGE_BYTES:
+                                    raise ProviderError(
+                                        "Ukuran gambar dari AI Horde melebihi batas maksimal 10 MB."
+                                    )
+                                chunks.append(chunk)
+                            return b"".join(chunks), ".webp"
+                    if len(raw_img) > (MAX_IMAGE_BYTES * 4) // 3 + 4:
                         raise ProviderError(
-                            f"Gagal mengunduh hasil AI Horde (HTTP {img_res.status_code})."
+                            "Ukuran gambar base64 dari AI Horde melebihi batas maksimal 10 MB."
                         )
-                    return base64.b64decode(raw_img), ".webp"
+                    decoded = base64.b64decode(raw_img)
+                    if len(decoded) > MAX_IMAGE_BYTES:
+                        raise ProviderError(
+                            "Ukuran gambar dari AI Horde melebihi batas maksimal 10 MB."
+                        )
+                    return decoded, ".webp"
             raise ProviderError("Antrean AI Horde melewati batas waktu.")
     except ProviderError:
         raise

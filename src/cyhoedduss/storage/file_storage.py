@@ -404,14 +404,20 @@ class FileStorageManager:
                 f"{format_size(self.max_file_bytes)}."
             )
 
+        root = self.ensure_ready().resolve()
         rel_path = self.sanitize_relative_path(filename, allow_dir=False)
         clean_name = rel_path.as_posix()
         dest = self._next_available_path(clean_name)
+        self._verify_no_symlink_chain(root, dest)
+        resolved_dest = dest.resolve()
+        if resolved_dest == root or root not in resolved_dest.parents:
+            raise ValidationError("Akses file di luar folder storage ditolak.")
         total = 0
         remaining = content_length
 
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
+            self._verify_no_symlink_chain(root, dest)
             with dest.open("wb") as out:
                 while True:
                     to_read = CHUNK_SIZE
@@ -911,7 +917,13 @@ class FileStorageManager:
             raise ValidationError(f"Syntax error di script Python: {exc}") from exc
 
         blocked_modules = {"subprocess", "pty", "ctypes"}
-        blocked_os_attrs = {"system", "popen", "spawnl", "spawnlp", "spawnv", "spawnvp", "execv", "execl"}
+        blocked_os_attrs = {
+            "system", "popen", "fork", "forkpty",
+            "spawnl", "spawnle", "spawnlp", "spawnlpe",
+            "spawnv", "spawnve", "spawnvp", "spawnvpe",
+            "execl", "execle", "execlp", "execlpe",
+            "execv", "execve", "execvp", "execvpe",
+        }
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -922,6 +934,10 @@ class FileStorageManager:
                 top = node.module.split(".")[0]
                 if top in blocked_modules:
                     raise ValidationError(f"Modul '{top}' tidak diizinkan di sandbox storage.")
+                if node.module == "os":
+                    for alias in node.names:
+                        if alias.name in blocked_os_attrs:
+                            raise ValidationError(f"Impor 'os.{alias.name}' tidak diizinkan di sandbox storage.")
             elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
                 if node.value.id == "os" and node.attr in blocked_os_attrs:
                     raise ValidationError(f"Pemanggilan 'os.{node.attr}' tidak diizinkan di sandbox storage.")
@@ -1002,7 +1018,7 @@ class FileStorageManager:
             "_ROOT = os.path.realpath(sys.argv[1])\n"
             "_TARGET = os.path.realpath(sys.argv[2])\n"
             "_READ_ALLOW = tuple(os.path.realpath(os.path.join(p, 'lib')) for p in (sys.prefix, sys.base_prefix, sys.exec_prefix) if p)\n"
-            "_SITE_ALLOW = tuple(os.path.realpath(p) for p in sys.path if p and 'site-packages' in p or 'lib/python' in p)\n"
+            "_SITE_ALLOW = tuple(os.path.realpath(p) for p in sys.path if p and ('site-packages' in p or 'lib/python' in p))\n"
             "_SAFE_PREFIXES = _READ_ALLOW + _SITE_ALLOW\n"
             "def _in_dir(path_val, base):\n"
             "    return path_val == base or path_val.startswith(base + os.sep)\n"
@@ -1034,7 +1050,7 @@ class FileStorageManager:
             "        _check_path(args[1], write=True)\n"
             "    elif event in ('os.chdir', 'os.scandir', 'os.listdir') and args:\n"
             "        _check_path(args[0], write=False)\n"
-            "    elif event in ('os.symlink', 'os.link', 'os.mkfifo', 'os.mknod', 'subprocess.Popen', 'os.system', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
+            "    elif event in ('os.symlink', 'os.link', 'os.mkfifo', 'os.mknod', 'subprocess.Popen', 'os.system', 'os.popen', 'os.exec', 'os.fork', 'os.forkpty', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
             "        raise PermissionError(f'Operasi sistem {event} dilarang di sandbox')\n"
             "    elif event in ('socket.connect', 'socket.sendto', 'socket.bind'):\n"
             "        raise PermissionError('Operasi jaringan dilarang di sandbox storage')\n"

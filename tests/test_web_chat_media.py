@@ -65,3 +65,52 @@ def test_web_chat_upload_and_file_endpoints(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_web_chat_upload_validates_headers(tmp_path):
+    from cyhoedduss.web_chat.server import LocalWebChatServer
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    token = "test-token-hdr"
+    handler = create_handler(
+        token,
+        static_dir,
+        on_upload=lambda name, mime, data: {"ok": True, "kind": "file", "name": name},
+    )
+    server = LocalWebChatServer(handler, token=token)
+    with server:
+        host, port = server.address
+        base = f"http://{host}:{port}"
+        body = json.dumps({
+            "filename": "note.txt",
+            "mime_type": "text/plain",
+            "data_b64": base64.b64encode(b"halo").decode("ascii"),
+        }).encode("utf-8")
+
+        req_ct = urllib.request.Request(
+            f"{base}/api/upload?token={token}",
+            data=body,
+            headers={"Content-Type": "text/plain", "Origin": base},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req_ct)
+            raise AssertionError("Harusnya 400 invalid_content_type")
+        except urllib.error.HTTPError as err:
+            assert err.code == 400
+
+        req_te = urllib.request.Request(
+            f"{base}/api/upload?token={token}",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Origin": base,
+                "Transfer-Encoding": "chunked",
+            },
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req_te)
+            raise AssertionError("Harusnya 400 unsupported_transfer_encoding")
+        except urllib.error.HTTPError as err:
+            assert err.code == 400

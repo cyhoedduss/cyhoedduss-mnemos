@@ -96,3 +96,38 @@ def test_phase2_runtime_audit_hook_blocks_escape_cyenc_and_network(tmp_path):
     res4 = mgr.execute_prepared_python(mgr.prepare_python_run("normal.py"))
     assert res4["returncode"] == 0
     assert "DONE" in res4["stdout"]
+
+
+def test_phase2_blocks_from_os_imports_and_exec_hook(tmp_path):
+    mgr = FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+
+    for bad_code in (
+        "from os import execv\n",
+        "from os import fork\n",
+        "from os import execve\n",
+    ):
+        p = mgr.root_dir / "bad_from.py"
+        p.write_text(bad_code, encoding="utf-8")
+        with pytest.raises(ValidationError):
+            mgr.prepare_python_run("bad_from.py")
+
+    dyn_exec = mgr.root_dir / "dyn_exec.py"
+    dyn_exec.write_text(
+        "fn = getattr(__import__('os'), 'execv')\n"
+        "fn('/bin/true', ['/bin/true'])\n",
+        encoding="utf-8",
+    )
+    res_exec = mgr.execute_prepared_python(mgr.prepare_python_run("dyn_exec.py"))
+    assert res_exec["returncode"] != 0
+    assert "PermissionError" in res_exec["stderr"]
+
+    dyn_fork = mgr.root_dir / "dyn_fork.py"
+    dyn_fork.write_text(
+        "fn = getattr(__import__('os'), 'fork')\n"
+        "fn()\n",
+        encoding="utf-8",
+    )
+    res_fork = mgr.execute_prepared_python(mgr.prepare_python_run("dyn_fork.py"))
+    assert res_fork["returncode"] != 0
+    assert "PermissionError" in res_fork["stderr"]

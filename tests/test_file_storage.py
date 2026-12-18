@@ -148,3 +148,21 @@ class TestFileStorage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_save_stream_blocks_symlink_directory(tmp_path):
+    import io
+    import pytest
+    from cyhoedduss.errors import ValidationError
+    from cyhoedduss.storage.file_storage import FileStorageManager
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    storage_dir = tmp_path / "storage"
+    mgr = FileStorageManager(root_dir=storage_dir)
+    mgr.ensure_ready()
+    (storage_dir / "uploads").symlink_to(outside)
+
+    with pytest.raises(ValidationError):
+        mgr.save_stream("uploads/evil.txt", io.BytesIO(b"boom"), content_length=4)
+    assert not (outside / "evil.txt").exists()
