@@ -149,6 +149,10 @@ class CursesConversationUI:
         self.history_index = None
         self._history_draft = ""
         self.scroll_offset = 0
+        self._pinned_anchor_line = None
+        self._pin_anim_start = None
+        self._pin_anim_gen = 0
+        self._last_draw_start = 0
         self.screen = None
         self.running = False
         self.suggestions = tuple(suggestions or ())
@@ -339,6 +343,7 @@ class CursesConversationUI:
             self.lines.append("")
             self.line_colors.append(0)
 
+        anchor_line = len(self.lines) if value.startswith("❯ ") else None
         parts = value.split("\n")
         for part in parts:
             self.lines.append(part)
@@ -350,7 +355,29 @@ class CursesConversationUI:
 
         self._stream_active = False
         if value.startswith("❯ "):
+            old_start = getattr(self, "_last_draw_start", 0)
+            old_meta = getattr(self, "_last_draw_meta", None)
+            self._pinned_anchor_line = anchor_line
             self.scroll_offset = 0
+            self._pin_anim_gen = getattr(self, "_pin_anim_gen", 0) + 1
+            gen = self._pin_anim_gen
+            target_start = old_start
+            if old_meta and anchor_line is not None and 0 <= anchor_line < len(self.lines):
+                wrap_w = max(1, old_meta[1] - 1)
+                target_start = 0
+                for prev_line in self.lines[:anchor_line]:
+                    target_start += len(self._wrap_line_with_kv_indent(prev_line, wrap_w))
+            if old_meta and target_start > old_start:
+                self._pin_anim_start = old_start
+                self._draw()
+                threading.Thread(
+                    target=self._run_pin_slide_animation,
+                    args=(gen, old_start, target_start),
+                    name="curses-pin-slide",
+                    daemon=True,
+                ).start()
+                return
+            self._pin_anim_start = None
         elif value.startswith(("Waktu respons:", "Token:")) and self.scroll_offset > 0:
             self._keep_stream_top_visible_locked()
             return
@@ -417,6 +444,41 @@ class CursesConversationUI:
                     daemon=True,
                 )
                 self._stream_thread.start()
+
+    def _run_pin_slide_animation(self, gen, start_row, target_row, duration=0.22, interval=0.016):
+        """Smoothly ease viewport start upward to the newly sent user prompt."""
+        t0 = time.monotonic()
+        delta = target_row - start_row
+        if delta <= 0:
+            with self._lock:
+                if gen == self._pin_anim_gen:
+                    self._pin_anim_start = None
+                    self._draw()
+            return
+        last_pos = start_row
+        while True:
+            elapsed = time.monotonic() - t0
+            progress = min(1.0, elapsed / duration)
+            eased = 1.0 - (1.0 - progress) ** 3
+            pos = start_row + int(round(delta * eased))
+            with self._lock:
+                if (
+                    not self.running
+                    or gen != self._pin_anim_gen
+                    or self.scroll_offset != 0
+                ):
+                    if gen == self._pin_anim_gen:
+                        self._pin_anim_start = None
+                    return
+                if progress >= 1.0:
+                    self._pin_anim_start = None
+                    self._draw()
+                    return
+                if pos != last_pos:
+                    self._pin_anim_start = pos
+                    last_pos = pos
+                    self._draw()
+            time.sleep(interval)
 
     def _keep_stream_top_visible_locked(self):
         """Always anchor the viewport so the latest user prompt ('❯ ') stays at row 0."""
@@ -926,8 +988,26 @@ class CursesConversationUI:
                 self.scroll_offset = min(
                     max(0, self.scroll_offset), max_offset
                 )
-                end = len(wrapped) - self.scroll_offset
-                start = max(0, end - chat_height)
+                anim_start = getattr(self, "_pin_anim_start", None)
+                pinned_idx = getattr(self, "_pinned_anchor_line", None)
+                if anim_start is not None and self.scroll_offset == 0:
+                    start = min(max(0, int(anim_start)), len(wrapped))
+                    end = min(len(wrapped), start + chat_height)
+                elif (
+                    pinned_idx is not None
+                    and 0 <= pinned_idx < len(self.lines)
+                    and self.scroll_offset == 0
+                ):
+                    wrap_w = max(1, width - 1)
+                    anchor_wrapped_start = 0
+                    for prev_line in self.lines[:pinned_idx]:
+                        anchor_wrapped_start += len(self._wrap_line_with_kv_indent(prev_line, wrap_w))
+                    start = min(anchor_wrapped_start, len(wrapped))
+                    end = min(len(wrapped), start + chat_height)
+                else:
+                    end = len(wrapped) - self.scroll_offset
+                    start = max(0, end - chat_height)
+                self._last_draw_start = start
                 visible = wrapped[start:end]
                 self._last_draw_meta = (height, width, chat_top, chat_height, len(wrapped))
 
@@ -1025,7 +1105,7 @@ class CursesConversationUI:
             for index, line in enumerate(visible_input):
                 y = prompt_top + index
                 self._safe_add(
-                    y, 0, line, width - 1, neutral_attr
+                    y, 0, line, width - 1, gold_bright_attr
                 )
                 if index == 0:
                     self._safe_add(y, 0, "❯ ", 2, prompt_attr)
