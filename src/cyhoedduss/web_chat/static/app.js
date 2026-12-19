@@ -460,6 +460,15 @@
         createAssistantCard(text, compact, false, true);
     }
 
+    function applyCascadeWave(container) {
+        const blocks = container.querySelectorAll(":scope > p, :scope > h1, :scope > h2, :scope > h3, :scope > ul > li, :scope > ol > li, :scope > .code-block");
+        blocks.forEach((el, idx) => {
+            el.classList.add("cascade-line");
+            const delayMs = Math.min(idx * 105, 2100);
+            el.style.animationDelay = `${delayMs}ms`;
+        });
+    }
+
     function finalizeStream(stream) {
         if (!stream) return;
         if (stream.rafId !== null) {
@@ -472,6 +481,9 @@
         const { card, body, rawText } = stream;
         body.classList.remove("is-streaming");
         renderMarkdown(body, rawText);
+        if (!stream.flushedLiveLines) {
+            applyCascadeWave(body);
+        }
 
         if (rawText.trim() && !card.querySelector(".assistant-actions")) {
             const actions = document.createElement("div");
@@ -485,36 +497,101 @@
             card.appendChild(actions);
         }
         updateThinking();
-        scrollToBottom(false);
+        if (!stream.scrolledToTop && card.isConnected) {
+            stream.scrolledToTop = true;
+            try {
+                card.scrollIntoView({ behavior: "smooth", block: "start" });
+            } catch (_) {}
+        }
+    }
+
+    function appendLiveMarkdownLine(container, lineText) {
+        const trimmed = lineText.trim();
+        if (!trimmed) {
+            return;
+        }
+        const headingMatch = lineText.match(/^(#{1,3})\s+(.+)$/);
+        if (headingMatch) {
+            const h = document.createElement(`h${headingMatch[1].length}`);
+            h.className = "cascade-line";
+            appendInlineFormatted(h, headingMatch[2]);
+            container.appendChild(h);
+            return;
+        }
+        if (/^\s*[-*]\s+/.test(lineText)) {
+            let ul = container.lastElementChild;
+            if (!ul || ul.tagName !== "UL") {
+                ul = document.createElement("ul");
+                container.appendChild(ul);
+            }
+            const li = document.createElement("li");
+            li.className = "cascade-line";
+            appendInlineFormatted(li, lineText.replace(/^\s*[-*]\s+/, ""));
+            ul.appendChild(li);
+            return;
+        }
+        const olMatch = lineText.match(/^\s*(\d+)\.\s+([\s\S]*)$/);
+        if (olMatch) {
+            let ol = container.lastElementChild;
+            if (!ol || ol.tagName !== "OL") {
+                ol = document.createElement("ol");
+                const startVal = parseInt(olMatch[1], 10);
+                if (startVal > 1) ol.start = startVal;
+                container.appendChild(ol);
+            }
+            const li = document.createElement("li");
+            li.className = "cascade-line";
+            appendInlineFormatted(li, olMatch[2]);
+            ol.appendChild(li);
+            return;
+        }
+        const p = document.createElement("p");
+        p.className = "cascade-line";
+        appendInlineFormatted(p, lineText);
+        container.appendChild(p);
     }
 
     function scheduleStreamTick() {
         const stream = activeStream;
         if (!stream || stream.rafId !== null) return;
-        const tick = () => {
+        const tick = (now = performance.now()) => {
             if (activeStream !== stream) return;
             stream.rafId = null;
+            if (stream.lastTickAt && now - stream.lastTickAt < 105) {
+                stream.rafId = window.requestAnimationFrame(tick);
+                return;
+            }
+            stream.lastTickAt = now;
             const target = stream.rawText;
-            const remaining = target.length - stream.shownLen;
-            if (remaining > 0) {
-                let step = 1;
-                if (remaining > 80) {
-                    step = Math.ceil(remaining / 6);
-                } else if (remaining >= 31) {
-                    step = 4;
-                } else if (remaining >= 13) {
-                    step = 2;
+            const nlIdx = target.indexOf("\n", stream.shownLen);
+            if (nlIdx !== -1) {
+                const lineText = target.slice(stream.shownLen, nlIdx);
+                stream.shownLen = nlIdx + 1;
+                if (lineText.trimStart().startsWith("```")) {
+                    stream.inCodeFence = !stream.inCodeFence;
                 }
-                const wasNearBottom = isNearBottom();
-                stream.shownLen = Math.min(target.length, stream.shownLen + step);
-                stream.body.textContent = target.slice(0, stream.shownLen);
-                const sh = messages.scrollHeight;
-                if (sh !== stream.lastScrollHeight) {
-                    stream.lastScrollHeight = sh;
-                    scrollToBottom(wasNearBottom);
+                if (stream.inCodeFence) {
+                    let pre = stream.body.lastElementChild;
+                    if (!pre || !pre.classList.contains("live-code")) {
+                        pre = document.createElement("pre");
+                        pre.className = "code-block live-code cascade-line";
+                        stream.body.appendChild(pre);
+                    }
+                    if (!lineText.trimStart().startsWith("```")) {
+                        pre.textContent += (pre.textContent ? "\n" : "") + lineText;
+                    }
+                } else if (!lineText.trimStart().startsWith("```")) {
+                    appendLiveMarkdownLine(stream.body, lineText);
+                }
+                stream.flushedLiveLines = true;
+                if (!stream.scrolledToTop && stream.card.isConnected) {
+                    stream.scrolledToTop = true;
+                    try {
+                        stream.card.scrollIntoView({ behavior: "smooth", block: "start" });
+                    } catch (_) {}
                 }
             }
-            if (stream.shownLen < stream.rawText.length) {
+            if (target.indexOf("\n", stream.shownLen) !== -1) {
                 stream.rafId = window.requestAnimationFrame(tick);
             } else if (stream.endingStream) {
                 finalizeStream(stream);
@@ -530,6 +607,11 @@
         stream.rafId = null;
         stream.endingStream = false;
         stream.lastScrollHeight = 0;
+        stream.lastTickAt = 0;
+        stream.flushedLiveLines = false;
+        stream.inCodeFence = false;
+        stream.scrolledToTop = false;
+        stream.body.textContent = "";
         stream.body.classList.add("is-streaming");
         activeStream = stream;
         updateThinking();
