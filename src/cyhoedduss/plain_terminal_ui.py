@@ -494,20 +494,25 @@ class PlainTerminalConversationUI:
         with self._lock:
             if self._activity_label:
                 self.stop_activity()
-            if getattr(sys.stdout, "isatty", lambda: False)() and len(text) > 8:
-                pos = 0
-                total = len(text)
-                while pos < total:
-                    step = self._stream_ease_out_step(total - pos)
-                    self._write_stream_raw_locked(text[pos:pos + step])
-                    pos += step
-                    if pos < total:
-                        time.sleep(0.008)
-            else:
+            if not getattr(sys.stdout, "isatty", lambda: False)():
                 self._write_stream_raw_locked(text)
+                return
+            pending = getattr(self, "_stream_pending_line", "") + text
+            while "\n" in pending:
+                line_part, pending = pending.split("\n", 1)
+                self._write_stream_raw_locked(line_part + "\n")
+                if line_part.strip():
+                    time.sleep(0.105)
+                else:
+                    time.sleep(0.055)
+            self._stream_pending_line = pending
 
     def finish_stream(self):
         with self._lock:
+            pending = getattr(self, "_stream_pending_line", "")
+            if pending:
+                self._stream_pending_line = ""
+                self._write_stream_raw_locked(pending)
             self._clear_stream_cursor_locked()
             if getattr(self, "_pending_star", False):
                 self._pending_star = False
@@ -517,25 +522,14 @@ class PlainTerminalConversationUI:
             sys.stdout.write(f"{RESET}\n" if self.color else "\n")
             sys.stdout.flush()
 
-    def stream_text_smooth(self, text, prefix="", delay_sec=0.008):
-        """Stream completed text smoothly with an ease-out curve to stdout."""
+    def stream_text_smooth(self, text, prefix="", delay_sec=0.105):
+        """Stream completed text line-by-line (105ms) with pure forward-append styling."""
+        del delay_sec
         raw = str(text or "")
         self.begin_stream(prefix)
         try:
-            if not raw:
-                return
-            if not getattr(sys.stdout, "isatty", lambda: False)():
+            if raw:
                 self.write_stream(raw)
-                return
-            pos = 0
-            total = len(raw)
-            while pos < total:
-                step = self._stream_ease_out_step(total - pos)
-                end = min(total, pos + step)
-                self.write_stream(raw[pos:end])
-                pos = end
-                if pos < total and delay_sec > 0:
-                    time.sleep(delay_sec)
         finally:
             self.finish_stream()
 
