@@ -160,6 +160,12 @@ class CursesConversationUI:
         self._activity_frame = 0
         self._activity_stop = None
         self._activity_thread = None
+        self._stream_active = False
+        self._stream_target = ""
+        self._stream_shown = 0
+        self._stream_ending = False
+        self._stream_event = threading.Event()
+        self._stream_thread = None
 
     def set_status(self, status):
         with self._lock:
@@ -343,7 +349,13 @@ class CursesConversationUI:
             self.line_colors.append(self._named_attr("gold_warm"))
 
         self._stream_active = False
-        self.scroll_offset = 0
+        if value.startswith("❯ "):
+            self.scroll_offset = 0
+        elif value.startswith(("Waktu respons:", "Token:")) and self.scroll_offset > 0:
+            self._keep_stream_top_visible_locked()
+            return
+        elif self.scroll_offset == 0:
+            self.scroll_offset = 0
         self._draw()
 
     def begin_stream(self, prefix=""):
@@ -354,6 +366,13 @@ class CursesConversationUI:
                 self.lines.append("")
                 self.line_colors.append(0)
                 self.scroll_offset = 0
+            # Anchor at the most recent user prompt ("❯ ") so question + tool chips + "▎ gemini" stay visible
+            anchor_idx = max(0, len(self.lines) - 1)
+            for back_idx in range(len(self.lines) - 1, max(-1, len(self.lines) - 20), -1):
+                if self.lines[back_idx].startswith("❯ "):
+                    anchor_idx = back_idx
+                    break
+            self._stream_start_line = anchor_idx
             self._stream_active = True
             self.begin_activity("Menunggu respons...")
 
@@ -377,18 +396,85 @@ class CursesConversationUI:
                 self.line_colors.append(0)
             self._stream_active = True
 
-        if self.screen is not None and len(chunk) > 12:
-            pos = 0
-            total = len(chunk)
-            while pos < total:
-                step = self._stream_ease_out_step(total - pos)
-                sub = chunk[pos:pos + step]
-                pos += step
-                self._append_stream_raw(sub)
-                if pos < total:
-                    time.sleep(0.016)
+        if self.screen is None:
+            self._append_stream_raw(chunk)
             return
-        self._append_stream_raw(chunk)
+
+        with self._lock:
+            if not hasattr(self, "_stream_event"):
+                self._stream_target = ""
+                self._stream_shown = 0
+                self._stream_ending = False
+                self._stream_event = threading.Event()
+                self._stream_thread = None
+            self._stream_target += chunk
+            self._stream_ending = False
+            self._stream_event.set()
+            if self._stream_thread is None or not self._stream_thread.is_alive():
+                self._stream_thread = threading.Thread(
+                    target=self._run_stream_consumer,
+                    name="curses-stream-consumer",
+                    daemon=True,
+                )
+                self._stream_thread.start()
+
+    def _keep_stream_top_visible_locked(self):
+        """Always anchor the viewport so the latest user prompt ('❯ ') stays at row 0."""
+        meta = getattr(self, "_last_draw_meta", None)
+        if not meta:
+            return
+        _h, width, _chat_top, chat_height, _total = meta
+        if width < 20 or chat_height <= 0:
+            return
+        # Always locate the latest user prompt directly inside self.lines
+        anchor_idx = getattr(self, "_stream_start_line", 0)
+        for back_idx in range(len(self.lines) - 1, -1, -1):
+            if self.lines[back_idx].startswith("❯ "):
+                anchor_idx = back_idx
+                break
+        if anchor_idx < 0 or anchor_idx >= len(self.lines):
+            return
+        wrap_w = max(1, width - 1)
+        wrapped, _ = self._wrapped_lines_and_colors(wrap_w)
+        reply_wrapped = 0
+        for line in self.lines[anchor_idx:]:
+            reply_wrapped += len(self._wrap_line_with_kv_indent(line, wrap_w))
+        if reply_wrapped > chat_height:
+            self.scroll_offset = min(max(0, len(wrapped) - chat_height), reply_wrapped - chat_height)
+        else:
+            self.scroll_offset = 0
+
+    def _run_stream_consumer(self):
+        """Reveal _stream_target line-by-line every 105ms, keeping the reply top visible."""
+        while True:
+            with self._lock:
+                target = self._stream_target
+                shown = self._stream_shown
+                ending = self._stream_ending
+                nl_idx = target.find("\n", shown)
+                if nl_idx != -1:
+                    sub = target[shown:nl_idx + 1]
+                    self._stream_shown = nl_idx + 1
+                elif ending and shown < len(target):
+                    sub = target[shown:]
+                    self._stream_shown = len(target)
+                else:
+                    sub = ""
+                    if ending:
+                        self._stream_thread = None
+                        return
+                    self._stream_event.clear()
+
+            if sub:
+                self._append_stream_raw(sub, draw_after=False)
+                with self._lock:
+                    was_anchored = self.scroll_offset > 0
+                    self._keep_stream_top_visible_locked()
+                    if not (was_anchored and self.scroll_offset > 0):
+                        self._draw()
+                time.sleep(0.105)
+            else:
+                self._stream_event.wait(timeout=0.05)
 
     def _fast_redraw_stream_line(self, line_text, attr):
         meta = getattr(self, "_last_draw_meta", None)
@@ -428,7 +514,7 @@ class CursesConversationUI:
         except curses.error:
             return False
 
-    def _append_stream_raw(self, chunk):
+    def _append_stream_raw(self, chunk, draw_after=True):
         with self._lock:
             if not self.lines:
                 self.lines.append("")
@@ -459,44 +545,55 @@ class CursesConversationUI:
             for part in parts[1:]:
                 self.lines.append(part)
                 self.line_colors.append(stream_attr)
-            self._draw()
+            if draw_after:
+                self._draw()
 
     def finish_stream(self):
-        """Mark the current streamed response as complete."""
+        """Drain any buffered stream text smoothly, then finalize the block."""
         with self._lock:
+            self._stream_ending = True
+            ev = getattr(self, "_stream_event", None)
+            if ev is not None:
+                ev.set()
+            thread = getattr(self, "_stream_thread", None)
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=8.0)
+        with self._lock:
+            target = getattr(self, "_stream_target", "")
+            shown = getattr(self, "_stream_shown", 0)
+            if shown < len(target):
+                leftover = target[shown:]
+                self._stream_shown = len(target)
+            else:
+                leftover = ""
+        if leftover:
+            self._append_stream_raw(leftover)
+        with self._lock:
+            self._stream_target = ""
+            self._stream_shown = 0
+            self._stream_ending = False
+            self._stream_thread = None
             self._stream_active = False
         self.stop_activity()
 
     @staticmethod
     def _stream_ease_out_step(remaining: int) -> int:
         if remaining > 80:
-            return max(1, (remaining + 5) // 6)
+            return max(1, (remaining + 7) // 8)
         if remaining >= 31:
             return 4
         if remaining >= 13:
             return 2
         return 1
 
-    def stream_text_smooth(self, text, prefix="", chunk_size=3, delay_sec=0.016):
-        """Stream complete text smoothly with an ease-out curve to the curses UI."""
-        del chunk_size
+    def stream_text_smooth(self, text, prefix="", chunk_size=3, delay_sec=0.018):
+        """Stream complete text smoothly via the Producer-Consumer ease-out buffer."""
+        del chunk_size, delay_sec
         raw = str(text or "")
         self.begin_stream(prefix)
         try:
-            if not raw:
-                return
-            if self.screen is None:
+            if raw:
                 self.write_stream(raw)
-                return
-            pos = 0
-            total = len(raw)
-            while pos < total:
-                step = self._stream_ease_out_step(total - pos)
-                end = min(total, pos + step)
-                self._append_stream_raw(raw[pos:end])
-                pos = end
-                if pos < total and delay_sec > 0:
-                    time.sleep(delay_sec)
         finally:
             self.finish_stream()
             self._draw()

@@ -330,7 +330,7 @@ class PlainTerminalConversationUI:
     @staticmethod
     def _stream_ease_out_step(remaining: int) -> int:
         if remaining > 80:
-            return max(1, (remaining + 5) // 6)
+            return max(1, (remaining + 7) // 8)
         if remaining >= 31:
             return 4
         if remaining >= 13:
@@ -494,7 +494,7 @@ class PlainTerminalConversationUI:
         with self._lock:
             if self._activity_label:
                 self.stop_activity()
-            if getattr(sys.stdout, "isatty", lambda: False)() and len(text) > 12:
+            if getattr(sys.stdout, "isatty", lambda: False)() and len(text) > 8:
                 pos = 0
                 total = len(text)
                 while pos < total:
@@ -502,7 +502,7 @@ class PlainTerminalConversationUI:
                     self._write_stream_raw_locked(text[pos:pos + step])
                     pos += step
                     if pos < total:
-                        time.sleep(0.010)
+                        time.sleep(0.008)
             else:
                 self._write_stream_raw_locked(text)
 
@@ -517,7 +517,7 @@ class PlainTerminalConversationUI:
             sys.stdout.write(f"{RESET}\n" if self.color else "\n")
             sys.stdout.flush()
 
-    def stream_text_smooth(self, text, prefix="", delay_sec=0.010):
+    def stream_text_smooth(self, text, prefix="", delay_sec=0.008):
         """Stream completed text smoothly with an ease-out curve to stdout."""
         raw = str(text or "")
         self.begin_stream(prefix)
