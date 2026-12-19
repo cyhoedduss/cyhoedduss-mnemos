@@ -4,6 +4,7 @@ import re
 import shutil
 import sys
 import threading
+import textwrap
 import time
 
 
@@ -220,7 +221,72 @@ class PlainTerminalConversationUI:
             return f"{DIM}{BRONZE}{plain}{RESET}"
         if plain.startswith("Percakapan dimulai."):
             return f"{MUTED}{plain}{RESET}"
+        stripped = plain.lstrip()
+        indent = plain[:len(plain) - len(stripped)]
+        if (stripped.startswith("[") and stripped.endswith("]")) or (
+            stripped.endswith(":")
+            and len(stripped) <= 48
+            and not stripped.startswith(("http", "❯", "▎"))
+        ) or stripped.startswith(("Folder kerja storage:", "Sumber")):
+            return f"{indent}{BOLD}{GOLD}{stripped}{RESET}"
+        m_kv = re.match(r"^(\s*)([A-Za-z][A-Za-z0-9 /_()-]{1,28})(\s*:\s*)(.+)$", plain)
+        if m_kv and not stripped.startswith("http"):
+            lead, key, sep, val = m_kv.groups()
+            val_upper = val.strip().upper().lstrip("● ").strip()
+            if val_upper in ("ONLINE", "UNLOCKED", "TERBUKA", "ACTIVE", "ON", "TERSEDIA", "AKTIF"):
+                val_styled = f"{BOLD}{SAGE}{val}{RESET}"
+            elif val_upper in ("OFFLINE", "LOCKED", "TERKUNCI", "OFF", "INACTIVE", "TIDAK TERSEDIA", "NONAKTIF"):
+                val_styled = f"{BOLD}{RED}{val}{RESET}"
+            elif val_upper in ("CHECKING", "DIPERLUKAN"):
+                val_styled = f"{BOLD}{GOLD}{val}{RESET}"
+            else:
+                val_styled = f"{IVORY}{val}{RESET}"
+            return f"{lead}{GOLD}{key}{RESET}{MUTED}{sep}{RESET}{val_styled}"
+        m_bracket = re.match(r"^(\s*)(\[\d+\])(\s+)(.*)$", plain)
+        if m_bracket:
+            lead, num, sp, rest = m_bracket.groups()
+            rest = rest.replace("[bawaan]", f"{BRONZE}[bawaan]{IVORY}")
+            return f"{lead}{BOLD}{GOLD}{num}{RESET}{sp}{IVORY}{rest}{RESET}"
+        m_num = re.match(r"^(\s*)(\d+\.)(\s+)(.*)$", plain)
+        if m_num:
+            lead, num, sp, rest = m_num.groups()
+            return f"{lead}{BOLD}{GOLD}{num}{RESET}{sp}{IVORY}{rest}{RESET}"
         return f"{IVORY}{plain}{RESET}"
+
+    @staticmethod
+    def _wrap_hanging_plain(plain: str, width: int) -> list[str]:
+        if not plain or len(plain) <= width:
+            return [plain]
+        stripped = plain.lstrip()
+        if stripped.startswith(("http://", "https://", "❯ ", "▎ ")):
+            return [plain]
+        m_kv = re.match(r"^(\s*[A-Za-z][A-Za-z0-9 /_()-]{1,28}\s*:\s*)(.+)$", plain)
+        if m_kv and not stripped.startswith("http"):
+            prefix, body = m_kv.groups()
+            sub_indent = " " * len(prefix)
+            if len(sub_indent) < width - 12:
+                return textwrap.wrap(
+                    body,
+                    width=width,
+                    initial_indent=prefix,
+                    subsequent_indent=sub_indent,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                ) or [plain]
+        m_list = re.match(r"^(\s*(?:\[\d+\]|\d+\.)\s+)(.+)$", plain)
+        if m_list:
+            prefix, body = m_list.groups()
+            sub_indent = " " * len(prefix)
+            if len(sub_indent) < width - 12:
+                return textwrap.wrap(
+                    body,
+                    width=width,
+                    initial_indent=prefix,
+                    subsequent_indent=sub_indent,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                ) or [plain]
+        return [plain]
 
     def write(self, value="", compact=False):
         if value is None:
@@ -231,11 +297,18 @@ class PlainTerminalConversationUI:
         with self._lock:
             self._clear_spinner_line()
             parts = raw.split("\n")
+            term_w = max(32, shutil.get_terminal_size(fallback=(64, 24)).columns - 1)
             for idx, part in enumerate(parts):
                 plain = ANSI_ESCAPE.sub("", part)
                 if idx == 0 and plain.startswith("❯ "):
                     print(self._centered_divider("✦ ◈ ✦", dim=True), flush=True)
-                print(self._style_line(part), flush=True)
+                wrapped = self._wrap_hanging_plain(plain, term_w)
+                if len(wrapped) == 1:
+                    print(self._style_line(part), flush=True)
+                else:
+                    print(self._style_line(wrapped[0]), flush=True)
+                    for cont in wrapped[1:]:
+                        print(f"{IVORY}{cont}{RESET}" if self.color else cont, flush=True)
             self._stream_active = False
 
     def begin_stream(self, prefix=""):
@@ -251,26 +324,220 @@ class PlainTerminalConversationUI:
                 else:
                     sys.stdout.write(str(prefix))
                 sys.stdout.flush()
+            self._reset_stream_style_state_locked()
             self._stream_active = True
+
+    @staticmethod
+    def _stream_ease_out_step(remaining: int) -> int:
+        if remaining > 80:
+            return max(1, (remaining + 5) // 6)
+        if remaining >= 31:
+            return 4
+        if remaining >= 13:
+            return 2
+        return 1
+
+    def _clear_stream_cursor_locked(self):
+        if getattr(self, "_cursor_shown", False):
+            sys.stdout.write("\033[1D\033[K")
+            self._cursor_shown = False
+
+    def _reset_stream_style_state_locked(self):
+        self._stream_line_buf = ""
+        self._in_bold = False
+        self._in_code = False
+        self._in_num_prefix = False
+        self._pending_star = False
+        self._line_is_heading = False
+        self._at_line_start = True
+
+    def _write_stream_raw_locked(self, text: str):
+        if not text:
+            return
+        self._clear_stream_cursor_locked()
+        show_cursor = bool(self.color and getattr(sys.stdout, "isatty", lambda: False)())
+        if not self.color:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            return
+
+        if not hasattr(self, "_at_line_start"):
+            self._reset_stream_style_state_locked()
+
+        if getattr(self, "_pending_star", False):
+            self._pending_star = False
+            text = "*" + text
+
+        out = []
+        active_code = ""
+
+        def _emit(code: str, s: str):
+            nonlocal active_code
+            if not s:
+                return
+            if code != active_code:
+                out.append(code if code else RESET)
+                active_code = code
+            out.append(s)
+
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == "\n":
+                self._in_bold = False
+                self._in_code = False
+                self._in_num_prefix = False
+                self._line_is_heading = False
+                self._at_line_start = True
+                if active_code:
+                    out.append(RESET)
+                    active_code = ""
+                out.append("\n")
+                i += 1
+                continue
+
+            if self._at_line_start:
+                if ch == " " and not self._in_num_prefix:
+                    out.append(ch)
+                    i += 1
+                    continue
+                if ch.isdigit():
+                    self._in_num_prefix = True
+                    _emit(f"{BOLD}{GOLD}", ch)
+                    i += 1
+                    continue
+                if self._in_num_prefix and ch == ".":
+                    self._in_num_prefix = False
+                    self._at_line_start = False
+                    _emit(f"{BOLD}{GOLD}", ".")
+                    out.append(RESET)
+                    active_code = ""
+                    i += 1
+                    continue
+                if self._in_num_prefix:
+                    self._in_num_prefix = False
+                    self._at_line_start = False
+                else:
+                    if ch == "#":
+                        self._line_is_heading = True
+                        self._at_line_start = False
+                        _emit(f"{BOLD}{GOLD}", ch)
+                        i += 1
+                        continue
+                    if ch in ("-", "*", "•") and (i + 1 >= n or text[i + 1] == " "):
+                        self._at_line_start = False
+                        _emit(f"{BOLD}{GOLD}", ch)
+                        out.append(RESET)
+                        active_code = ""
+                        i += 1
+                        continue
+                    if text[i:].startswith("---"):
+                        self._at_line_start = False
+                        _emit(BRONZE, "---")
+                        out.append(RESET)
+                        active_code = ""
+                        i += 3
+                        continue
+                    self._at_line_start = False
+
+            if self._line_is_heading:
+                _emit(f"{BOLD}{GOLD}", ch)
+                i += 1
+                continue
+
+            if ch == "*" and i + 1 == n:
+                self._pending_star = True
+                i += 1
+                continue
+
+            if ch == "*" and i + 1 < n and text[i + 1] == "*":
+                self._in_bold = not self._in_bold
+                _emit(f"{BOLD}{GOLD}", "**")
+                if not self._in_bold:
+                    out.append(RESET)
+                    active_code = ""
+                i += 2
+                continue
+
+            if ch == "`":
+                self._in_code = not self._in_code
+                _emit(SAGE, "`")
+                if not self._in_code:
+                    out.append(RESET)
+                    active_code = ""
+                i += 1
+                continue
+
+            if self._in_bold:
+                _emit(f"{BOLD}{GOLD}", ch)
+            elif self._in_code:
+                _emit(SAGE, ch)
+            else:
+                _emit(IVORY, ch)
+            i += 1
+
+        if active_code:
+            out.append(RESET)
+        sys.stdout.write("".join(out))
+        if show_cursor and not text.endswith("\n"):
+            sys.stdout.write(f"{BOLD}{GOLD}▌{RESET}")
+            self._cursor_shown = True
+        sys.stdout.flush()
 
     def write_stream(self, chunk):
         if not chunk:
             return
+        text = ANSI_ESCAPE.sub("", str(chunk))
+        if not text:
+            return
         with self._lock:
             if self._activity_label:
                 self.stop_activity()
-            text = ANSI_ESCAPE.sub("", str(chunk))
-            if self.color:
-                sys.stdout.write(f"{IVORY}{text}{RESET}")
+            if getattr(sys.stdout, "isatty", lambda: False)() and len(text) > 12:
+                pos = 0
+                total = len(text)
+                while pos < total:
+                    step = self._stream_ease_out_step(total - pos)
+                    self._write_stream_raw_locked(text[pos:pos + step])
+                    pos += step
+                    if pos < total:
+                        time.sleep(0.010)
             else:
-                sys.stdout.write(text)
-            sys.stdout.flush()
+                self._write_stream_raw_locked(text)
 
     def finish_stream(self):
         with self._lock:
+            self._clear_stream_cursor_locked()
+            if getattr(self, "_pending_star", False):
+                self._pending_star = False
+                sys.stdout.write(f"{IVORY}*{RESET}" if self.color else "*")
+            self._reset_stream_style_state_locked()
             self._stream_active = False
             sys.stdout.write(f"{RESET}\n" if self.color else "\n")
             sys.stdout.flush()
+
+    def stream_text_smooth(self, text, prefix="", delay_sec=0.010):
+        """Stream completed text smoothly with an ease-out curve to stdout."""
+        raw = str(text or "")
+        self.begin_stream(prefix)
+        try:
+            if not raw:
+                return
+            if not getattr(sys.stdout, "isatty", lambda: False)():
+                self.write_stream(raw)
+                return
+            pos = 0
+            total = len(raw)
+            while pos < total:
+                step = self._stream_ease_out_step(total - pos)
+                end = min(total, pos + step)
+                self.write_stream(raw[pos:end])
+                pos = end
+                if pos < total and delay_sec > 0:
+                    time.sleep(delay_sec)
+        finally:
+            self.finish_stream()
 
     def suspend_call(self, callback, *args, **kwargs):
         self.stop_activity()

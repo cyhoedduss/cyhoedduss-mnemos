@@ -3,6 +3,8 @@
 import curses
 import os
 import re
+import sys
+import shutil
 import textwrap
 import threading
 import time
@@ -649,8 +651,27 @@ class CursesConversationUI:
             if item.casefold().startswith(prefix)
         ]
 
+    def _sync_real_terminal_size(self):
+        if self.screen is None:
+            return
+        try:
+            real = shutil.get_terminal_size(fallback=(0, 0))
+            if real.lines < 5 or real.columns < 20:
+                return
+            cur_h, cur_w = self.screen.getmaxyx()
+            if (cur_h, cur_w) == (real.lines, real.columns):
+                return
+            if hasattr(curses, "resizeterm"):
+                curses.resizeterm(real.lines, real.columns)
+            elif hasattr(curses, "update_lines_cols"):
+                curses.update_lines_cols()
+            self._last_draw_meta = None
+        except (curses.error, OSError, ValueError):
+            pass
+
     def _handle_resize(self):
         """Sync terminal dimensions and force a full curses redraw."""
+        self._sync_real_terminal_size()
         if hasattr(curses, "update_lines_cols"):
             try:
                 curses.update_lines_cols()
@@ -668,6 +689,8 @@ class CursesConversationUI:
             return
 
         try:
+            if getattr(sys.stdout, "isatty", lambda: False)():
+                self._sync_real_terminal_size()
             height, width = self.screen.getmaxyx()
 
             if height < 5 or width < 20:
