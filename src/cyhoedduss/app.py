@@ -2814,8 +2814,11 @@ class NexusApplication:
                     )
                     previous_output(url)
 
-            while self.running and not session.exit_requested:
-                time.sleep(0.1)
+            try:
+                while self.running and not session.exit_requested:
+                    time.sleep(0.1)
+            except KeyboardInterrupt:
+                previous_output("\nWeb Chat dihentikan.")
 
         finally:
             try:
