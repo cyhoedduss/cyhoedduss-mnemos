@@ -49,12 +49,14 @@
     function updateVisualViewport() {
         const viewport = window.visualViewport;
         const height = viewport ? viewport.height : window.innerHeight;
-        const top = viewport ? viewport.offsetTop : 0;
-
         document.documentElement.style.setProperty(
             "--app-height",
-            `${Math.max(1, Math.round(height))}px` ); document.documentElement.style.setProperty( "--app-top", `${Math.max(0, Math.round(top))}px`
+            `${Math.max(1, Math.round(height))}px`
         );
+        document.documentElement.style.setProperty("--app-top", "0px");
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+            window.scrollTo(0, 0);
+        }
     }
 
     updateVisualViewport();
@@ -379,13 +381,49 @@
         appendStyledStatusValue(parent, raw);
     }
 
+    let lastUserEl = null;
+    let activePinTimer = null;
+
+    function updateTurnBottomSpace(assistantEl = null) {
+        if (!lastUserEl || !messages.contains(lastUserEl)) {
+            messages.style.paddingBottom = "";
+            return;
+        }
+        const viewH = messages.clientHeight;
+        const usedH = lastUserEl.offsetHeight + (assistantEl ? assistantEl.offsetHeight + 12 : 0) + 32;
+        const needed = Math.max(20, viewH - usedH);
+        messages.style.paddingBottom = `${needed}px`;
+    }
+
+    function pinUserBubbleToTop(el, assistantEl = null) {
+        if (!el || !messages.contains(el)) return;
+        updateTurnBottomSpace(assistantEl);
+        const topTarget = Math.max(0, el.offsetTop - 12);
+        messages.scrollTo({ top: topTarget, behavior: "smooth" });
+    }
+
     function addUserMessage(text) {
         removeWelcome();
         const el = document.createElement("div");
         el.className = "user-message";
         el.textContent = text;
         messages.appendChild(el);
-        scrollToBottom(true);
+        lastUserEl = el;
+        if (activePinTimer) {
+            window.clearTimeout(activePinTimer);
+            activePinTimer = null;
+        }
+        window.requestAnimationFrame(() => {
+            try {
+                pinUserBubbleToTop(el, activeStream ? activeStream.card : null);
+            } catch (_) {}
+        });
+        activePinTimer = window.setTimeout(() => {
+            activePinTimer = null;
+            try {
+                pinUserBubbleToTop(el, activeStream ? activeStream.card : null);
+            } catch (_) {}
+        }, 300);
         return el;
     }
 
@@ -497,12 +535,8 @@
             card.appendChild(actions);
         }
         updateThinking();
-        if (!stream.scrolledToTop && card.isConnected) {
-            stream.scrolledToTop = true;
-            try {
-                card.scrollIntoView({ behavior: "smooth", block: "start" });
-            } catch (_) {}
-        }
+        window.requestAnimationFrame(() => updateTurnBottomSpace(card));
+
     }
 
     function appendLiveMarkdownLine(container, lineText) {
@@ -584,12 +618,8 @@
                     appendLiveMarkdownLine(stream.body, lineText);
                 }
                 stream.flushedLiveLines = true;
-                if (!stream.scrolledToTop && stream.card.isConnected) {
-                    stream.scrolledToTop = true;
-                    try {
-                        stream.card.scrollIntoView({ behavior: "smooth", block: "start" });
-                    } catch (_) {}
-                }
+                updateTurnBottomSpace(stream.card);
+
             }
             if (target.indexOf("\n", stream.shownLen) !== -1) {
                 stream.rafId = window.requestAnimationFrame(tick);
@@ -630,6 +660,8 @@
 
     function clearMessagesView() {
         finishStream(true);
+        lastUserEl = null;
+        messages.style.paddingBottom = "";
         messages.replaceChildren();
     }
 

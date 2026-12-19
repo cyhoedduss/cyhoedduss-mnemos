@@ -41,11 +41,12 @@ select {
 
 .app {
     position: fixed;
-    top: var(--app-top, 0px);
+    top: 0;
     left: 0;
     right: 0;
     width: min(820px, 100%);
-    height: var(--app-height, 100dvh);
+    bottom: 0;
+    height: auto;
     min-height: 0;
     margin: 0 auto;
     overflow: hidden;
@@ -445,6 +446,7 @@ select {
 }
 
 .messages {
+    position: relative;
     flex: 1;
     min-height: 0;
     padding: 20px 2px 20px;
@@ -1246,4 +1248,15 @@ textarea:disabled {
     opacity: 0;
     animation: cyhoedduss-cascade-in 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     will-change: opacity, transform;
+}
+.messages {
+    scroll-padding-top: 12px;
+}
+.user-message {
+    scroll-margin-top: 12px;
+}
+
+html, body {
+    overflow: hidden;
+    overscroll-behavior: none;
 }
