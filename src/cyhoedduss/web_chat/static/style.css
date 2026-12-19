@@ -1200,3 +1200,34 @@ textarea:disabled {
     font-weight: 400;
     animation: cyhoedduss-cursor-blink 1.1s ease-in-out infinite;
 }
+
+.assistant-card.info-output {
+    margin: 2px 0;
+    padding: 0;
+}
+.assistant-card.info-output .assistant-message p {
+    margin: 1px 0;
+}
+.assistant-message ol li::marker {
+    color: #ffd700;
+    font-weight: 700;
+}
+.mnemos-gold {
+    color: #ffd700;
+    font-weight: 600;
+}
+.mnemos-bronze {
+    color: #d98a2b;
+    font-weight: 600;
+}
+.mnemos-colon {
+    color: #9e9e9e;
+}
+.mnemos-status-ok {
+    color: #86c98a;
+    font-weight: 600;
+}
+.mnemos-status-err {
+    color: #e06c75;
+    font-weight: 600;
+}

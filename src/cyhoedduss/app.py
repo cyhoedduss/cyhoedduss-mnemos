@@ -2772,19 +2772,47 @@ class NexusApplication:
             url = server.start()
             previous_output("Web Chat lokal sedang berjalan.")
 
-            try:
-                subprocess.Popen(
-                    ["termux-open-url", url],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-            except OSError:
-                previous_output(
-                    "Browser tidak dapat dibuka otomatis. "
-                    "Buka alamat berikut secara manual:"
-                )
-                previous_output(url)
+            import shutil
+
+            opened = False
+            if shutil.which("am"):
+                try:
+                    proc = subprocess.run(
+                        [
+                            "am",
+                            "start",
+                            "--user",
+                            "0",
+                            "-a",
+                            "android.intent.action.VIEW",
+                            "-d",
+                            url,
+                            "--es",
+                            "com.android.browser.application_id",
+                            "com.cyhoedduss.mnemos",
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        check=False,
+                    )
+                    opened = proc.returncode == 0
+                except (OSError, subprocess.SubprocessError):
+                    opened = False
+            if not opened:
+                try:
+                    subprocess.Popen(
+                        ["termux-open-url", url],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                except OSError:
+                    previous_output(
+                        "Browser tidak dapat dibuka otomatis. "
+                        "Buka alamat berikut secara manual:"
+                    )
+                    previous_output(url)
 
             while self.running and not session.exit_requested:
                 time.sleep(0.1)

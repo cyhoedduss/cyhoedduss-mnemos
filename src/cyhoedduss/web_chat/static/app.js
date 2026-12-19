@@ -172,7 +172,7 @@
         }
     }
 
-    function renderMarkdown(container, rawText) {
+    function renderMarkdown(container, rawText, isInfo = false) {
         container.replaceChildren();
         const text = String(rawText || "");
         const lines = text.split("\n");
@@ -294,10 +294,89 @@
             const p = document.createElement("p");
             pLines.forEach((pLine, idx) => {
                 if (idx > 0) p.appendChild(document.createElement("br"));
-                appendInlineFormatted(p, pLine);
+                if (isInfo) { appendStatusLine(p, pLine); } else { appendInlineFormatted(p, pLine); }
             });
             container.appendChild(p);
         }
+    }
+
+    function appendStyledStatusValue(parent, valueText) {
+        const valRegex = /(\b(?:ONLINE|UNLOCKED|TERBUKA|ACTIVE|ON|Tersedia|Aktif|OFFLINE|LOCKED|TERKUNCI|OFF|INACTIVE|CHECKING|Diperlukan|Tidak tersedia|Nonaktif)\b|\[bawaan\])/g;
+        const posSet = new Set(["ONLINE", "UNLOCKED", "TERBUKA", "ACTIVE", "ON", "Tersedia", "Aktif"]);
+        const negSet = new Set(["OFFLINE", "LOCKED", "TERKUNCI", "OFF", "INACTIVE", "Tidak tersedia", "Nonaktif"]);
+        let last = 0;
+        let m;
+        while ((m = valRegex.exec(valueText)) !== null) {
+            if (m.index > last) {
+                appendInlineFormatted(parent, valueText.slice(last, m.index));
+            }
+            const tok = m[0];
+            const span = document.createElement("span");
+            if (tok === "[bawaan]") {
+                span.className = "mnemos-bronze";
+            } else if (posSet.has(tok)) {
+                span.className = "mnemos-status-ok";
+            } else if (negSet.has(tok)) {
+                span.className = "mnemos-status-err";
+            } else {
+                span.className = "mnemos-gold";
+            }
+            span.textContent = tok;
+            parent.appendChild(span);
+            last = valRegex.lastIndex;
+        }
+        if (last < valueText.length) {
+            appendInlineFormatted(parent, valueText.slice(last));
+        }
+    }
+
+    function appendStatusLine(parent, line) {
+        const raw = String(line || "");
+        const trimmed = raw.trim();
+
+        if (/^\[[^\]]+\]$/.test(trimmed)) {
+            const span = document.createElement("span");
+            span.className = "mnemos-gold";
+            span.textContent = raw;
+            parent.appendChild(span);
+            return;
+        }
+
+        const brMatch = raw.match(/^(\s*\[\d+\])([\s\S]*)$/);
+        if (brMatch) {
+            const numSpan = document.createElement("span");
+            numSpan.className = "mnemos-gold";
+            numSpan.textContent = brMatch[1];
+            parent.appendChild(numSpan);
+            appendStyledStatusValue(parent, brMatch[2]);
+            return;
+        }
+
+        if (/^[^:]{2,48}:$/.test(trimmed)) {
+            const span = document.createElement("span");
+            span.className = "mnemos-gold";
+            span.textContent = raw;
+            parent.appendChild(span);
+            return;
+        }
+
+        const kvMatch = raw.match(/^(\s*[^:\n]{1,36}?\s*)(:)(\s*[\s\S]*)$/);
+        if (kvMatch && !/^https?$/i.test(kvMatch[1].trim())) {
+            const keySpan = document.createElement("span");
+            keySpan.className = "mnemos-gold";
+            keySpan.textContent = kvMatch[1];
+            parent.appendChild(keySpan);
+
+            const colonSpan = document.createElement("span");
+            colonSpan.className = "mnemos-colon";
+            colonSpan.textContent = kvMatch[2];
+            parent.appendChild(colonSpan);
+
+            appendStyledStatusValue(parent, kvMatch[3]);
+            return;
+        }
+
+        appendStyledStatusValue(parent, raw);
     }
 
     function addUserMessage(text) {
@@ -323,22 +402,26 @@
         );
     }
 
-    function createAssistantCard(text, compact = false, streaming = false) {
+    function createAssistantCard(text, compact = false, streaming = false, hideCopy = false) {
         removeWelcome();
         const notice = !streaming && isSystemNotice(text);
         const card = document.createElement("div");
-        card.className = notice ? "assistant-card system-notice" : "assistant-card";
+        card.className = notice
+            ? "assistant-card system-notice"
+            : hideCopy
+                ? "assistant-card info-output"
+                : "assistant-card";
 
         const body = document.createElement("div");
         body.className = "assistant-message";
         if (streaming) {
             body.textContent = text;
         } else {
-            renderMarkdown(body, text);
+            renderMarkdown(body, text, hideCopy);
         }
         card.appendChild(body);
 
-        if (!compact && !streaming && !notice && text && text.trim()) {
+        if (!compact && !streaming && !notice && !hideCopy && text && text.trim()) {
             const actions = document.createElement("div");
             actions.className = "assistant-actions";
             const copyBtn = document.createElement("button");
@@ -374,7 +457,7 @@
             return;
         }
 
-        createAssistantCard(text, compact, false);
+        createAssistantCard(text, compact, false, true);
     }
 
     function finalizeStream(stream) {
@@ -1036,7 +1119,8 @@
 
             finishStream();
             setStatus("Sesi berakhir · Kembali ke Termux");
-            appendAssistant("Percakapan selesai. Kamu dapat melanjutkan dari menu utama CYHOEDDUSS-MNEMOS di Termux.", true);
+            appendAssistant("Percakapan selesai. Tab ini aman ditutup atau gunakan kembali dari Termux.", true);
+            window.setTimeout(() => { try { window.close(); } catch (_) {} }, 250);
         } catch (_) {
             setStatus("Koneksi sesi berakhir");
         }
