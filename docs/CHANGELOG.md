@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.3.4] - 2026-12-19
+
+### Ditambahkan
+- **Animasi transisi *60 FPS Pure-Star RGB Wave* (`app.py`)**: upgrade `_play_diamond_loader()` menjadi 11 bintang `✦` tetap (tanpa ganti simbol atau toggle `bold`), gradasi 3-stop Truecolor RGB ke gold cerah MNEMOS `(255, 215, 0)` dengan kilau putih-emas `(255, 242, 185)`, gelombang Gaussian lebar (`sigma² = 4.2`), dan kurva *cubic ease-in-out* pada `interval=0.016s`.
+- **Streaming *ease-out* & polish lintas antarmuka (`web_chat`, `terminal_ui.py`, `plain_terminal_ui.py`)**:
+  - **Web Chat**: kurva `requestAnimationFrame` *ease-out* tanpa cap kaku, `stream_text_smooth()` untuk mode Agent/web-search, guard `wasNearBottom` sebelum pembaruan DOM, polling adaptif, dan kursor emas tipis berdenyut (`▌`).
+  - **Curses Terminal UI**: kurva `_stream_ease_out_step()` + kursor emas live, fungsi `_wrapped_lines_and_colors()` satu lintasan, dan redraw parsial satu baris `_fast_redraw_stream_line()` tanpa `screen.erase()` selama masih di baris wrap yang sama.
+  - **Plain Terminal UI**: *pure forward-append* Markdown/token colorizer dengan *coalescing* ANSI, aksen gold cerah khas MNEMOS (`\033[38;5;220m`) pada `/status`, header, daftar perintah, dan `[N]`, serta *hanging indent* rapi (`_wrap_hanging_plain()`) untuk `/status`, `/skill list`, dan `/storage list`.
+
+### Diperbaiki
+- **Truncation Curses saat keyboard Termux muncul (`terminal_ui.py`)**: menambahkan `_sync_real_terminal_size()` dengan `curses.resizeterm()` agar ukuran layar selalu tersinkronisasi saat soft-keyboard berubah tinggi.
+- **Duplikasi baris wrap di Plain UI (`plain_terminal_ui.py`)**: menghapus pola `\r\033[K` pada teks yang membungkus baris layar ponsel dan menjaga warna token yang terpotong antar-chunk (`_in_num_prefix`, `_pending_star`).
+- **Stabilitas Telegram Bot (`telegram_bot/conversation_ui.py`, `app.py`)**: menonaktifkan *text streaming* berbasis `editMessageText` agar tidak terkena batas rate-limit Telegram Bot API sambil mempertahankan indikator aktivitas `⚙` secara live dan status *typing*.
+
 ## [2.3.3] - 2026-12-18
 
 ### Ditambahkan

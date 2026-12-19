@@ -452,7 +452,7 @@ class NexusApplication:
 
             return f"v{version('cyhoedduss-storage')}"
         except Exception:
-            return "v2.3.3"
+            return "v2.3.4"
 
     def render_header(self):
         self._header_rendered = False
@@ -6560,8 +6560,10 @@ class NexusApplication:
             self.output("CYHOEDDUSS NEXUS ditutup.")
 
 
-    def _play_diamond_loader(self, label, *, duration=1.0, interval=0.10):
-        """Render a smooth CYHOEDDUSS Pulse Diamonds loading bar on TTY terminals."""
+    def _play_diamond_loader(self, label, *, duration=1.0, interval=0.016):
+        """Render a silky 60 FPS pure-star Gaussian RGB gold wave loader on TTY terminals."""
+        import math
+        import shutil
         import time
 
         if (
@@ -6571,25 +6573,15 @@ class NexusApplication:
         ):
             return
 
-        dim = "\033[38;2;175;130;35m"
+        use_color = bool(getattr(self, "color", True))
+        count = 11
+        visual_width = count * 2 - 1
+        dim_rgb = (42, 32, 14)
+        gold_rgb = (255, 215, 0)
+        peak_rgb = (255, 242, 185)
         mid = "\033[38;5;220m"
-        peak = "\033[1m\033[38;5;220m"
-        if not getattr(self, "color", True):
-            frames = (
-                "◇ ✦ ◇ · ·",
-                "· ◇ ✦ ◇ ·",
-                "· · ◇ ✦ ◇",
-                "· ◇ ✦ ◇ ·",
-            )
-            lbl = str(label)
-        else:
-            frames = (
-                f"{mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET} {dim}· ·{RESET}",
-                f"{dim}·{RESET} {mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET} {dim}·{RESET}",
-                f"{dim}· ·{RESET} {mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET}",
-                f"{dim}·{RESET} {mid}◇{RESET} {peak}✦{RESET} {mid}◇{RESET} {dim}·{RESET}",
-            )
-            lbl = f"{mid}{label}{RESET}"
+
+        lbl = f"{mid}{label}{RESET}" if use_color else str(label)
 
         if hasattr(self, "_clear_screen"):
             self._clear_screen()
@@ -6598,26 +6590,47 @@ class NexusApplication:
         if hasattr(self, "output"):
             self.output("")
 
-        import shutil
         term = shutil.get_terminal_size((60, 24))
         cols = max(20, term.columns)
-        pad_frame = " " * max(0, (cols - 9) // 2)
+        pad_frame = " " * max(0, (cols - visual_width) // 2)
         pad_lbl = " " * max(0, (cols - len(str(label))) // 2)
 
-        end_at = time.monotonic() + max(0.0, float(duration))
-        idx = 0
+        dur = max(0.05, float(duration))
+        started_at = time.monotonic()
+        end_at = started_at + dur
         try:
             sys.stdout.write(f"\033[?25l\n\r\033[2K{pad_lbl}{lbl}\033[1A")
             sys.stdout.flush()
             while True:
-                frame = frames[idx % len(frames)]
+                now = time.monotonic()
+                t = min(1.0, max(0.0, (now - started_at) / dur))
+                # Cubic ease-in-out for silky wave glide
+                eased = 4.0 * t * t * t if t < 0.5 else 1.0 - ((-2.0 * t + 2.0) ** 3) / 2.0
+                center = -2.2 + eased * (count + 3.4)
+                parts = []
+                for idx in range(count):
+                    dist = idx - center
+                    glow = math.exp(-(dist * dist) / 4.2)
+                    if use_color:
+                        if glow <= 0.72:
+                            u = glow / 0.72
+                            r = int(dim_rgb[0] + (gold_rgb[0] - dim_rgb[0]) * u)
+                            g = int(dim_rgb[1] + (gold_rgb[1] - dim_rgb[1]) * u)
+                            b = int(dim_rgb[2] + (gold_rgb[2] - dim_rgb[2]) * u)
+                        else:
+                            u = (glow - 0.72) / 0.28
+                            r = int(gold_rgb[0] + (peak_rgb[0] - gold_rgb[0]) * u)
+                            g = int(gold_rgb[1] + (peak_rgb[1] - gold_rgb[1]) * u)
+                            b = int(gold_rgb[2] + (peak_rgb[2] - gold_rgb[2]) * u)
+                        parts.append(f"\033[38;2;{r};{g};{b}m✦")
+                    else:
+                        parts.append("✦")
+                frame = " ".join(parts) + (RESET if use_color else "")
                 sys.stdout.write(f"\r\033[2K{pad_frame}{frame}")
                 sys.stdout.flush()
-                idx += 1
-                remaining = end_at - time.monotonic()
-                if remaining <= 0:
+                if now >= end_at or t >= 1.0:
                     break
-                time.sleep(min(interval, remaining))
+                time.sleep(min(interval, max(0.0, end_at - now)))
         except KeyboardInterrupt:
             pass
         finally:
