@@ -502,9 +502,9 @@ class PlainTerminalConversationUI:
                 line_part, pending = pending.split("\n", 1)
                 self._write_stream_raw_locked(line_part + "\n")
                 if line_part.strip():
-                    time.sleep(0.105)
+                    time.sleep(0.045)
                 else:
-                    time.sleep(0.055)
+                    time.sleep(0.025)
             self._stream_pending_line = pending
 
     def finish_stream(self):
@@ -522,7 +522,7 @@ class PlainTerminalConversationUI:
             sys.stdout.write(f"{RESET}\n" if self.color else "\n")
             sys.stdout.flush()
 
-    def stream_text_smooth(self, text, prefix="", delay_sec=0.105):
+    def stream_text_smooth(self, text, prefix="", delay_sec=0.045):
         """Stream completed text line-by-line (105ms) with pure forward-append styling."""
         del delay_sec
         raw = str(text or "")

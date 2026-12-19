@@ -472,7 +472,7 @@ class CursesConversationUI:
                     self._keep_stream_top_visible_locked()
                     if not (was_anchored and self.scroll_offset > 0):
                         self._draw()
-                time.sleep(0.105)
+                time.sleep(0.045)
             else:
                 self._stream_event.wait(timeout=0.05)
 
