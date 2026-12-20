@@ -226,6 +226,15 @@ class CoreEngine:
             raise ProviderError(
                 f"Request to provider '{resolved_id}' failed."
             ) from None
+        except ProviderError as exc:
+            detail = " ".join(str(exc).split())[:140]
+            if detail and detail != f"Request to provider '{resolved_id}' failed.":
+                raise ProviderError(
+                    f"Request to provider '{resolved_id}' failed ({detail})"
+                ) from None
+            raise ProviderError(
+                f"Request to provider '{resolved_id}' failed."
+            ) from None
         except Exception:
             raise ProviderError(
                 f"Request to provider '{resolved_id}' failed."
@@ -248,9 +257,10 @@ class CoreEngine:
         ):
             raise ProviderError("Provider returned an invalid response model.")
 
+        has_tool_calls = bool(getattr(response, "tool_calls", ()))
         if (
             not isinstance(response.content, str)
-            or not response.content.strip()
+            or (not has_tool_calls and not response.content.strip())
             or "\x00" in response.content
         ):
             raise ProviderError("Provider returned invalid response content.")

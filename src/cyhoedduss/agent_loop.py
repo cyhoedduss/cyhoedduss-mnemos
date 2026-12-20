@@ -152,6 +152,57 @@ def sanitize_tool_leak(text: str) -> str:
     return cleaned
 
 
+def _repair_tool_call_json(raw: str) -> dict[str, Any] | None:
+    """Best-effort repair for truncated/misbracketed JSON tool_call emitted by small/free models."""
+    s = raw.strip()
+    if not s.startswith("{") or "tool_call" not in s:
+        return None
+    normalized_chars: list[str] = []
+    in_str = False
+    esc = False
+    for ch in s:
+        if in_str:
+            if esc:
+                normalized_chars.append(ch)
+                esc = False
+            elif ch == "\\":
+                normalized_chars.append(ch)
+                esc = True
+            elif ch == '"':
+                normalized_chars.append(ch)
+                in_str = False
+            elif ch == "\n":
+                normalized_chars.append("\\n")
+            elif ch == "\r":
+                continue
+            else:
+                normalized_chars.append(ch)
+        else:
+            if ch == '"':
+                in_str = True
+            normalized_chars.append(ch)
+    s = "".join(normalized_chars)
+
+    attempts = [s]
+    if s.endswith(("]", ")")):
+        attempts.append(s[:-1] + "}")
+        attempts.append(s[:-1] + "}}")
+    for base in list(attempts):
+        open_b = base.count("{")
+        close_b = base.count("}")
+        if open_b > close_b and (open_b - close_b) <= 3:
+            attempts.append(base + "}" * (open_b - close_b))
+
+    for cand in attempts:
+        try:
+            data = json.loads(cand)
+        except Exception:
+            continue
+        if isinstance(data, dict) and isinstance(data.get("tool_call"), dict):
+            return data
+    return None
+
+
 def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     """Extract a structured tool_call from model output, or return None."""
     if not isinstance(text, str) or "tool_call" not in text:
@@ -245,6 +296,20 @@ def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
         if name:
             return name, arguments
 
+    # Fallback D: repair malformed JSON tool_call (missing closing '}' / trailing ']' / raw newline)
+    idx_tc = text.find('{"tool_call"')
+    if idx_tc == -1:
+        idx_tc = text.find('{ "tool_call"')
+    if idx_tc != -1:
+        repaired = _repair_tool_call_json(text[idx_tc:])
+        if repaired is not None:
+            call = repaired.get("tool_call")
+            if isinstance(call, dict):
+                name = call.get("name")
+                arguments = call.get("arguments", {})
+                if isinstance(name, str) and name.strip() and isinstance(arguments, dict):
+                    return name.strip(), arguments
+
     return None
 
 
@@ -322,6 +387,7 @@ class AgentLoopRunner:
         working_message = request.message
         last_call_sig = None
         repeat_count = 0
+        seen_calls: dict[str, int] = {}
         native_hint = (
             "[CYHOEDDUSS AGENT]\n"
             "Gunakan tool yang tersedia melalui function calling bila diperlukan untuk menjawab akurat. "
@@ -354,10 +420,24 @@ class AgentLoopRunner:
                     )
                 )
                 if use_native_tools and not is_transient:
-                    use_native_tools = False
-                    last_response = await self.send_fn(
-                        replace(step_req, system_instruction=system_fallback, tools=())
-                    )
+                    first_err = " ".join(str(exc).split())[:120]
+                    try:
+                        if "tool choice is none" in err_low or "tool_use_failed" in err_low:
+                            last_response = await self.send_fn(
+                                replace(step_req, tools=tool_schemas, web_search=False)
+                            )
+                        else:
+                            use_native_tools = False
+                            fb_hint = (
+                                system_fallback
+                                + "\nPENTING: Jangan memanggil function calling native. "
+                                "Jawab langsung atau tulis JSON tool_call sebagai teks biasa."
+                            )
+                            last_response = await self.send_fn(
+                                replace(step_req, system_instruction=fb_hint, tools=(), web_search=False)
+                            )
+                    except Exception:
+                        raise
                 else:
                     raise
 
@@ -378,12 +458,14 @@ class AgentLoopRunner:
 
             for tool_name, arguments in calls_to_run:
                 call_sig = (tool_name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
+                sig_key = f"{call_sig[0]}:{call_sig[1]}"
+                seen_calls[sig_key] = seen_calls.get(sig_key, 0) + 1
                 if call_sig == last_call_sig:
                     repeat_count += 1
                 else:
                     last_call_sig = call_sig
                     repeat_count = 0
-                if repeat_count >= 1:
+                if repeat_count >= 1 or seen_calls[sig_key] >= 2:
                     tool_output = (
                         f"[LOOP_BREAKER] Tool '{tool_name}' dipanggil berulang dengan argumen identik. "
                         "Gunakan hasil sebelumnya untuk melanjutkan langkah lain atau berikan jawaban final."
@@ -414,4 +496,8 @@ class AgentLoopRunner:
         if len(final_msg) > ProviderRequest.MAX_MESSAGE_LENGTH:
             final_msg = final_msg[-ProviderRequest.MAX_MESSAGE_LENGTH:]
         final_req = replace(request, message=final_msg)
-        return await self.send_fn(final_req)
+        final_resp = await self.send_fn(final_req)
+        cleaned = sanitize_tool_leak(final_resp.content)
+        if cleaned != final_resp.content:
+            return replace(final_resp, content=cleaned)
+        return final_resp

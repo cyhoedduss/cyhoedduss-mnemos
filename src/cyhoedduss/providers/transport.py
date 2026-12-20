@@ -586,7 +586,7 @@ class GroqHTTPTransport:
             "Authorization": f"Bearer {credential}",
             "content-type": "application/json",
             "accept": "text/event-stream",
-            "User-Agent": "CYHOEDDUSS-MNEMOS/2.3",
+            "User-Agent": "CYHOEDDUSS-MNEMOS/2.4",
         }
         text_parts = []
         tool_calls_acc: dict[int, dict[str, Any]] = {}
@@ -675,6 +675,8 @@ class GroqHTTPTransport:
         self,
         payload: Mapping[str, Any],
         credential: str,
+        *,
+        _retrying_no_tool: bool = False,
     ) -> Mapping[str, Any]:
         if not isinstance(payload, Mapping):
             raise ProviderError("Invalid Groq request payload.")
@@ -703,6 +705,7 @@ class GroqHTTPTransport:
             "Authorization": f"Bearer {credential}",
             "content-type": "application/json",
             "accept": "application/json",
+            "User-Agent": "CYHOEDDUSS-MNEMOS/2.4",
         }
 
         try:
@@ -720,10 +723,41 @@ class GroqHTTPTransport:
                     json=dict(payload),
                 ) as response:
                     if not 200 <= response.status_code < 300:
-                        raise ProviderHTTPError(
-                            "Groq returned an unsuccessful HTTP status.",
-                            response.status_code,
+                        err_detail = ""
+                        try:
+                            raw_err = await response.aread()
+                            parsed_err = json.loads(raw_err[:2048].decode("utf-8", errors="ignore"))
+                            if isinstance(parsed_err, Mapping):
+                                eobj = parsed_err.get("error")
+                                if isinstance(eobj, Mapping) and eobj.get("message"):
+                                    err_detail = " ".join(str(eobj["message"]).split())[:120]
+                        except Exception:
+                            pass
+                        msg = (
+                            f"Groq returned HTTP {response.status_code}: {err_detail}"
+                            if err_detail
+                            else f"Groq returned HTTP {response.status_code}."
                         )
+                        if (
+                            not _retrying_no_tool
+                            and response.status_code == 400
+                            and "tool choice is none" in err_detail.lower()
+                            and not payload.get("tools")
+                        ):
+                            retry_payload = dict(payload)
+                            msgs = list(retry_payload.get("messages") or [])
+                            msgs.append({
+                                "role": "system",
+                                "content": "IMPORTANT: No tools are available on this turn. Respond directly in plain text without calling any tool.",
+                            })
+                            retry_payload["messages"] = msgs
+                            retry_payload["temperature"] = 0.2
+                            return await self.create_chat_completion(
+                                retry_payload,
+                                credential,
+                                _retrying_no_tool=True,
+                            )
+                        raise ProviderHTTPError(msg, response.status_code)
 
                     chunks = []
                     total = 0

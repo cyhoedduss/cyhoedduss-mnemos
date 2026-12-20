@@ -126,9 +126,11 @@ class CompatibleProviderAdapter(ProviderAdapter):
             if not emitted:
                 emit(response.content)
             return response
-        except Exception:
+        except ProviderError:
+            raise
+        except Exception as exc:
             raise ProviderError(
-                f"Communication with provider '{self.provider_id}' failed."
+                f"Communication with provider '{self.provider_id}' failed: {type(exc).__name__}."
             ) from None
 
     async def _stream_payload(
@@ -188,15 +190,17 @@ class CompatibleProviderAdapter(ProviderAdapter):
 
             return response
 
-        except ProviderHTTPError:
+        except ProviderHTTPError as exc:
             if self.provider_id == "gemini":
                 raise
             raise ProviderError(
-                f"Communication with provider '{self.provider_id}' failed."
+                f"Communication with provider '{self.provider_id}' failed: HTTP {getattr(exc, 'status_code', '?')}."
             ) from None
-        except Exception:
+        except ProviderError:
+            raise
+        except Exception as exc:
             raise ProviderError(
-                f"Communication with provider '{self.provider_id}' failed."
+                f"Communication with provider '{self.provider_id}' failed: {type(exc).__name__}."
             ) from None
 
     async def _send_authenticated_payload(
