@@ -130,8 +130,8 @@ def test_send_with_resilience_honors_retry_after_and_caps_wait():
     app.engine = types.SimpleNamespace(send=fake_send)
     resp = asyncio.run(
         app._send_with_resilience(
-            "groq",
-            ProviderRequest(model="openai/gpt-oss-20b", message="hi"),
+            "gemini",
+            ProviderRequest(model="gemini-4-hydrogen", message="hi"),
             retries=2,
             max_retry_after=30.0,
             sleep_fn=fake_sleep,
@@ -141,3 +141,88 @@ def test_send_with_resilience_honors_retry_after_and_caps_wait():
     assert sleeps == [8.0, 30.0]
     assert any("menunggu 8.0s" in line for line in logs)
     assert any("menunggu 30.0s" in line for line in logs)
+
+def test_groq_fast_fallback_skips_cooldown_without_waiting():
+    from cyhoedduss.errors import ProviderHTTPError
+
+    app, logs = _make_stub_app()
+    app.selected_provider = "groq"
+    app.selected_model = "openai/gpt-oss-20b"
+    clock = [100.0]
+    sleeps = []
+    calls = []
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+        clock[0] += sec
+
+    async def fake_send(provider_id, req):
+        calls.append(req.model)
+        if req.model == "openai/gpt-oss-20b":
+            raise ProviderHTTPError("Groq HTTP 429.", 429, retry_after=34.0)
+        return ProviderResponse(provider=provider_id, model=req.model, content="OK")
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    r1 = asyncio.run(
+        app._send_with_resilience(
+            "groq",
+            ProviderRequest(model="openai/gpt-oss-20b", message="step1"),
+            sleep_fn=fake_sleep,
+            now_fn=lambda: clock[0],
+        )
+    )
+    assert r1.model == "openai/gpt-oss-120b"
+    assert sleeps == []
+    assert calls == ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+    assert any("retry-after 34.0s" in line for line in logs)
+
+    # Next step still inside cooldown skips 20b immediately
+    clock[0] += 10.0
+    calls.clear()
+    r2 = asyncio.run(
+        app._send_with_resilience(
+            "groq",
+            ProviderRequest(model="openai/gpt-oss-20b", message="step2"),
+            sleep_fn=fake_sleep,
+            now_fn=lambda: clock[0],
+        )
+    )
+    assert r2.model == "openai/gpt-oss-120b"
+    assert calls == ["openai/gpt-oss-120b"]
+    assert sleeps == []
+
+
+def test_groq_waits_shortest_cooldown_when_all_models_rate_limited():
+    from cyhoedduss.errors import ProviderHTTPError
+
+    app, logs = _make_stub_app()
+    app.selected_provider = "groq"
+    app.selected_model = "openai/gpt-oss-20b"
+    clock = [200.0]
+    sleeps = []
+    attempts = {"openai/gpt-oss-20b": 0, "openai/gpt-oss-120b": 0, "qwen/qwen3.8-27b": 0}
+    ra_map = {"openai/gpt-oss-20b": 40.0, "openai/gpt-oss-120b": 12.0, "qwen/qwen3.8-27b": 25.0}
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+        clock[0] += sec
+
+    async def fake_send(provider_id, req):
+        attempts[req.model] += 1
+        if attempts[req.model] == 1:
+            raise ProviderHTTPError("Groq HTTP 429.", 429, retry_after=ra_map[req.model])
+        return ProviderResponse(provider=provider_id, model=req.model, content="RECOVERED")
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    resp = asyncio.run(
+        app._send_with_resilience(
+            "groq",
+            ProviderRequest(model="openai/gpt-oss-20b", message="heavy"),
+            sleep_fn=fake_sleep,
+            now_fn=lambda: clock[0],
+        )
+    )
+    assert resp.content == "RECOVERED"
+    assert resp.model == "openai/gpt-oss-120b"
+    assert sleeps == [12.0]
+    assert any("menunggu 12.0s" in line for line in logs)

@@ -4839,19 +4839,115 @@ class NexusApplication:
         backoff_base=1.5,
         max_retry_after=30.0,
         sleep_fn=None,
+        now_fn=None,
     ):
         from dataclasses import replace as dc_replace
+        import time
 
         if sleep_fn is None:
             sleep_fn = asyncio.sleep
+        if now_fn is None:
+            now_fn = time.monotonic
 
         active_model = getattr(request, "model", None) or self.selected_model
-        attempts = [active_model] + list(
+        all_models = [active_model] + list(
             self._fallback_models_for(provider_id, active_model)
         )
         last_exc = None
 
-        for model_idx, model_name in enumerate(attempts):
+        if provider_id == "groq":
+            cooldowns = getattr(self, "_model_cooldowns", None)
+            if cooldowns is None:
+                cooldowns = {}
+                self._model_cooldowns = cooldowns
+
+            now = now_fn()
+            ready_models = [
+                m for m in all_models if cooldowns.get((provider_id, m), 0.0) <= now
+            ]
+            waited_safety_net = False
+            if not ready_models:
+                waited_safety_net = True
+                best_model = min(
+                    all_models,
+                    key=lambda m: cooldowns.get((provider_id, m), now),
+                )
+                wait_s = min(
+                    max(0.0, cooldowns.get((provider_id, best_model), now) - now),
+                    float(max_retry_after),
+                )
+                if wait_s > 0:
+                    self.output(
+                        f"↻ Semua model groq terkena batas token, menunggu {wait_s:.1f}s lalu mencoba dengan {best_model}..."
+                    )
+                    await sleep_fn(wait_s)
+                ready_models = [best_model]
+
+            for idx, model_name in enumerate(ready_models):
+                req_for_model = (
+                    request
+                    if model_name == getattr(request, "model", None)
+                    else dc_replace(request, model=model_name)
+                )
+                try:
+                    return await self.engine.send(provider_id, req_for_model)
+                except Exception as exc:
+                    last_exc = exc
+                    if not self._is_transient_provider_error(exc):
+                        raise
+                    retry_after = getattr(exc, "retry_after", None)
+                    is_rate_limit = (
+                        getattr(exc, "status_code", None) == 429
+                        or (
+                            isinstance(retry_after, (int, float))
+                            and not isinstance(retry_after, bool)
+                            and retry_after > 0
+                        )
+                    )
+                    if is_rate_limit:
+                        wait_hint = (
+                            float(retry_after)
+                            if (
+                                isinstance(retry_after, (int, float))
+                                and not isinstance(retry_after, bool)
+                                and retry_after > 0
+                            )
+                            else 10.0
+                        )
+                        cooldowns[(provider_id, model_name)] = now_fn() + wait_hint
+                        if idx < len(ready_models) - 1:
+                            next_model = ready_models[idx + 1]
+                            self.output(
+                                f"↻ {model_name} terkena batas token (retry-after {wait_hint:.1f}s), langsung melanjutkan dengan {next_model}..."
+                            )
+                    elif idx < len(ready_models) - 1:
+                        next_model = ready_models[idx + 1]
+                        self.output(
+                            f"↻ {model_name} sibuk, melanjutkan dengan {next_model}..."
+                        )
+
+            if last_exc is not None and not waited_safety_net and self._is_transient_provider_error(last_exc):
+                now_after = now_fn()
+                best_model = min(
+                    all_models,
+                    key=lambda m: cooldowns.get((provider_id, m), now_after),
+                )
+                rem = cooldowns.get((provider_id, best_model), now_after) - now_after
+                if rem > 0:
+                    wait_s = min(rem, float(max_retry_after))
+                    self.output(
+                        f"↻ Semua model groq terkena batas token, menunggu {wait_s:.1f}s lalu mencoba ulang dengan {best_model}..."
+                    )
+                    await sleep_fn(wait_s)
+                    req_best = (
+                        request
+                        if best_model == getattr(request, "model", None)
+                        else dc_replace(request, model=best_model)
+                    )
+                    return await self.engine.send(provider_id, req_best)
+            raise last_exc
+
+        for model_idx, model_name in enumerate(all_models):
             max_tries = (retries + 1) if model_idx == 0 else 1
             req_for_model = (
                 request
@@ -4860,7 +4956,7 @@ class NexusApplication:
             )
             if model_idx > 0:
                 self.output(
-                    f"↻ {attempts[model_idx - 1]} sibuk, melanjutkan dengan {model_name}..."
+                    f"↻ {all_models[model_idx - 1]} sibuk, melanjutkan dengan {model_name}..."
                 )
             for try_idx in range(max_tries):
                 try:
