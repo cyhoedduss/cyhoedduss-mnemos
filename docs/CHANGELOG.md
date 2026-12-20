@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.4.0] - 2026-12-20
+
+### Added
+- **Web Chat UI Cascade Wave & Gemini Top-Pin**: animasi masuk 105ms dengan live Markdown rendering (`appendLiveMarkdownLine`), `interactive-widget=resizes-content`, header terkunci di atas saat keyboard Android buka/tutup, spacer dinamis yang menyusut otomatis, dan reuse 1 tab Chrome Android.
+- **Curses & Plain UI Line-by-Line Reveal (45ms)**: tampilan streaming baris demi baris bebas jitter di Curses dan Plain UI.
+- **Curses UI Top-Pin + Slide-Up & Gold Input**: prompt `❯ ` meluncur mulus ke baris atas (~220ms, 60 FPS cubic ease-out) dengan teks input berwarna emas MNEMOS.
+- **Slash Command Styling**: warna emas MNEMOS `#ffd700` dan penghapusan tombol `Salin` pada output slash/info di Web UI.
+
+### Fixed
+- **Agent Loop (`agent_loop.py`)**: parser XML `<tool_call>` (`<function=...><parameter=...>` dan `<arg_key>/<arg_value>` serta JSON di dalam `<tool_call>`), filter sanitasi blok `[TOOL_CALL:]` / `[TOOL_RESULT ...]` yang bocor, dan cegah dobel indikator `⚙ Menjalankan tool:` saat loop breaker aktif.
+- **Non-Gemini Streaming Providers (`transport.py`, `cloudflare_transport.py`)**: akumulasi `delta.tool_calls` di streaming SSE untuk Groq, Z.AI, dan Cloudflare; header `User-Agent`, `stream_options` aman saat `tools` aktif, dan kode status HTTP jelas di Groq.
+- **Curses UI Resize (`terminal_ui.py`)**: baca ukuran PTY live via `os.get_terminal_size()`, batalkan animasi slide saat resize, dan paksa `clearok(True)` + `clear()` agar layar tidak terpotong saat keyboard ditutup.
+- **Web Chat Exit & Test Stability**: penanganan `KeyboardInterrupt` bersih di `_run_web_chat()` dan perbaikan anti-flake `socket.sendall()` pada `test_web_chat_media.py`.
+
 ## [2.3.4] - 2026-12-19
 
 ### Ditambahkan
