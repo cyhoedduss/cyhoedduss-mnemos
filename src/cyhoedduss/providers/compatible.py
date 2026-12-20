@@ -194,7 +194,7 @@ class CompatibleProviderAdapter(ProviderAdapter):
             if self.provider_id == "gemini":
                 raise
             raise ProviderError(
-                f"Communication with provider '{self.provider_id}' failed: HTTP {getattr(exc, 'status_code', '?')}."
+                f"Communication with provider '{self.provider_id}' failed: {exc}"
             ) from None
         except ProviderError:
             raise

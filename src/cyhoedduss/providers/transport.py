@@ -668,8 +668,14 @@ class GroqHTTPTransport:
             return result
         except ProviderError:
             raise
-        except Exception:
-            raise ProviderError("Groq transport request failed.") from None
+        except Exception as exc:
+            if isinstance(exc, httpx.TransportError):
+                raise ProviderError(
+                    f"Groq network error ({type(exc).__name__}): unavailable, timeout."
+                ) from None
+            raise ProviderError(
+                f"Groq transport request failed ({type(exc).__name__})."
+            ) from None
 
     async def create_chat_completion(
         self,
@@ -730,7 +736,7 @@ class GroqHTTPTransport:
                             if isinstance(parsed_err, Mapping):
                                 eobj = parsed_err.get("error")
                                 if isinstance(eobj, Mapping) and eobj.get("message"):
-                                    err_detail = " ".join(str(eobj["message"]).split())[:120]
+                                    err_detail = " ".join(str(eobj["message"]).split())[:300]
                         except Exception:
                             pass
                         msg = (
@@ -784,8 +790,14 @@ class GroqHTTPTransport:
 
         except ProviderError:
             raise
-        except Exception:
-            raise ProviderError("Groq transport request failed.") from None
+        except Exception as exc:
+            if isinstance(exc, httpx.TransportError):
+                raise ProviderError(
+                    f"Groq network error ({type(exc).__name__}): unavailable, timeout."
+                ) from None
+            raise ProviderError(
+                f"Groq transport request failed ({type(exc).__name__})."
+            ) from None
 
 
 class ZaiHTTPTransport:

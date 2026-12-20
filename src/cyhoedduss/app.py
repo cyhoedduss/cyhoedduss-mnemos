@@ -4785,11 +4785,13 @@ class NexusApplication:
 
     @staticmethod
     def _is_transient_provider_error(exc):
+        import re as _re
         err_low = str(exc).lower()
+        if _re.search(r"\b(429|502|503|504)\b", err_low):
+            return True
         return any(
             tok in err_low
             for tok in (
-                "503", "429", "502", "504",
                 "unavailable", "high demand", "overloaded",
                 "timeout", "timed out", "resource_exhausted",
             )
