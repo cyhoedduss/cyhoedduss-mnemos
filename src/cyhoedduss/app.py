@@ -1742,7 +1742,25 @@ class NexusApplication:
             if exc.status_code in (401, 403):
                 return False, "credentials"
             if exc.status_code == 429:
-                return False, "rate_limited"
+                retry_after = getattr(exc, "retry_after", None)
+                parts = []
+                if (
+                    isinstance(retry_after, (int, float))
+                    and not isinstance(retry_after, bool)
+                    and retry_after > 0
+                ):
+                    cooldowns = getattr(self, "_model_cooldowns", None)
+                    if cooldowns is None:
+                        cooldowns = {}
+                        self._model_cooldowns = cooldowns
+                    import time as _time
+                    cooldowns[(provider_id, model)] = _time.monotonic() + float(retry_after)
+                    parts.append(f"retry {int(round(retry_after))}s")
+                raw_msg = " ".join(str(exc).split()).strip()
+                if raw_msg:
+                    parts.append(raw_msg[:60])
+                detail = f"rate_limited ({', '.join(parts)})" if parts else "rate_limited"
+                return False, detail
             if 500 <= exc.status_code <= 599:
                 return False, "server_error"
             return False, "provider_error"
@@ -1811,14 +1829,58 @@ class NexusApplication:
                     return
 
                 if choice.lower() == "r":
+                    if provider_id == "openrouter":
+                        import time as _time
+                        now = _time.monotonic()
+                        cache = getattr(self, "_model_status_cache", None)
+                        if cache is None:
+                            cache = {}
+                            self._model_status_cache = cache
+                        cooldowns = getattr(self, "_model_cooldowns", {})
+                        anchor = (
+                            self.selected_model
+                            if getattr(self, "selected_model", None) in models
+                            else ("openrouter/free" if "openrouter/free" in models else models[0])
+                        )
+                        rem = cooldowns.get((provider_id, anchor), 0.0) - now
+                        if rem > 0:
+                            msg = f"RATE LIMIT (429, retry {int(round(rem))}s)"
+                            statuses[anchor] = msg
+                            diagnostics[anchor] = f"rate_limited (retry {int(round(rem))}s)"
+                            cache[(provider_id, anchor)] = (statuses[anchor], diagnostics[anchor], now)
+                        else:
+                            available, diagnostic = self._probe_model_availability(
+                                provider_id, anchor
+                            )
+                            diagnostics[anchor] = diagnostic
+                            if available:
+                                statuses[anchor] = "TERSEDIA"
+                            elif str(diagnostic).startswith("rate_limited"):
+                                statuses[anchor] = f"BELUM TERSEDIA ({diagnostic})"
+                            else:
+                                statuses[anchor] = "BELUM TERSEDIA"
+                            cache[(provider_id, anchor)] = (statuses[anchor], diagnostic, now)
+                        for m in models:
+                            if m == anchor:
+                                continue
+                            cached = cache.get((provider_id, m))
+                            if cached:
+                                c_status, c_diag, c_ts = cached
+                                age_m = max(0, int((now - c_ts) // 60))
+                                statuses[m] = f"{c_status} (cache {age_m}m)"
+                                diagnostics[m] = c_diag
+                        continue
                     for model in models:
                         available, diagnostic = self._probe_model_availability(
                             provider_id, model
                         )
                         diagnostics[model] = diagnostic
-                        statuses[model] = (
-                            "TERSEDIA" if available else "BELUM TERSEDIA"
-                        )
+                        if available:
+                            statuses[model] = "TERSEDIA"
+                        elif str(diagnostic).startswith("rate_limited"):
+                            statuses[model] = f"BELUM TERSEDIA ({diagnostic})"
+                        else:
+                            statuses[model] = "BELUM TERSEDIA"
                     continue
 
                 if choice.isdigit() and 1 <= int(choice) <= len(models):
