@@ -46,17 +46,82 @@
     const endpoint = (path) =>
         `${path}?${new URLSearchParams({ token })}`;
 
-    function updateVisualViewport() {
-        const viewport = window.visualViewport;
-        const height = viewport ? viewport.height : window.innerHeight;
-        document.documentElement.style.setProperty(
-            "--app-height",
-            `${Math.max(1, Math.round(height))}px`
-        );
-        document.documentElement.style.setProperty("--app-top", "0px");
+    let viewportTimer = null;
+
+    const appContainer = document.querySelector(".app");
+    const topbarContainer = document.querySelector(".topbar");
+    const chatPanelContainer = document.querySelector(".chat-panel");
+    let syncTurnSpace = null;
+
+    function lockOuterScroll() {
+        if (appContainer && appContainer.scrollTop !== 0) {
+            appContainer.scrollTop = 0;
+        }
+        if (chatPanelContainer && chatPanelContainer.scrollTop !== 0) {
+            chatPanelContainer.scrollTop = 0;
+        }
+        if (document.documentElement.scrollTop !== 0) {
+            document.documentElement.scrollTop = 0;
+        }
+        if (document.body.scrollTop !== 0) {
+            document.body.scrollTop = 0;
+        }
         if (window.scrollY !== 0 || window.scrollX !== 0) {
             window.scrollTo(0, 0);
         }
+    }
+
+    if (appContainer) {
+        appContainer.addEventListener("scroll", lockOuterScroll, { passive: true });
+    }
+    if (chatPanelContainer) {
+        chatPanelContainer.addEventListener("scroll", lockOuterScroll, { passive: true });
+    }
+
+    function updateVisualViewport() {
+        const viewport = window.visualViewport;
+        const height = Math.max(1, Math.round(viewport ? viewport.height : window.innerHeight));
+        const offsetTop = viewport ? Math.max(0, Math.round(viewport.offsetTop)) : 0;
+        document.documentElement.style.setProperty("--app-height", `${height}px`);
+        document.documentElement.style.setProperty("--app-top", `${offsetTop}px`);
+        if (appContainer) {
+            appContainer.style.top = `${offsetTop}px`;
+            appContainer.style.height = `${height}px`;
+        }
+        if (appContainer && chatPanelContainer) {
+            const cs = window.getComputedStyle(appContainer);
+            const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+            const topbarH = topbarContainer ? topbarContainer.getBoundingClientRect().height : 54;
+            const panelH = Math.max(100, Math.floor(height - padY - topbarH));
+            chatPanelContainer.style.height = `${panelH}px`;
+            chatPanelContainer.style.maxHeight = `${panelH}px`;
+            chatPanelContainer.style.flex = "0 0 auto";
+        }
+        if (syncTurnSpace) {
+            syncTurnSpace();
+        }
+        lockOuterScroll();
+    }
+
+    function scheduleViewportSync(keepBottom = false) {
+        const wasNearBottom = keepBottom && isNearBottom();
+        updateVisualViewport();
+        window.requestAnimationFrame(() => {
+            updateVisualViewport();
+            if (wasNearBottom) {
+                scrollToBottom(true);
+            }
+        });
+        if (viewportTimer !== null) {
+            window.clearTimeout(viewportTimer);
+        }
+        viewportTimer = window.setTimeout(() => {
+            viewportTimer = null;
+            updateVisualViewport();
+            if (wasNearBottom) {
+                scrollToBottom(true);
+            }
+        }, 280);
     }
 
     updateVisualViewport();
@@ -66,6 +131,8 @@
         window.visualViewport.addEventListener("scroll", updateVisualViewport);
     }
     window.addEventListener("resize", updateVisualViewport);
+    input.addEventListener("focus", () => scheduleViewportSync(true));
+    input.addEventListener("blur", () => scheduleViewportSync(false));
 
     let commands = [];
     let selectedSuggestion = -1;
@@ -382,18 +449,36 @@
     }
 
     let lastUserEl = null;
+    let lastAssistantEl = null;
     let activePinTimer = null;
+    const turnSpacer = document.createElement("div");
+    turnSpacer.id = "turn-spacer";
+    turnSpacer.setAttribute("aria-hidden", "true");
+    turnSpacer.style.cssText = "flex:0 0 auto;width:100%;height:0px;pointer-events:none;";
+
+    function ensureTurnSpacerAtEnd() {
+        if (messages.lastElementChild !== turnSpacer) {
+            messages.appendChild(turnSpacer);
+        }
+    }
 
     function updateTurnBottomSpace(assistantEl = null) {
+        if (assistantEl) {
+            lastAssistantEl = assistantEl;
+        }
+        messages.style.paddingBottom = "";
         if (!lastUserEl || !messages.contains(lastUserEl)) {
-            messages.style.paddingBottom = "";
+            turnSpacer.style.height = "0px";
             return;
         }
+        ensureTurnSpacerAtEnd();
         const viewH = messages.clientHeight;
-        const usedH = lastUserEl.offsetHeight + (assistantEl ? assistantEl.offsetHeight + 12 : 0) + 32;
-        const needed = Math.max(20, viewH - usedH);
-        messages.style.paddingBottom = `${needed}px`;
+        const activeAssistant = assistantEl || (lastAssistantEl && messages.contains(lastAssistantEl) ? lastAssistantEl : null);
+        const usedH = lastUserEl.offsetHeight + (activeAssistant ? activeAssistant.offsetHeight + 12 : 0) + 32;
+        const needed = Math.max(0, Math.floor(viewH - usedH));
+        turnSpacer.style.height = `${needed}px`;
     }
+    syncTurnSpace = () => updateTurnBottomSpace();
 
     function pinUserBubbleToTop(el, assistantEl = null) {
         if (!el || !messages.contains(el)) return;
@@ -409,6 +494,7 @@
         el.textContent = text;
         messages.appendChild(el);
         lastUserEl = el;
+        lastAssistantEl = null;
         if (activePinTimer) {
             window.clearTimeout(activePinTimer);
             activePinTimer = null;
@@ -661,6 +747,7 @@
     function clearMessagesView() {
         finishStream(true);
         lastUserEl = null;
+        lastAssistantEl = null;
         messages.style.paddingBottom = "";
         messages.replaceChildren();
     }
