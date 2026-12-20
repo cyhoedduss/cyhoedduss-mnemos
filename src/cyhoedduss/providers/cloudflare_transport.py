@@ -30,7 +30,7 @@ class CloudflareHTTPTransport:
     def __init__(
         self,
         *,
-        timeout=30,
+        timeout=90,
         max_response_bytes=MAX_RESPONSE_BYTES,
         httpx_transport=None,
     ):
@@ -168,8 +168,14 @@ class CloudflareHTTPTransport:
 
         except ProviderError:
             raise
-        except Exception:
-            raise ProviderError("Cloudflare transport request failed.") from None
+        except httpx.TransportError as exc:
+            raise ProviderError(
+                f"Cloudflare network error ({type(exc).__name__}): unavailable, timeout."
+            ) from None
+        except Exception as exc:
+            raise ProviderError(
+                f"Cloudflare transport request failed ({type(exc).__name__})."
+            ) from None
 
     async def stream_chat_completion(
         self, payload, credentials, on_chunk
@@ -297,5 +303,11 @@ class CloudflareHTTPTransport:
 
         except ProviderError:
             raise
-        except Exception:
-            raise ProviderError("Cloudflare transport request failed.") from None
+        except httpx.TransportError as exc:
+            raise ProviderError(
+                f"Cloudflare network error ({type(exc).__name__}): unavailable, timeout."
+            ) from None
+        except Exception as exc:
+            raise ProviderError(
+                f"Cloudflare transport request failed ({type(exc).__name__})."
+            ) from None

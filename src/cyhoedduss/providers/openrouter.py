@@ -154,7 +154,7 @@ class OpenRouterProviderAdapter(CompatibleProviderAdapter):
     def __init__(
         self,
         *,
-        timeout: float = 30,
+        timeout: float = 90,
         max_response_bytes: int = OpenRouterHTTPTransport.MAX_RESPONSE_BYTES,
         httpx_transport=None,
     ):

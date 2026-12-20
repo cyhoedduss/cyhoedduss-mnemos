@@ -850,7 +850,7 @@ class ZaiHTTPTransport:
     def __init__(
         self,
         *,
-        timeout: float = 30,
+        timeout: float = 120,
         max_response_bytes: int = MAX_RESPONSE_BYTES,
         httpx_transport: httpx.AsyncBaseTransport | None = None,
     ):
@@ -963,6 +963,9 @@ class ZaiHTTPTransport:
                             delta = choice.get("delta", {})
                             if not isinstance(delta, Mapping):
                                 raise ProviderError("Z.ai returned invalid stream delta.")
+                            fr = choice.get("finish_reason")
+                            if fr in ("network_error", "sensitive", "model_context_window_exceeded"):
+                                raise ProviderError(f"Z.ai stream terminated: {fr}.")
                             if delta.get("tool_calls") is not None:
                                 _merge_sse_tool_calls(tool_calls_acc, delta.get("tool_calls"))
                             content = delta.get("content")
@@ -1096,7 +1099,7 @@ class OpenRouterHTTPTransport:
     def __init__(
         self,
         *,
-        timeout: float = 30,
+        timeout: float = 90,
         max_response_bytes: int = MAX_RESPONSE_BYTES,
         httpx_transport: httpx.AsyncBaseTransport | None = None,
     ):
@@ -1185,9 +1188,10 @@ class OpenRouterHTTPTransport:
                     json=request_payload,
                 ) as response:
                     if not 200 <= response.status_code < 300:
-                        raise ProviderError(
+                        raise ProviderHTTPError(
                             "OpenRouter returned HTTP status "
-                            f"{response.status_code}."
+                            f"{response.status_code}.",
+                            response.status_code,
                         )
 
                     chunks = []

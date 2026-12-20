@@ -97,6 +97,7 @@ class GroqCompatibility(ProviderCompatibility):
             payload["tools"] = encode_openai_tools(request.tools)
             payload["tool_choice"] = "auto"
             payload["disable_tool_validation"] = True
+            payload["reasoning_format"] = "parsed"
         elif request.web_search:
             # Let MNEMOS agent_loop web_search handle search consistently across Groq models
             # instead of Groq's server-side browser_search (which conflicts with tool_choice).

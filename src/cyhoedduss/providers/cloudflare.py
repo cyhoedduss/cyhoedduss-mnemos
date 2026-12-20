@@ -62,6 +62,7 @@ class CloudflareCompatibility(ProviderCompatibility):
         payload: dict[str, Any] = {
             "model": request.model,
             "messages": messages,
+            "max_tokens": 4096,
         }
         if request.tools:
             payload["tools"] = encode_openai_tools(request.tools)
@@ -143,7 +144,7 @@ class CloudflareProviderAdapter(ProviderAdapter):
     def __init__(
         self,
         *,
-        timeout=30,
+        timeout=90,
         max_response_bytes=CloudflareHTTPTransport.MAX_RESPONSE_BYTES,
         httpx_transport=None,
     ):

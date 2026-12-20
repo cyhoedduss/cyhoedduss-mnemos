@@ -191,6 +191,7 @@ class AIHordeCompatibility(ProviderCompatibility):
         return {
             "model": request.model,
             "messages": messages,
+            "max_tokens": 2048,
         }
 
     def decode_response(
@@ -258,7 +259,7 @@ class AIHordeProviderAdapter(CompatibleProviderAdapter):
     def __init__(
         self,
         *,
-        timeout: float = 60,
+        timeout: float = 120,
         max_response_bytes: int = 1_000_000,
         httpx_transport=None,
         auth_mode: str = "anonymous",

@@ -96,6 +96,7 @@ class ZaiCompatibility(ProviderCompatibility):
         if request.tools:
             payload["tools"] = encode_openai_tools(request.tools)
             payload["tool_choice"] = "auto"
+            payload["thinking"] = {"type": "disabled"}
         return payload
 
     def decode_response(
@@ -153,7 +154,7 @@ class ZaiProviderAdapter(CompatibleProviderAdapter):
     def __init__(
         self,
         *,
-        timeout: float = 30,
+        timeout: float = 120,
         max_response_bytes: int = ZaiHTTPTransport.MAX_RESPONSE_BYTES,
         httpx_transport=None,
     ):
