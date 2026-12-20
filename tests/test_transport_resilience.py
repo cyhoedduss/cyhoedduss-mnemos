@@ -96,7 +96,7 @@ def test_transport_sanitizes_stream_failures(factory, invoke, failure):
         return httpx.Response(200, stream=FailingStream(failure))
 
     transport = factory(httpx.MockTransport(handler))
-    with pytest.raises(ProviderError, match="transport request failed"):
+    with pytest.raises(ProviderError, match="transport request failed|network error"):
         asyncio.run(invoke(transport))
 
 

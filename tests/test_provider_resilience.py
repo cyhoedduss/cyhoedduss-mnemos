@@ -108,3 +108,36 @@ def test_fallback_models_cover_all_multi_model_providers():
     assert len(app._fallback_models_for("aihorde", "koboldcpp/Qwen3-14B")) == 3
     assert app._fallback_models_for("powerbrain", "gpt-5") == ()
     assert app._fallback_models_for("deepseek_web", "deepseek-web") == ()
+
+def test_send_with_resilience_honors_retry_after_and_caps_wait():
+    from cyhoedduss.errors import ProviderHTTPError
+
+    app, logs = _make_stub_app()
+    sleeps = []
+    calls = []
+
+    async def fake_send(provider_id, req):
+        calls.append(req.model)
+        if len(calls) == 1:
+            raise ProviderHTTPError("Groq returned HTTP 429.", 429, retry_after=8.0)
+        if len(calls) == 2:
+            raise ProviderHTTPError("Groq returned HTTP 429.", 429, retry_after=99.0)
+        return ProviderResponse(provider=provider_id, model=req.model, content="OK")
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    resp = asyncio.run(
+        app._send_with_resilience(
+            "groq",
+            ProviderRequest(model="openai/gpt-oss-20b", message="hi"),
+            retries=2,
+            max_retry_after=30.0,
+            sleep_fn=fake_sleep,
+        )
+    )
+    assert resp.content == "OK"
+    assert sleeps == [8.0, 30.0]
+    assert any("menunggu 8.0s" in line for line in logs)
+    assert any("menunggu 30.0s" in line for line in logs)

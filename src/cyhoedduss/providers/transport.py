@@ -516,6 +516,41 @@ def _finalize_sse_tool_calls(acc: dict[int, dict[str, Any]]) -> list[dict[str, A
     ]
 
 
+
+def _parse_retry_after(headers: Mapping[str, Any] | None) -> float | None:
+    """Parse HTTP Retry-After header (delta-seconds or HTTP-date) into seconds."""
+    if not headers:
+        return None
+    raw = headers.get("retry-after")
+    if raw is None and isinstance(headers, Mapping):
+        for k, v in headers.items():
+            if isinstance(k, str) and k.lower() == "retry-after":
+                raw = v
+                break
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            from datetime import datetime, timezone
+            from email.utils import parsedate_to_datetime
+
+            dt = parsedate_to_datetime(text)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = (dt - datetime.now(timezone.utc)).total_seconds()
+            return max(0.0, delta)
+        except Exception:
+            return None
+    if seconds < 0 or seconds != seconds or seconds == float("inf"):
+        return None
+    return seconds
+
+
 class GroqHTTPTransport:
     """Verified HTTPS transport for Groq Chat Completions."""
 
@@ -606,8 +641,10 @@ class GroqHTTPTransport:
                     "POST", self.BASE_URL, headers=headers, json=request_payload
                 ) as response:
                     if not 200 <= response.status_code < 300:
-                        raise ProviderError(
-                            f"Groq returned HTTP {response.status_code}."
+                        raise ProviderHTTPError(
+                            f"Groq returned HTTP {response.status_code}.",
+                            response.status_code,
+                            retry_after=_parse_retry_after(response.headers),
                         )
                     async for data in _iter_sse_data(
                         response, self.max_response_bytes, "Groq"
@@ -763,7 +800,11 @@ class GroqHTTPTransport:
                                 credential,
                                 _retrying_no_tool=True,
                             )
-                        raise ProviderHTTPError(msg, response.status_code)
+                        raise ProviderHTTPError(
+                            msg,
+                            response.status_code,
+                            retry_after=_parse_retry_after(response.headers),
+                        )
 
                     chunks = []
                     total = 0

@@ -4837,6 +4837,7 @@ class NexusApplication:
         *,
         retries=2,
         backoff_base=1.5,
+        max_retry_after=30.0,
         sleep_fn=None,
     ):
         from dataclasses import replace as dc_replace
@@ -4869,10 +4870,21 @@ class NexusApplication:
                     if not self._is_transient_provider_error(exc):
                         raise
                     if try_idx < max_tries - 1:
-                        wait_s = backoff_base * (2 ** try_idx)
-                        self.output(
-                            f"↻ {model_name} sibuk, mencoba ulang ({try_idx + 1}/{retries})..."
-                        )
+                        retry_after = getattr(exc, "retry_after", None)
+                        if (
+                            isinstance(retry_after, (int, float))
+                            and not isinstance(retry_after, bool)
+                            and retry_after > 0
+                        ):
+                            wait_s = min(float(retry_after), float(max_retry_after))
+                            self.output(
+                                f"↻ {model_name} terkena batas permintaan, menunggu {wait_s:.1f}s lalu mencoba ulang ({try_idx + 1}/{retries})..."
+                            )
+                        else:
+                            wait_s = backoff_base * (2 ** try_idx)
+                            self.output(
+                                f"↻ {model_name} sibuk, mencoba ulang ({try_idx + 1}/{retries})..."
+                            )
                         await sleep_fn(wait_s)
         raise last_exc
 

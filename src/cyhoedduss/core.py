@@ -220,9 +220,15 @@ class CoreEngine:
                         prepared_request, on_chunk
                     )
 
-        except ProviderHTTPError:
+        except ProviderHTTPError as exc:
             if resolved_id == "gemini":
                 raise
+            if resolved_id == "groq" and exc.status_code in (429, 502, 503, 504):
+                raise ProviderHTTPError(
+                    f"Request to provider '{resolved_id}' failed (HTTP {exc.status_code}).",
+                    exc.status_code,
+                    retry_after=getattr(exc, "retry_after", None),
+                ) from None
             raise ProviderError(
                 f"Request to provider '{resolved_id}' failed."
             ) from None

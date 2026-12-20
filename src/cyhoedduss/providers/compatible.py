@@ -193,8 +193,10 @@ class CompatibleProviderAdapter(ProviderAdapter):
         except ProviderHTTPError as exc:
             if self.provider_id == "gemini":
                 raise
-            raise ProviderError(
-                f"Communication with provider '{self.provider_id}' failed: {exc}"
+            raise ProviderHTTPError(
+                f"Communication with provider '{self.provider_id}' failed: {exc}",
+                exc.status_code,
+                retry_after=getattr(exc, "retry_after", None),
             ) from None
         except ProviderError:
             raise

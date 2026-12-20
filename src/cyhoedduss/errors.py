@@ -13,7 +13,13 @@ class ProviderError(CyhoeddussError):
 class ProviderHTTPError(ProviderError):
     """Sanitized HTTP failure with its numeric status code."""
 
-    def __init__(self, message: str, status_code: int):
+    def __init__(
+        self,
+        message: str,
+        status_code: int,
+        *,
+        retry_after: float | None = None,
+    ):
         if (
             isinstance(status_code, bool)
             or not isinstance(status_code, int)
@@ -22,6 +28,15 @@ class ProviderHTTPError(ProviderError):
             raise ValueError("Invalid HTTP status code.")
         super().__init__(message)
         self.status_code = status_code
+        if (
+            retry_after is not None
+            and not isinstance(retry_after, bool)
+            and isinstance(retry_after, (int, float))
+            and retry_after >= 0
+        ):
+            self.retry_after = float(retry_after)
+        else:
+            self.retry_after = None
 
 
 
