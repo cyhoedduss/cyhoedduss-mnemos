@@ -327,6 +327,9 @@ class AgentLoopRunner:
         confirm_fn: Callable[[ToolSpec, dict[str, Any]], bool] | None = None,
         on_tool_call: Callable[[str, dict[str, Any]], None] | None = None,
         supports_native_tools: bool = False,
+        max_tool_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
+        max_working_chars: int = 24_000,
+        tool_output_limits: dict[str, int] | None = None,
     ):
         if not callable(send_fn):
             raise ValidationError("send_fn must be callable.")
@@ -338,6 +341,9 @@ class AgentLoopRunner:
         self.confirm_fn = confirm_fn
         self.on_tool_call = on_tool_call
         self.supports_native_tools = bool(supports_native_tools)
+        self.max_tool_output_chars = int(max_tool_output_chars) if max_tool_output_chars > 0 else self.MAX_TOOL_OUTPUT_CHARS
+        self.max_working_chars = int(max_working_chars) if max_working_chars > 0 else 24_000
+        self.tool_output_limits = dict(tool_output_limits or {})
 
     async def _execute_tool(self, name: str, arguments: dict[str, Any]) -> str:
         spec = self.registry.get(name)
@@ -359,8 +365,9 @@ class AgentLoopRunner:
         except Exception as exc:
             return f"[TOOL_ERROR] Gagal menjalankan '{name}': {exc}"
 
-        if len(rendered) > self.MAX_TOOL_OUTPUT_CHARS:
-            rendered = rendered[:self.MAX_TOOL_OUTPUT_CHARS] + "\n...[terpotong]"
+        limit = self.tool_output_limits.get(name, self.max_tool_output_chars)
+        if len(rendered) > limit:
+            rendered = rendered[:limit] + "\n...[terpotong]"
         return rendered
 
     @staticmethod
@@ -486,7 +493,7 @@ class AgentLoopRunner:
             working_message = compact_tool_working_message(
                 request.message,
                 tool_steps,
-                max_chars=24_000,
+                max_chars=self.max_working_chars,
             )
 
         final_msg = (

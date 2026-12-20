@@ -5153,6 +5153,9 @@ class NexusApplication:
             supports_native_tools=self.selected_provider in {
                 "gemini", "groq", "openrouter", "zai", "cloudflare"
             },
+            max_tool_output_chars=(4_000 if self.selected_provider == "groq" else 6_000),
+            max_working_chars=(8_000 if self.selected_provider == "groq" else 24_000),
+            tool_output_limits=({"web_search": 1_800, "read_url": 1_800} if self.selected_provider == "groq" else None),
         )
         req = ProviderRequest(
             message=(
@@ -5546,6 +5549,9 @@ class NexusApplication:
                     ),
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
+                    max_tool_output_chars=(4_000 if self.selected_provider == "groq" else 6_000),
+                    max_working_chars=(8_000 if self.selected_provider == "groq" else 24_000),
+                    tool_output_limits=({"web_search": 1_800, "read_url": 1_800} if self.selected_provider == "groq" else None),
                     supports_native_tools=self.selected_provider in {
                         "gemini", "groq", "openrouter", "zai", "cloudflare"
                     },
