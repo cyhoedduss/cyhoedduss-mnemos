@@ -1,3 +1,4 @@
+from .transport import _finalize_sse_tool_calls, _merge_sse_tool_calls
 """Secure Cloudflare Workers AI Chat Completions transport."""
 
 import json
@@ -184,6 +185,7 @@ class CloudflareHTTPTransport:
         request_payload["stream"] = True
 
         text_parts = []
+        tool_calls_acc: dict[int, dict[str, Any]] = {}
         request_id = None
         usage = None
         received_done = False
@@ -258,6 +260,9 @@ class CloudflareHTTPTransport:
                                     "Cloudflare returned invalid stream delta."
                                 )
 
+                            if delta.get("tool_calls") is not None:
+                                _merge_sse_tool_calls(tool_calls_acc, delta.get("tool_calls"))
+
                             content = delta.get("content")
                             if content is None:
                                 continue
@@ -271,15 +276,19 @@ class CloudflareHTTPTransport:
                                 on_chunk(content)
 
             answer = "".join(text_parts)
-            if not received_done or not answer.strip():
+            tool_calls = _finalize_sse_tool_calls(tool_calls_acc)
+            if not received_done or (not answer.strip() and not tool_calls):
                 raise ProviderError(
                     "Cloudflare returned an incomplete or empty stream."
                 )
 
+            message_out: dict[str, Any] = {"role": "assistant", "content": answer}
+            if tool_calls:
+                message_out["tool_calls"] = tool_calls
             result = {
                 "id": request_id,
                 "choices": [
-                    {"message": {"role": "assistant", "content": answer}}
+                    {"message": message_out}
                 ],
             }
             if usage is not None:

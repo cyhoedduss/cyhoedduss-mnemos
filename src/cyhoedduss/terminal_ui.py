@@ -814,7 +814,15 @@ class CursesConversationUI:
         if self.screen is None:
             return
         try:
-            real = shutil.get_terminal_size(fallback=(0, 0))
+            real = None
+            for stream in (sys.stdout, sys.stdin, sys.stderr):
+                try:
+                    real = os.get_terminal_size(stream.fileno())
+                    break
+                except (OSError, ValueError, AttributeError):
+                    continue
+            if real is None:
+                real = shutil.get_terminal_size(fallback=(0, 0))
             if real.lines < 5 or real.columns < 20:
                 return
             cur_h, cur_w = self.screen.getmaxyx()
@@ -825,6 +833,12 @@ class CursesConversationUI:
             elif hasattr(curses, "update_lines_cols"):
                 curses.update_lines_cols()
             self._last_draw_meta = None
+            self._pin_anim_start = None
+            self._pin_anim_gen = getattr(self, "_pin_anim_gen", 0) + 1
+            try:
+                self.screen.clear()
+            except curses.error:
+                pass
         except (curses.error, OSError, ValueError):
             pass
 
@@ -838,6 +852,8 @@ class CursesConversationUI:
                 pass
         if self.screen is not None:
             try:
+                if hasattr(self.screen, "clearok"):
+                    self.screen.clearok(True)
                 self.screen.clear()
             except curses.error:
                 pass

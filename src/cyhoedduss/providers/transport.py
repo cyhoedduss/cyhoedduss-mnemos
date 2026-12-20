@@ -472,6 +472,50 @@ class GeminiHTTPTransport:
             ) from None
 
 
+def _merge_sse_tool_calls(
+    acc: dict[int, dict[str, Any]],
+    raw_calls: Any,
+) -> None:
+    """Accumulate OpenAI-compatible streaming delta.tool_calls chunks by index."""
+    if not isinstance(raw_calls, list):
+        return
+    for item in raw_calls:
+        if not isinstance(item, Mapping):
+            continue
+        raw_idx = item.get("index", 0)
+        idx = raw_idx if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx >= 0 else 0
+        slot = acc.setdefault(
+            idx,
+            {
+                "id": "",
+                "type": "function",
+                "function": {"name": "", "arguments": ""},
+            },
+        )
+        call_id = item.get("id")
+        if isinstance(call_id, str) and call_id:
+            slot["id"] = call_id
+        call_type = item.get("type")
+        if isinstance(call_type, str) and call_type:
+            slot["type"] = call_type
+        fn = item.get("function")
+        if isinstance(fn, Mapping):
+            fn_name = fn.get("name")
+            if isinstance(fn_name, str) and fn_name:
+                slot["function"]["name"] += fn_name
+            fn_args = fn.get("arguments")
+            if isinstance(fn_args, str):
+                slot["function"]["arguments"] += fn_args
+
+
+def _finalize_sse_tool_calls(acc: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        acc[idx]
+        for idx in sorted(acc)
+        if acc[idx]["function"]["name"].strip()
+    ]
+
+
 class GroqHTTPTransport:
     """Verified HTTPS transport for Groq Chat Completions."""
 
@@ -536,13 +580,16 @@ class GroqHTTPTransport:
 
         request_payload = dict(payload)
         request_payload["stream"] = True
-        request_payload["stream_options"] = {"include_usage": True}
+        if not request_payload.get("tools"):
+            request_payload["stream_options"] = {"include_usage": True}
         headers = {
             "Authorization": f"Bearer {credential}",
             "content-type": "application/json",
             "accept": "text/event-stream",
+            "User-Agent": "CYHOEDDUSS-MNEMOS/2.3",
         }
         text_parts = []
+        tool_calls_acc: dict[int, dict[str, Any]] = {}
         request_id = None
         usage = None
         received_done = False
@@ -560,7 +607,7 @@ class GroqHTTPTransport:
                 ) as response:
                     if not 200 <= response.status_code < 300:
                         raise ProviderError(
-                            "Groq returned an unsuccessful HTTP status."
+                            f"Groq returned HTTP {response.status_code}."
                         )
                     async for data in _iter_sse_data(
                         response, self.max_response_bytes, "Groq"
@@ -593,6 +640,8 @@ class GroqHTTPTransport:
                             delta = choice.get("delta", {})
                             if not isinstance(delta, Mapping):
                                 raise ProviderError("Groq returned invalid stream delta.")
+                            if delta.get("tool_calls") is not None:
+                                _merge_sse_tool_calls(tool_calls_acc, delta.get("tool_calls"))
                             content = delta.get("content")
                             if content is None:
                                 continue
@@ -603,12 +652,16 @@ class GroqHTTPTransport:
                                 on_chunk(content)
 
             answer = "".join(text_parts)
-            if not received_done or not answer.strip():
+            tool_calls = _finalize_sse_tool_calls(tool_calls_acc)
+            if not received_done or (not answer.strip() and not tool_calls):
                 raise ProviderError("Groq returned an incomplete or empty stream.")
 
+            message_out: dict[str, Any] = {"role": "assistant", "content": answer}
+            if tool_calls:
+                message_out["tool_calls"] = tool_calls
             result = {
                 "id": request_id,
-                "choices": [{"message": {"role": "assistant", "content": answer}}],
+                "choices": [{"message": message_out}],
             }
             if usage is not None:
                 result["usage"] = usage
@@ -772,6 +825,7 @@ class ZaiHTTPTransport:
             "accept": "text/event-stream",
         }
         text_parts = []
+        tool_calls_acc: dict[int, dict[str, Any]] = {}
         request_id = None
         usage = None
         received_done = False
@@ -822,6 +876,8 @@ class ZaiHTTPTransport:
                             delta = choice.get("delta", {})
                             if not isinstance(delta, Mapping):
                                 raise ProviderError("Z.ai returned invalid stream delta.")
+                            if delta.get("tool_calls") is not None:
+                                _merge_sse_tool_calls(tool_calls_acc, delta.get("tool_calls"))
                             content = delta.get("content")
                             if content is None:
                                 continue
@@ -832,12 +888,16 @@ class ZaiHTTPTransport:
                                 on_chunk(content)
 
             answer = "".join(text_parts)
-            if not received_done or not answer.strip():
+            tool_calls = _finalize_sse_tool_calls(tool_calls_acc)
+            if not received_done or (not answer.strip() and not tool_calls):
                 raise ProviderError("Z.ai returned an incomplete or empty stream.")
 
+            message_out: dict[str, Any] = {"role": "assistant", "content": answer}
+            if tool_calls:
+                message_out["tool_calls"] = tool_calls
             result = {
                 "id": request_id,
-                "choices": [{"message": {"role": "assistant", "content": answer}}],
+                "choices": [{"message": message_out}],
             }
             if usage is not None:
                 result["usage"] = usage

@@ -85,6 +85,73 @@ _CODE_FENCE_RE = re.compile(
 )
 
 
+_XML_FUNC_RE = re.compile(
+    r"<tool_call>\s*<function=([A-Za-z0-9_.-]+)>\s*(.*?)\s*</function>\s*</tool_call>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_PARAM_RE = re.compile(
+    r"<parameter=([A-Za-z0-9_.-]+)>\s*(.*?)\s*</parameter>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_ARGKEY_CALL_RE = re.compile(
+    r"<tool_call>\s*([A-Za-z0-9_.-]+)\s*(<arg_key>.*?)</tool_call>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_ARGKV_RE = re.compile(
+    r"<arg_key>\s*(.*?)\s*</arg_key>\s*<arg_value>\s*(.*?)\s*</arg_value>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_JSON_CALL_RE = re.compile(
+    r"<tool_call>\s*(\{.*?\})\s*</tool_call>",
+    re.DOTALL | re.IGNORECASE,
+)
+_LEAK_TOOL_CALL_RE = re.compile(
+    r"(?:^|\n)[ \t]*\[TOOL_CALL:[^\n]*\]\s*",
+    re.IGNORECASE,
+)
+_LEAK_TOOL_RESULT_BLOCK_RE = re.compile(
+    r"(?:^|\n)[ \t]*\[TOOL_RESULT\s+for\s+[^\]]+\]:?\s*(?:\[CYHOEDDUSS WEB SEARCH RESULTS\])?\s*",
+    re.IGNORECASE,
+)
+_LEAK_XML_TOOL_RE = re.compile(
+    r"<tool_call>.*?</tool_call>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _coerce_xml_arg(raw: str) -> Any:
+    val = raw.strip()
+    if val.lower() == "true":
+        return True
+    if val.lower() == "false":
+        return False
+    if val.lower() in ("null", "none"):
+        return None
+    if (val.startswith("{") and val.endswith("}")) or (val.startswith("[") and val.endswith("]")):
+        try:
+            return json.loads(val)
+        except Exception:
+            return val
+    return val
+
+
+def sanitize_tool_leak(text: str) -> str:
+    """Strip echoed [TOOL_CALL:...], [TOOL_RESULT...], or dangling <tool_call> tags."""
+    if not isinstance(text, str) or not text:
+        return text
+    if (
+        "[TOOL_CALL:" not in text
+        and "[TOOL_RESULT" not in text
+        and "<tool_call>" not in text.lower()
+    ):
+        return text
+    cleaned = _LEAK_XML_TOOL_RE.sub("", text)
+    cleaned = _LEAK_TOOL_CALL_RE.sub("\n", cleaned)
+    cleaned = _LEAK_TOOL_RESULT_BLOCK_RE.sub("\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned
+
+
 def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     """Extract a structured tool_call from model output, or return None."""
     if not isinstance(text, str) or "tool_call" not in text:
@@ -141,6 +208,43 @@ def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
         arguments = call.get("arguments", {})
         if isinstance(name, str) and name.strip() and isinstance(arguments, dict):
             return name.strip(), arguments
+
+    # Fallback A: <tool_call>{"name": ..., "arguments": {...}}</tool_call>
+    for match in _XML_JSON_CALL_RE.finditer(text):
+        try:
+            data = json.loads(match.group(1))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        inner = data.get("tool_call") if isinstance(data.get("tool_call"), dict) else data
+        name = inner.get("name")
+        arguments = inner.get("arguments", inner.get("parameters", {}))
+        if isinstance(name, str) and name.strip() and isinstance(arguments, dict):
+            return name.strip(), arguments
+
+    # Fallback B: <tool_call><function=NAME><parameter=KEY>VAL</parameter></function></tool_call>
+    func_match = _XML_FUNC_RE.search(text)
+    if func_match:
+        name = func_match.group(1).strip()
+        body = func_match.group(2)
+        arguments: dict[str, Any] = {}
+        for pm in _XML_PARAM_RE.finditer(body):
+            arguments[pm.group(1).strip()] = _coerce_xml_arg(pm.group(2))
+        if name:
+            return name, arguments
+
+    # Fallback C: <tool_call>NAME<arg_key>KEY</arg_key><arg_value>VAL</arg_value></tool_call>
+    ak_match = _XML_ARGKEY_CALL_RE.search(text)
+    if ak_match:
+        name = ak_match.group(1).strip()
+        body = ak_match.group(2)
+        arguments = {}
+        for kv in _XML_ARGKV_RE.finditer(body):
+            arguments[kv.group(1).strip()] = _coerce_xml_arg(kv.group(2))
+        if name:
+            return name, arguments
+
     return None
 
 
@@ -221,7 +325,7 @@ class AgentLoopRunner:
         native_hint = (
             "[CYHOEDDUSS AGENT]\n"
             "Gunakan tool yang tersedia melalui function calling bila diperlukan untuk menjawab akurat. "
-            "Jangan menulis JSON tool_call secara manual sebagai teks."
+            "Jangan menulis JSON tool_call, tag <tool_call>, atau menyalin blok [TOOL_CALL: ...] / [TOOL_RESULT ...] secara manual sebagai teks."
         )
         system_native = self._append_system(request.system_instruction, native_hint)
         system_fallback = self._append_system(request.system_instruction, tool_prompt)
@@ -266,16 +370,13 @@ class AgentLoopRunner:
             else:
                 parsed = parse_tool_call(last_response.content)
                 if parsed is None:
+                    cleaned = sanitize_tool_leak(last_response.content)
+                    if cleaned != last_response.content:
+                        return replace(last_response, content=cleaned)
                     return last_response
                 calls_to_run = [parsed]
 
             for tool_name, arguments in calls_to_run:
-                if self.on_tool_call is not None:
-                    try:
-                        self.on_tool_call(tool_name, arguments)
-                    except Exception:
-                        pass
-
                 call_sig = (tool_name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
                 if call_sig == last_call_sig:
                     repeat_count += 1
@@ -288,6 +389,11 @@ class AgentLoopRunner:
                         "Gunakan hasil sebelumnya untuk melanjutkan langkah lain atau berikan jawaban final."
                     )
                 else:
+                    if self.on_tool_call is not None:
+                        try:
+                            self.on_tool_call(tool_name, arguments)
+                        except Exception:
+                            pass
                     tool_output = await self._execute_tool(tool_name, arguments)
                 tool_steps.append((
                     tool_name,
