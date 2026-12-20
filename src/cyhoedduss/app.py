@@ -1749,12 +1749,13 @@ class NexusApplication:
                     and not isinstance(retry_after, bool)
                     and retry_after > 0
                 ):
-                    cooldowns = getattr(self, "_model_cooldowns", None)
-                    if cooldowns is None:
-                        cooldowns = {}
-                        self._model_cooldowns = cooldowns
-                    import time as _time
-                    cooldowns[(provider_id, model)] = _time.monotonic() + float(retry_after)
+                    if provider_id == "openrouter":
+                        cooldowns = getattr(self, "_model_cooldowns", None)
+                        if cooldowns is None:
+                            cooldowns = {}
+                            self._model_cooldowns = cooldowns
+                        import time as _time
+                        cooldowns[(provider_id, model)] = _time.monotonic() + float(retry_after)
                     parts.append(f"retry {int(round(retry_after))}s")
                 raw_msg = " ".join(str(exc).split()).strip()
                 if raw_msg:
@@ -1809,6 +1810,17 @@ class NexusApplication:
 
             statuses = {model: "BELUM DIUJI" for model in models}
             diagnostics = {model: "not_tested" for model in models}
+            if provider_id == "openrouter":
+                import time as _time
+                now_init = _time.monotonic()
+                cache_init = getattr(self, "_model_status_cache", {})
+                for model in models:
+                    cached = cache_init.get((provider_id, model))
+                    if cached:
+                        c_status, c_diag, c_ts = cached
+                        age_m = max(0, int((now_init - c_ts) // 60))
+                        statuses[model] = f"{c_status} (cache {age_m}m)"
+                        diagnostics[model] = c_diag
 
             while True:
                 self._refresh_menu_screen()

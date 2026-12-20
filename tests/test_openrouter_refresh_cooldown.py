@@ -58,3 +58,31 @@ def test_probe_429_populates_cooldown_and_reason():
     app.credential_vault = MagicMock()
     # Pastikan atribut minimal ada jika terakses
     assert hasattr(app, "_probe_model_availability")
+
+
+def test_openrouter_probe_429_sets_isolated_cooldown_and_reason(monkeypatch):
+    import asyncio
+
+    app, _ = _make_app_stub(selected_model="openrouter/free")
+    exc = ProviderHTTPError("Upstream daily free limit", status_code=429)
+    exc.retry_after = 25
+
+    app.engine = MagicMock()
+    app.engine.get_provider.return_value = MagicMock()
+    app.credential_vault = MagicMock()
+    app.credential_vault.get_credential.return_value = "test-key"
+    app.vault = MagicMock()
+    app.vault.is_unlocked = True
+    app.vault.get.return_value = "test-key"
+
+    def fake_run(coro):
+        coro.close()
+        raise exc
+
+    monkeypatch.setattr(asyncio, "run", fake_run)
+
+    ok, diag = app._probe_model_availability("openrouter", "openrouter/free")
+    assert ok is False
+    assert "rate_limited" in diag
+    assert "25s" in diag
+    assert app._model_cooldowns[("openrouter", "openrouter/free")] > 0
