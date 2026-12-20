@@ -3793,11 +3793,15 @@ class NexusApplication:
             from .plain_terminal_ui import PlainTerminalConversationUI
             from .terminal_ui import CursesConversationUI
 
-            ui_class = (
-                PlainTerminalConversationUI
-                if self.config.get("conversation_ui") == "plain"
-                else CursesConversationUI
-            )
+            if self.config.get("conversation_ui") == "plain":
+                ui_class = PlainTerminalConversationUI
+            else:
+                try:
+                    from .hermes_terminal_ui import HermesTerminalUI
+
+                    ui_class = HermesTerminalUI
+                except ImportError:
+                    ui_class = CursesConversationUI
             ui_kwargs = {
                 "status": self.connection_status,
                 "title": "CYHOEDDUSS-MNEMOS",
@@ -3818,7 +3822,7 @@ class NexusApplication:
                 ui.set_agent_status(
                     "ON" if getattr(self, "_agent_enabled", False) else "OFF"
                 )
-            if self.config.get("conversation_ui") == "plain":
+            if self.config.get("conversation_ui") == "plain" or ui_class.__name__ == "HermesTerminalUI":
                 self._clear_screen()
                 if hasattr(ui, "render_header"):
                     ui.render_header()
@@ -3832,6 +3836,8 @@ class NexusApplication:
             self._replay_active_session_messages()
 
             def on_line(line):
+                if line.strip().lower() in ("/back", "/menu"):
+                    return False
                 try:
                     self.handle_line(line)
                     ui.suggestions = self._conversation_suggestions()
