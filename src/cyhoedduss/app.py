@@ -5069,7 +5069,16 @@ class NexusApplication:
                     return await self.engine.send(provider_id, req_best)
             raise last_exc
 
-        for model_idx, model_name in enumerate(all_models):
+        cooldowns = getattr(self, "_model_cooldowns", None)
+        if cooldowns is None:
+            cooldowns = {}
+            self._model_cooldowns = cooldowns
+        now = now_fn()
+        active_candidates = [
+            m for m in all_models if cooldowns.get((provider_id, m), 0.0) <= now
+        ] or all_models
+
+        for model_idx, model_name in enumerate(active_candidates):
             max_tries = (retries + 1) if model_idx == 0 else 1
             req_for_model = (
                 request
@@ -5083,7 +5092,7 @@ class NexusApplication:
                     else "sibuk"
                 )
                 self.output(
-                    f"↻ {all_models[model_idx - 1]} ({reason}), melanjutkan dengan {model_name}..."
+                    f"↻ {active_candidates[model_idx - 1]} ({reason}), melanjutkan dengan {model_name}..."
                 )
             for try_idx in range(max_tries):
                 try:
@@ -5109,7 +5118,8 @@ class NexusApplication:
                                 getattr(exc, "status_code", None) == 429
                                 or "resource_exhausted" in str(exc).lower()
                             )
-                            if is_quota_429 and model_idx < len(all_models) - 1:
+                            if is_quota_429 and model_idx < len(active_candidates) - 1:
+                                cooldowns[(provider_id, model_name)] = now_fn() + 60.0
                                 break
                             wait_s = backoff_base * (2 ** try_idx)
                             reason = self._format_transient_reason(exc)
