@@ -6,7 +6,7 @@ from typing import Any
 
 from ..errors import ProviderError
 from ..models import ProviderRequest, ProviderResponse, TokenUsage
-from .compatibility import ProviderCompatibility, decode_openai_tool_calls, encode_openai_tools
+from .compatibility import ProviderCompatibility, decode_openai_tool_calls, detect_reasoning_effort, encode_openai_tools
 from .compatible import CompatibleProviderAdapter
 from .transport import ZaiHTTPTransport
 
@@ -89,14 +89,16 @@ class ZaiCompatibility(ProviderCompatibility):
             "content": user_content,
         })
 
+        effort = detect_reasoning_effort(request)
         payload: dict[str, Any] = {
             "model": request.model,
             "messages": messages,
+            "max_tokens": 4096,
+            "thinking": {"type": "enabled" if effort in ("medium", "high") else "disabled"},
         }
         if request.tools:
             payload["tools"] = encode_openai_tools(request.tools)
             payload["tool_choice"] = "auto"
-            payload["thinking"] = {"type": "disabled"}
         return payload
 
     def decode_response(

@@ -6,7 +6,7 @@ from typing import Any
 
 from ..errors import ProviderError
 from ..models import ProviderRequest, ProviderResponse, TokenUsage
-from .compatibility import ProviderCompatibility, decode_openai_tool_calls, encode_openai_tools
+from .compatibility import ProviderCompatibility, decode_openai_tool_calls, detect_reasoning_effort, encode_openai_tools
 from .compatible import CompatibleProviderAdapter
 from .transport import OpenRouterHTTPTransport
 
@@ -90,9 +90,12 @@ class OpenRouterCompatibility(ProviderCompatibility):
             "content": user_content,
         })
 
+        effort = detect_reasoning_effort(request)
+        or_effort = "minimal" if effort == "none" else effort
         payload: dict[str, Any] = {
             "model": request.model,
             "messages": messages,
+            "reasoning": {"effort": or_effort},
         }
         if request.tools:
             payload["tools"] = encode_openai_tools(request.tools)

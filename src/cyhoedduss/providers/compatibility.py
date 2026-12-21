@@ -87,3 +87,35 @@ def decode_openai_tool_calls(message: Mapping[str, Any]) -> tuple[NativeToolCall
             )
         )
     return tuple(parsed)
+
+
+import re as _re
+
+_HIGH_REASONING_RE = _re.compile(
+    r"(?:analisis\s+mendalam|audit\s+lengkap|desain\s+sistem|arsitektur"
+    r"|root\s*cause|buktikan|pembuktian|step[\s-]+by[\s-]+step|multi[\s-]+step)",
+    _re.IGNORECASE,
+)
+_MEDIUM_REASONING_RE = _re.compile(
+    r"(?:```|traceback|syntaxerror|typeerror|keyerror|valueerror|exception"
+    r"|\bdebug(?:ging)?\b|\brefactor\b|\boptimasi\b|\bfix\s+bug\b"
+    r"|\bbandingkan\b|\bimplementasi\b|\bbuat\s+skrip\b|\btulis\s+kode\b"
+    r"|\bedit\s+file\b)",
+    _re.IGNORECASE,
+)
+_LOW_REASONING_RE = _re.compile(
+    r"(?:\bmengapa\b|\bkenapa\b|\bbagaimana\b|\bjelaskan\b|\bapa\s+beda\b)",
+    _re.IGNORECASE,
+)
+
+
+def detect_reasoning_effort(request: ProviderRequest) -> str:
+    """Classify request complexity locally into none | low | medium | high."""
+    text = (request.message or "").strip()
+    if len(text) >= 1200 or _HIGH_REASONING_RE.search(text):
+        return "high"
+    if _MEDIUM_REASONING_RE.search(text):
+        return "medium"
+    if len(text) >= 160 or _LOW_REASONING_RE.search(text):
+        return "low"
+    return "none"

@@ -52,6 +52,8 @@ def test_zai_omits_empty_optional_context():
     assert payload == {
         "model": "test-model",
         "messages": [{"role": "user", "content": "Hello"}],
+        "max_tokens": 4096,
+        "thinking": {"type": "disabled"},
     }
 
 

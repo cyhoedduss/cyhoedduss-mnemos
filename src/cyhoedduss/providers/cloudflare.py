@@ -6,7 +6,7 @@ from typing import Any
 from ..errors import ProviderError
 from ..models import ProviderRequest, ProviderResponse, TokenUsage
 from .base import ProviderAdapter
-from .compatibility import ProviderCompatibility, decode_openai_tool_calls, encode_openai_tools
+from .compatibility import ProviderCompatibility, decode_openai_tool_calls, detect_reasoning_effort, encode_openai_tools
 from .cloudflare_transport import (
     CLOUDFLARE_MODELS,
     CloudflareHTTPTransport,
@@ -59,10 +59,13 @@ class CloudflareCompatibility(ProviderCompatibility):
             "content": user_content,
         })
 
+        effort = detect_reasoning_effort(request)
+        cf_effort = "max" if effort == "high" else effort
         payload: dict[str, Any] = {
             "model": request.model,
             "messages": messages,
-            "max_tokens": 4096,
+            "max_completion_tokens": 2048,
+            "reasoning_effort": cf_effort,
         }
         if request.tools:
             payload["tools"] = encode_openai_tools(request.tools)

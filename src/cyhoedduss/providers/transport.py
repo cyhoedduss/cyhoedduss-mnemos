@@ -929,8 +929,9 @@ class ZaiHTTPTransport:
                     "POST", self.BASE_URL, headers=headers, json=request_payload
                 ) as response:
                     if not 200 <= response.status_code < 300:
-                        raise ProviderError(
-                            "Z.ai returned an unsuccessful HTTP status."
+                        raise ProviderHTTPError(
+                            f"Z.ai returned HTTP status {response.status_code}.",
+                            response.status_code,
                         )
                     async for data in _iter_sse_data(
                         response, self.max_response_bytes, "Z.ai"
