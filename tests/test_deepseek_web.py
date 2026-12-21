@@ -426,3 +426,68 @@ def test_sse_batch_patch_filters_non_response_fragments(monkeypatch):
     )
 
     assert response.content == "Final answer."
+
+
+def test_sse_suppresses_bare_v_deltas_during_think_and_search(monkeypatch):
+    events = [
+        {
+            "v": {
+                "response": {
+                    "message_id": "msg-bare-1",
+                    "fragments": [
+                        {"id": 1, "type": "THINK", "content": "了解如何从零开始学习Python。"},
+                    ],
+                }
+            }
+        },
+        {"v": "我将同时进行多项搜索。"},
+        {
+            "p": "response/fragments",
+            "o": "APPEND",
+            "v": [{"id": 2, "type": "SEARCH", "content": "Found 37 web pages"}],
+        },
+        {"v": "了许多相关资源。"},
+        {
+            "p": "response/fragments",
+            "o": "APPEND",
+            "v": [{"id": 3, "type": "RESPONSE", "content": "Langkah belajar "}],
+        },
+        {"v": "Python dari awal."},
+    ]
+    raw_sse = "".join("data: " + json.dumps(e) + "\n\n" for e in events) + "data: [DONE]\n\n"
+    captured = []
+
+    def handler(request):
+        if request.url.path == "/api/v0/chat_session/create":
+            return httpx.Response(200, json=session_response())
+        if request.url.path == "/api/v0/chat/create_pow_challenge":
+            return httpx.Response(200, json=challenge_response())
+        if request.url.path == "/api/v0/chat/completion":
+            captured.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                text=raw_sse,
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(404)
+
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=httpx.MockTransport(handler))
+
+    async def fake_pow(challenge):
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
+
+    chunks = []
+    response = asyncio.run(
+        adapter.stream_authenticated(
+            make_request(message="bagaimana belajar python dari awal"),
+            "fake-token",
+            chunks.append,
+        )
+    )
+
+    assert response.content == "Langkah belajar Python dari awal."
+    assert "".join(chunks) == "Langkah belajar Python dari awal."
+    assert "Bahasa Indonesia" in captured[0]["prompt"]
+    assert "bagaimana belajar python dari awal" in captured[0]["prompt"]

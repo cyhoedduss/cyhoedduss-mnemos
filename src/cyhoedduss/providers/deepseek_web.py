@@ -379,6 +379,14 @@ process.stdin.on("end", async () => {
 
         return ""
 
+    @staticmethod
+    def _format_prompt(message):
+        return (
+            "[Jawab selalu dalam Bahasa Indonesia yang jelas dan alami, "
+            "kecuali jika pengguna secara eksplisit meminta bahasa lain.]\n\n"
+            + message
+        )
+
     async def _completion(
         self, client, token, session_id, parent_id, request, on_chunk
     ):
@@ -387,7 +395,7 @@ process.stdin.on("end", async () => {
         body = {
             "chat_session_id": session_id,
             "parent_message_id": parent_id,
-            "prompt": request.message,
+            "prompt": self._format_prompt(request.message),
             "ref_file_ids": [],
             "thinking_enabled": self.thinking_enabled,
             "search_enabled": self.search_enabled,
@@ -403,6 +411,9 @@ process.stdin.on("end", async () => {
         data_lines = []
         fragment_types = {}
         last_fragment_index = -1
+        current_path = None
+        current_op = None
+        has_seen_typed_fragment = False
 
         def emit_delta(delta):
             nonlocal last_emitted
@@ -443,15 +454,42 @@ process.stdin.on("end", async () => {
                 idx = last_fragment_index
             return idx, field
 
+        def _record_fragment(item, idx=None):
+            nonlocal last_fragment_index, has_seen_typed_fragment
+            if not isinstance(item, dict):
+                return None
+            if idx is None:
+                last_fragment_index += 1
+                idx = last_fragment_index
+            ftype = item.get("type")
+            if isinstance(ftype, str) and ftype:
+                fragment_types[idx] = ftype.upper()
+                has_seen_typed_fragment = True
+            else:
+                fragment_types[idx] = None
+            return idx
+
         def apply_patch(event):
             nonlocal last_fragment_index, response_message_id
+            nonlocal current_path, current_op
             if not isinstance(event, dict):
                 return
 
-            op = event.get("o")
-            if isinstance(op, str):
-                op = op.upper()
-            path = event.get("p", "")
+            raw_op = event.get("o")
+            if isinstance(raw_op, str) and raw_op:
+                op = raw_op.upper()
+                if op != "BATCH":
+                    current_op = op
+            else:
+                op = current_op
+
+            has_explicit_path = "p" in event and isinstance(event.get("p"), str)
+            if has_explicit_path:
+                path = event["p"]
+                current_path = path
+            else:
+                path = current_path or ""
+
             value = event.get("v")
 
             if op == "BATCH" and isinstance(value, list):
@@ -464,6 +502,24 @@ process.stdin.on("end", async () => {
             if message_id is not None:
                 response_message_id = message_id
 
+            if (
+                not has_explicit_path
+                and isinstance(value, str)
+                and not event.get("choices")
+                and has_seen_typed_fragment
+            ):
+                active_type = fragment_types.get(last_fragment_index)
+                if active_type is not None and active_type != "RESPONSE":
+                    return
+                if isinstance(path, str) and (
+                    "thinking" in path.lower()
+                    or "reasoning" in path.lower()
+                    or "search" in path.lower()
+                ):
+                    return
+                emit_delta(value)
+                return
+
             if isinstance(path, str) and path in (
                 "response/fragments", "fragments"
             ) and isinstance(value, list):
@@ -472,12 +528,7 @@ process.stdin.on("end", async () => {
                     for item in value:
                         if not isinstance(item, dict):
                             continue
-                        last_fragment_index += 1
-                        ftype = item.get("type")
-                        if isinstance(ftype, str):
-                            fragment_types[last_fragment_index] = ftype.upper()
-                        else:
-                            fragment_types[last_fragment_index] = None
+                        _record_fragment(item)
                         if self._is_response_fragment(item):
                             content = item.get("content")
                             if isinstance(content, str) and content:
@@ -491,12 +542,7 @@ process.stdin.on("end", async () => {
                     for item in value:
                         if not isinstance(item, dict):
                             continue
-                        last_fragment_index += 1
-                        ftype = item.get("type")
-                        if isinstance(ftype, str):
-                            fragment_types[last_fragment_index] = ftype.upper()
-                        else:
-                            fragment_types[last_fragment_index] = None
+                        _record_fragment(item)
                         if self._is_response_fragment(item):
                             content = item.get("content")
                             if isinstance(content, str) and content:
@@ -514,11 +560,7 @@ process.stdin.on("end", async () => {
                     for item in fragments:
                         if not isinstance(item, dict):
                             continue
-                        last_fragment_index += 1
-                        ftype = item.get("type")
-                        fragment_types[last_fragment_index] = (
-                            ftype.upper() if isinstance(ftype, str) else None
-                        )
+                        _record_fragment(item)
                     snapshot = self._fragments_text(fragments)
                     if snapshot:
                         emit_snapshot(snapshot)
