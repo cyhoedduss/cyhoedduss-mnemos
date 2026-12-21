@@ -4889,6 +4889,35 @@ class NexusApplication:
             )
         )
 
+    @staticmethod
+    def _format_transient_reason(exc):
+        import re as _re
+        text = str(exc or "").strip()
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int) and status > 0:
+            m_diag = _re.search(r"\(([A-Z][A-Z0-9_]{0,63})\)", text)
+            if m_diag:
+                return f"HTTP {status} {m_diag.group(1)}"
+            return f"HTTP {status}"
+        low = text.lower()
+        if "timeout" in low or "timed out" in low:
+            return "timeout"
+        m_http = _re.search(r"\b(429|502|503|504)\b", low)
+        if m_http:
+            m_diag = _re.search(r"\(([A-Z][A-Z0-9_]{0,63})\)", text)
+            if m_diag:
+                return f"HTTP {m_http.group(1)} {m_diag.group(1)}"
+            return f"HTTP {m_http.group(1)}"
+        for tok, label in (
+            ("resource_exhausted", "RESOURCE_EXHAUSTED"),
+            ("high demand", "high demand"),
+            ("overloaded", "overloaded"),
+            ("unavailable", "unavailable"),
+        ):
+            if tok in low:
+                return label
+        return "sibuk"
+
     def _fallback_models_for(self, provider_id, active_model, *, limit=3):
         priority_map = {
             "gemini": (
@@ -5014,8 +5043,9 @@ class NexusApplication:
                             )
                     elif idx < len(ready_models) - 1:
                         next_model = ready_models[idx + 1]
+                        reason = self._format_transient_reason(exc)
                         self.output(
-                            f"↻ {model_name} sibuk, melanjutkan dengan {next_model}..."
+                            f"↻ {model_name} ({reason}), melanjutkan dengan {next_model}..."
                         )
 
             if last_exc is not None and not waited_safety_net and self._is_transient_provider_error(last_exc):
@@ -5047,8 +5077,13 @@ class NexusApplication:
                 else dc_replace(request, model=model_name)
             )
             if model_idx > 0:
+                reason = (
+                    self._format_transient_reason(last_exc)
+                    if last_exc is not None
+                    else "sibuk"
+                )
                 self.output(
-                    f"↻ {all_models[model_idx - 1]} sibuk, melanjutkan dengan {model_name}..."
+                    f"↻ {all_models[model_idx - 1]} ({reason}), melanjutkan dengan {model_name}..."
                 )
             for try_idx in range(max_tries):
                 try:
@@ -5065,13 +5100,15 @@ class NexusApplication:
                             and retry_after > 0
                         ):
                             wait_s = min(float(retry_after), float(max_retry_after))
+                            reason = self._format_transient_reason(exc)
                             self.output(
-                                f"↻ {model_name} terkena batas permintaan, menunggu {wait_s:.1f}s lalu mencoba ulang ({try_idx + 1}/{retries})..."
+                                f"↻ {model_name} ({reason}), menunggu {wait_s:.1f}s lalu mencoba ulang ({try_idx + 1}/{retries})..."
                             )
                         else:
                             wait_s = backoff_base * (2 ** try_idx)
+                            reason = self._format_transient_reason(exc)
                             self.output(
-                                f"↻ {model_name} sibuk, mencoba ulang ({try_idx + 1}/{retries})..."
+                                f"↻ {model_name} ({reason}), mencoba ulang ({try_idx + 1}/{retries})..."
                             )
                         await sleep_fn(wait_s)
         raise last_exc

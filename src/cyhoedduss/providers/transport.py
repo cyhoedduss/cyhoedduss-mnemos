@@ -185,6 +185,7 @@ class GeminiHTTPTransport:
                         raise ProviderHTTPError(
                             f"Gemini HTTP {response.status_code}{diagnostic}.",
                             response.status_code,
+                            retry_after=_parse_retry_after(response.headers),
                         )
 
                     chunks = []
@@ -305,6 +306,7 @@ class GeminiHTTPTransport:
                         raise ProviderHTTPError(
                             f"Gemini HTTP {response.status_code}{diagnostic}.",
                             response.status_code,
+                            retry_after=_parse_retry_after(response.headers),
                         )
 
                     async for event_data in _iter_sse_data(
