@@ -4964,35 +4964,82 @@ class NexusApplication:
                 return label
         return "sibuk"
 
+    _CURATED_FALLBACK_MODELS = {
+        "gemini": (
+            "gemini-3.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite",
+        ),
+        "groq": (
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3.8-27b",
+        ),
+        "zai": (
+            "glm-4.7-flash",
+            "glm-4.5-flash",
+        ),
+        "cloudflare": (
+            "@cf/zai-org/glm-4.7-flash",
+            "@cf/google/gemma-4-26b-a4b-it",
+        ),
+        "openrouter": (
+            "openrouter/free",
+            "google/gemma-4-26b-a4b-it:free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "meta/muse-ember-1.1:free",
+        ),
+    }
+
+    def _apply_discovery_cache(self, provider_id: str, curated: tuple[str, ...]) -> tuple[str, ...]:
+        if not getattr(self, "_use_discovery_cache", True):
+            return curated
+        if provider_id not in ("gemini", "openrouter", "groq"):
+            return curated
+        try:
+            from .providers.model_discovery import get_cached_verified_models
+
+            return get_cached_verified_models(
+                provider_id,
+                curated,
+                cache_path=getattr(self, "_discovery_cache_path", None),
+            )
+        except Exception:
+            return curated
+
+    async def _refresh_model_discovery(self, provider_id: str, *, force_refresh: bool = False) -> bool:
+        prov = str(provider_id or "").strip().lower()
+        curated = self._CURATED_FALLBACK_MODELS.get(prov)
+        if not curated or prov not in ("gemini", "openrouter", "groq"):
+            return False
+        credential = None
+        vault = getattr(self, "vault", None)
+        if vault is not None and getattr(vault, "is_unlocked", False):
+            try:
+                credential = vault.get(prov)
+            except Exception:
+                credential = None
+        if prov in ("gemini", "groq") and not credential:
+            return False
+        try:
+            from .providers.model_discovery import discover_models_with_cache
+
+            result = await discover_models_with_cache(
+                prov,
+                curated,
+                credential=credential,
+                force_refresh=force_refresh,
+                cache_path=getattr(self, "_discovery_cache_path", None),
+            )
+            return result is not None
+        except Exception:
+            return False
+
     def _fallback_models_for(self, provider_id, active_model, *, limit=3):
-        priority_map = {
-            "gemini": (
-                "gemini-3.5-flash-lite",
-                "gemini-3-flash-preview",
-                "gemini-3.1-flash-lite",
-            ),
-            "groq": (
-                "openai/gpt-oss-120b",
-                "openai/gpt-oss-20b",
-                "qwen/qwen3.8-27b",
-            ),
-            "zai": (
-                "glm-4.7-flash",
-                "glm-4.5-flash",
-            ),
-            "cloudflare": (
-                "@cf/zai-org/glm-4.7-flash",
-                "@cf/google/gemma-4-26b-a4b-it",
-            ),
-            "openrouter": (
-                "openrouter/free",
-                "google/gemma-4-26b-a4b-it:free",
-                "nvidia/nemotron-3.5-lightning:free",
-                "meta/muse-ember-1.1:free",
-            ),
-        }
-        base = priority_map.get(provider_id)
-        if base is None:
+        base = self._CURATED_FALLBACK_MODELS.get(provider_id)
+        if base is not None:
+            base = self._apply_discovery_cache(provider_id, base)
+        else:
             verified = self._verified_models_for(provider_id) or ()
             base = tuple(verified)
         return tuple(m for m in base if m != active_model)[:limit]
@@ -5004,13 +5051,6 @@ class NexusApplication:
         if vault is None or not getattr(vault, "is_unlocked", False):
             return ()
         order = ("gemini", "groq", "openrouter", "cloudflare", "zai")
-        default_models = {
-            "gemini": "gemini-3.5-flash-lite",
-            "groq": "openai/gpt-oss-120b",
-            "openrouter": "openrouter/free",
-            "cloudflare": "@cf/zai-org/glm-4.7-flash",
-            "zai": "glm-4.7-flash",
-        }
         candidates = []
         for prov in order:
             if prov == failed_provider:
@@ -5023,7 +5063,10 @@ class NexusApplication:
             except Exception:
                 has_key = False
             if has_key:
-                candidates.append((prov, default_models[prov]))
+                curated = self._CURATED_FALLBACK_MODELS.get(prov, ())
+                active = self._apply_discovery_cache(prov, curated) if curated else ()
+                if active:
+                    candidates.append((prov, active[0]))
         return tuple(candidates)
 
     async def _send_with_resilience(

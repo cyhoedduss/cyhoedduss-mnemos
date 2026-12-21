@@ -1,0 +1,310 @@
+"""Isolated, fail-safe hybrid model discovery with 24h persistent cache.
+
+Phase 4A scope: gemini, openrouter, groq.
+Curated priority models stay on top; retired models are dropped from
+``verified_active``; newly discovered compatible models are placed in
+``new_candidates`` so callers can label them ``[baru]`` without altering defaults.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+import httpx
+
+from .transport import create_secure_ssl_context
+
+DISCOVERY_CACHE_TTL_SECONDS = 86_400.0  # 24 hours
+SUPPORTED_DISCOVERY_PROVIDERS = frozenset({"gemini", "openrouter", "groq"})
+
+_COMMON_EXCLUDED_TOKENS = (
+    "embedding",
+    "embed",
+    "moderation",
+    "rerank",
+    "whisper",
+    "tts",
+    "audio",
+    "video",
+    "imagen",
+    "veo",
+)
+
+_PROVIDER_EXCLUDED_TOKENS: dict[str, tuple[str, ...]] = {
+    "gemini": _COMMON_EXCLUDED_TOKENS + (
+        "aqa",
+        "robotics",
+        "computer-use",
+        "learnlm",
+        "bison",
+        "gecko",
+        "tuning",
+        "native-audio",
+    ),
+    "openrouter": _COMMON_EXCLUDED_TOKENS + ("image",),
+    "groq": _COMMON_EXCLUDED_TOKENS + (
+        "playai",
+        "guard",
+        "prompt-guard",
+        "orpheus",
+        "distil-whisper",
+    ),
+}
+
+_GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+_OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+_GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
+
+
+def default_discovery_cache_path() -> Path:
+    """Return a user-scoped cache path outside Termux read-only /tmp and repo data/."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "cyhoedduss" / "model_discovery_cache.json"
+
+
+@dataclass(frozen=True)
+class DiscoveryResult:
+    provider: str
+    verified_active: tuple[str, ...]
+    new_candidates: tuple[str, ...]
+    fetched_at: float
+    from_cache: bool = False
+
+
+def normalize_model_id(provider_id: str, raw_id: str) -> str:
+    text = str(raw_id or "").strip()
+    if provider_id == "gemini" and text.startswith("models/"):
+        return text[len("models/"):]
+    return text
+
+
+def is_compatible_model(
+    provider_id: str,
+    model_id: str,
+    metadata: Mapping[str, Any] | None = None,
+) -> bool:
+    """Return True if a discovered model fits MNEMOS chat/agent requirements."""
+    prov = str(provider_id or "").strip().lower()
+    mid = normalize_model_id(prov, model_id)
+    if not mid:
+        return False
+    low = mid.lower()
+
+    if prov == "openrouter":
+        if low != "openrouter/free" and not low.endswith(":free"):
+            return False
+
+    excluded = _PROVIDER_EXCLUDED_TOKENS.get(prov, _COMMON_EXCLUDED_TOKENS)
+    if any(tok in low for tok in excluded):
+        return False
+
+    if prov == "gemini" and isinstance(metadata, Mapping):
+        methods = metadata.get("supportedGenerationMethods")
+        if isinstance(methods, (list, tuple)) and "generateContent" not in methods:
+            return False
+
+    return True
+
+
+def partition_models(
+    provider_id: str,
+    discovered_items: Sequence[str | Mapping[str, Any]],
+    curated_priority: Sequence[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Split compatible discovered models into (verified_active, new_candidates)."""
+    prov = str(provider_id or "").strip().lower()
+    compatible_set: set[str] = set()
+    for item in discovered_items:
+        if isinstance(item, Mapping):
+            raw_id = item.get("id") or item.get("name") or ""
+            meta = item
+        else:
+            raw_id = str(item)
+            meta = None
+        norm = normalize_model_id(prov, str(raw_id))
+        if is_compatible_model(prov, norm, meta):
+            compatible_set.add(norm)
+
+    verified_active = tuple(m for m in curated_priority if m in compatible_set)
+    curated_set = set(curated_priority)
+    new_candidates = tuple(sorted(m for m in compatible_set if m not in curated_set))
+    return verified_active, new_candidates
+
+
+def load_discovery_cache(cache_path: Path | None = None) -> dict[str, Any]:
+    path = cache_path or default_discovery_cache_path()
+    try:
+        raw = path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_discovery_cache(data: Mapping[str, Any], cache_path: Path | None = None) -> None:
+    path = cache_path or default_discovery_cache_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_name(path.name + ".tmp")
+        tmp_path.write_text(json.dumps(dict(data), ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        return
+
+
+async def fetch_provider_models(
+    provider_id: str,
+    credential: str | None = None,
+    *,
+    timeout: float = 12.0,
+    httpx_transport: httpx.AsyncBaseTransport | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch raw model entries from provider /models endpoint."""
+    prov = str(provider_id or "").strip().lower()
+    if prov not in SUPPORTED_DISCOVERY_PROVIDERS:
+        return []
+
+    if prov == "gemini":
+        if not credential:
+            return []
+        url = _GEMINI_MODELS_URL
+        headers = {"x-goog-api-key": credential, "accept": "application/json"}
+    elif prov == "openrouter":
+        url = _OPENROUTER_MODELS_URL
+        headers = {"accept": "application/json"}
+        if credential:
+            headers["authorization"] = f"Bearer {credential}"
+    else:
+        if not credential:
+            return []
+        url = _GROQ_MODELS_URL
+        headers = {"authorization": f"Bearer {credential}", "accept": "application/json"}
+
+    async with httpx.AsyncClient(
+        verify=create_secure_ssl_context(),
+        transport=httpx_transport,
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+    ) as client:
+        resp = await client.get(url, headers=headers)
+        if not 200 <= resp.status_code < 300:
+            raise RuntimeError(f"{prov} /models HTTP {resp.status_code}")
+        payload = resp.json()
+
+    if prov == "gemini":
+        items = payload.get("models") if isinstance(payload, Mapping) else []
+    else:
+        items = payload.get("data") if isinstance(payload, Mapping) else []
+    return [dict(item) for item in (items or []) if isinstance(item, Mapping)]
+
+
+async def discover_models_with_cache(
+    provider_id: str,
+    curated_priority: Sequence[str],
+    credential: str | None = None,
+    *,
+    ttl_seconds: float = DISCOVERY_CACHE_TTL_SECONDS,
+    cache_path: Path | None = None,
+    force_refresh: bool = False,
+    httpx_transport: httpx.AsyncBaseTransport | None = None,
+    now_fn=None,
+) -> DiscoveryResult | None:
+    """Return cached or freshly discovered models; None if unavailable and uncached."""
+    prov = str(provider_id or "").strip().lower()
+    if prov not in SUPPORTED_DISCOVERY_PROVIDERS:
+        return None
+    now = float(now_fn() if now_fn is not None else time.time())
+    cache = load_discovery_cache(cache_path)
+    entry = cache.get(prov) if isinstance(cache.get(prov), Mapping) else None
+
+    if not force_refresh and entry is not None:
+        fetched_at = float(entry.get("fetched_at") or 0.0)
+        raw_models = entry.get("models")
+        if isinstance(raw_models, list) and raw_models and (now - fetched_at) < ttl_seconds:
+            verified, new_cands = partition_models(prov, raw_models, curated_priority)
+            return DiscoveryResult(
+                provider=prov,
+                verified_active=verified,
+                new_candidates=new_cands,
+                fetched_at=fetched_at,
+                from_cache=True,
+            )
+
+    try:
+        items = await fetch_provider_models(
+            prov,
+            credential,
+            httpx_transport=httpx_transport,
+        )
+    except Exception:
+        items = []
+
+    if items:
+        slim = [
+            {
+                "id": normalize_model_id(prov, str(it.get("id") or it.get("name") or "")),
+                **(
+                    {"supportedGenerationMethods": it["supportedGenerationMethods"]}
+                    if "supportedGenerationMethods" in it
+                    else {}
+                ),
+            }
+            for it in items
+            if (it.get("id") or it.get("name"))
+        ]
+        cache[prov] = {"fetched_at": now, "models": slim}
+        save_discovery_cache(cache, cache_path)
+        verified, new_cands = partition_models(prov, slim, curated_priority)
+        return DiscoveryResult(
+            provider=prov,
+            verified_active=verified,
+            new_candidates=new_cands,
+            fetched_at=now,
+            from_cache=False,
+        )
+
+    if entry is not None and isinstance(entry.get("models"), list) and entry["models"]:
+        verified, new_cands = partition_models(prov, entry["models"], curated_priority)
+        return DiscoveryResult(
+            provider=prov,
+            verified_active=verified,
+            new_candidates=new_cands,
+            fetched_at=float(entry.get("fetched_at") or 0.0),
+            from_cache=True,
+        )
+
+    return None
+
+
+def get_cached_verified_models(
+    provider_id: str,
+    curated_priority: Sequence[str],
+    *,
+    cache_path: Path | None = None,
+) -> tuple[str, ...]:
+    """Synchronously filter curated models using the local 24h discovery cache.
+
+    Never performs network I/O and always falls back to ``curated_priority`` if
+    the provider is unsupported, the cache is missing/corrupt, or filtering
+    would yield an empty tuple.
+    """
+    fallback = tuple(curated_priority)
+    prov = str(provider_id or "").strip().lower()
+    if prov not in SUPPORTED_DISCOVERY_PROVIDERS or not fallback:
+        return fallback
+    cache = load_discovery_cache(cache_path)
+    entry = cache.get(prov) if isinstance(cache.get(prov), Mapping) else None
+    if entry is None:
+        return fallback
+    raw_models = entry.get("models")
+    if not isinstance(raw_models, list) or not raw_models:
+        return fallback
+    verified, _ = partition_models(prov, raw_models, fallback)
+    return verified if verified else fallback
