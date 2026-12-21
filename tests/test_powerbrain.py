@@ -1,150 +1,97 @@
-import asyncio
+"""Tests for the native httpx PowerBrainProviderAdapter (without tgpt)."""
 
+import asyncio
+import json
+
+import httpx
 import pytest
 
-from cyhoedduss.errors import ProviderError
+from cyhoedduss.errors import ProviderError, ProviderHTTPError
 from cyhoedduss.models import ProviderRequest
 from cyhoedduss.providers.powerbrain import PowerBrainProviderAdapter
 
 
-def test_powerbrain_sends_prompt_through_stdin_and_includes_persona(
-    monkeypatch,
-):
+def test_powerbrain_sends_native_json_payload_and_headers():
     captured = {}
 
-    class FakeProcess:
-        returncode = 0
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["user_agent"] = request.headers.get("user-agent")
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"data": "  Halo dari PowerBrain!  "})
 
-        async def communicate(self, input=None):
-            captured["stdin"] = input
-            return b"PowerBrain response", None
-
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        captured["args"] = args
-        captured["kwargs"] = kwargs
-        return FakeProcess()
-
-    monkeypatch.setattr(
-        "cyhoedduss.providers.powerbrain.shutil.which",
-        lambda name: "/usr/bin/tgpt",
-    )
-    monkeypatch.setattr(
-        asyncio, "create_subprocess_exec", fake_create_subprocess_exec
-    )
-
-    request = ProviderRequest(
-        message="Hello PowerBrain",
+    adapter = PowerBrainProviderAdapter(httpx_transport=httpx.MockTransport(handler))
+    req = ProviderRequest(
+        message="Halo",
         model="gpt-5",
-        persona_instruction="Persona aktif NEXUS",
+        system_instruction="Jadilah ringkas.",
+        persona_instruction="Gunakan gaya ramah.",
+        tools=({"name": "get_current_time", "description": "Jam", "parameters": {}},),
     )
-    response = asyncio.run(PowerBrainProviderAdapter().send(request))
+
+    response = asyncio.run(adapter.send(req))
 
     assert response.provider == "powerbrain"
     assert response.model == "gpt-5"
-    assert response.content == "PowerBrain response"
-    prompt = captured["stdin"].decode("utf-8")
-    assert "Persona aktif NEXUS" in prompt
-    assert "Hello PowerBrain" in prompt
-    assert "Hello PowerBrain" not in captured["args"]
-    assert captured["kwargs"]["stdin"] == asyncio.subprocess.PIPE
-
-
-def test_powerbrain_reports_missing_tgpt(monkeypatch):
-    monkeypatch.setattr(
-        "cyhoedduss.providers.powerbrain.shutil.which", lambda name: None
-    )
-    request = ProviderRequest(message="Hello", model="gpt-5")
-
-    with pytest.raises(ProviderError, match="tgpt tidak ditemukan"):
-        asyncio.run(PowerBrainProviderAdapter().send(request))
+    assert response.content == "Halo dari PowerBrain!"
+    assert captured["method"] == "POST"
+    assert captured["url"] == PowerBrainProviderAdapter.BASE_URL
+    assert captured["user_agent"] == "Dart/3.5 (dart:io)"
+    assert captured["body"]["model"] == "gpt-5"
+    assert captured["body"]["action"] == "send_message"
+    assert captured["body"]["secret_token"] == "AIChatPowerBrain123@2024"
+    assert "tools" not in captured["body"]
+    assert captured["body"]["messages"][0]["role"] == "system"
+    assert "Jadilah ringkas." in captured["body"]["messages"][0]["content"]
+    assert "Gunakan gaya ramah." in captured["body"]["messages"][0]["content"]
+    assert captured["body"]["messages"][1] == {"role": "user", "content": "Halo"}
 
 
 def test_powerbrain_rejects_unapproved_model():
-    request = ProviderRequest(message="Hello", model="other-model")
-
-    with pytest.raises(ProviderError, match="hanya mendukung model gpt-5"):
-        asyncio.run(PowerBrainProviderAdapter().send(request))
-
-
-def test_powerbrain_rejects_empty_response(monkeypatch):
-    class FakeProcess:
-        returncode = 0
-
-        async def communicate(self, input=None):
-            return b"   ", None
-
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        return FakeProcess()
-
-    monkeypatch.setattr(
-        "cyhoedduss.providers.powerbrain.shutil.which",
-        lambda name: "/usr/bin/tgpt",
-    )
-    monkeypatch.setattr(
-        asyncio, "create_subprocess_exec", fake_create_subprocess_exec
-    )
-
-    request = ProviderRequest(message="Hello", model="gpt-5")
-    with pytest.raises(ProviderError, match="respons kosong"):
-        asyncio.run(PowerBrainProviderAdapter().send(request))
-
-
-def test_powerbrain_reports_nonzero_tgpt_exit(monkeypatch):
-    class FakeProcess:
-        returncode = 1
-
-        async def communicate(self, input=None):
-            return b"", None
-
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        return FakeProcess()
-
-    monkeypatch.setattr(
-        "cyhoedduss.providers.powerbrain.shutil.which",
-        lambda name: "/usr/bin/tgpt",
-    )
-    monkeypatch.setattr(
-        asyncio, "create_subprocess_exec", fake_create_subprocess_exec
-    )
-
-    request = ProviderRequest(message="Hello", model="gpt-5")
-    with pytest.raises(ProviderError, match="Permintaan PowerBrain gagal"):
-        asyncio.run(PowerBrainProviderAdapter().send(request))
-
-
-def test_powerbrain_timeout_stops_process(monkeypatch):
-    class FakeProcess:
-        returncode = None
-        stopped = False
-
-        async def communicate(self, input=None):
-            await asyncio.Event().wait()
-
-        def terminate(self):
-            self.stopped = True
-            self.returncode = -15
-
-        async def wait(self):
-            return self.returncode
-
-    process = FakeProcess()
-
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        return process
-
-    monkeypatch.setattr(
-        "cyhoedduss.providers.powerbrain.shutil.which",
-        lambda name: "/usr/bin/tgpt",
-    )
-    monkeypatch.setattr(
-        asyncio, "create_subprocess_exec", fake_create_subprocess_exec
-    )
-
     adapter = PowerBrainProviderAdapter()
-    adapter.timeout_seconds = 0.01
-    request = ProviderRequest(message="Hello", model="gpt-5")
+    with pytest.raises(ProviderError):
+        asyncio.run(adapter.send(ProviderRequest(message="Hi", model="gpt-4o")))
 
-    with pytest.raises(ProviderError, match="melewati batas waktu"):
-        asyncio.run(adapter.send(request))
 
-    assert process.stopped
+def test_powerbrain_rejects_empty_data():
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json={"data": "   "}))
+    adapter = PowerBrainProviderAdapter(httpx_transport=transport)
+    with pytest.raises(ProviderError):
+        asyncio.run(adapter.send(ProviderRequest(message="Hi", model="gpt-5")))
+
+
+def test_powerbrain_surfaces_http_status_error():
+    transport = httpx.MockTransport(lambda req: httpx.Response(429, text="rate limited"))
+    adapter = PowerBrainProviderAdapter(httpx_transport=transport)
+    with pytest.raises(ProviderHTTPError) as exc_info:
+        asyncio.run(adapter.send(ProviderRequest(message="Hi", model="gpt-5")))
+    assert exc_info.value.status_code == 429
+
+
+def test_powerbrain_rejects_invalid_json():
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text="<html>bad</html>"))
+    adapter = PowerBrainProviderAdapter(httpx_transport=transport)
+    with pytest.raises(ProviderError):
+        asyncio.run(adapter.send(ProviderRequest(message="Hi", model="gpt-5")))
+
+
+def test_powerbrain_handles_timeout():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    adapter = PowerBrainProviderAdapter(httpx_transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderError):
+        asyncio.run(adapter.send(ProviderRequest(message="Hi", model="gpt-5")))
+
+
+def test_powerbrain_rejects_oversized_response():
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, json={"data": "x" * 200})
+    )
+    adapter = PowerBrainProviderAdapter(
+        max_response_bytes=64,
+        httpx_transport=transport,
+    )
+    with pytest.raises(ProviderError):
+        asyncio.run(adapter.send(ProviderRequest(message="Hi", model="gpt-5")))

@@ -1,125 +1,163 @@
-"""PowerBrain adapter through the official Termux tgpt executable."""
+"""Native PowerBrain provider adapter (no tgpt dependency, no credentials, no tools)."""
 
-import asyncio
-import shutil
+import json
+from collections.abc import Mapping
+from typing import Any
 
-from ..errors import ProviderError
+import httpx
+
+from ..errors import ProviderError, ProviderHTTPError
 from ..models import ProviderRequest, ProviderResponse
 from .base import ProviderAdapter
+from .transport import create_secure_ssl_context
 
 
 class PowerBrainProviderAdapter(ProviderAdapter):
+    """Direct HTTPS adapter for the PowerBrain public chat endpoint."""
+
     provider_id = "powerbrain"
     requires_credentials = False
-    timeout_seconds = 90
+    BASE_URL = "https://powerbrainai.com/app/backend/api/api.php"
+    SUPPORTED_MODELS = ("gpt-5",)
+    SECRET_TOKEN = "AIChatPowerBrain123@2024"
+    ACTION = "send_message"
+    USER_AGENT = "Dart/3.5 (dart:io)"
+    MAX_RESPONSE_BYTES = 1_000_000
 
-    @staticmethod
-    async def _stop_process(process):
-        if process is None or process.returncode is not None:
-            return
+    def __init__(
+        self,
+        *,
+        timeout: float = 90,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
+        httpx_transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not 1 <= timeout <= 180
+        ):
+            raise ProviderError("Invalid PowerBrain timeout.")
+        if (
+            isinstance(max_response_bytes, bool)
+            or not isinstance(max_response_bytes, int)
+            or not 1 <= max_response_bytes <= 10_000_000
+        ):
+            raise ProviderError("Invalid PowerBrain response limit.")
+        if httpx_transport is not None and not isinstance(
+            httpx_transport, httpx.AsyncBaseTransport
+        ):
+            raise ProviderError("Invalid HTTP transport.")
 
-        try:
-            process.terminate()
-        except ProcessLookupError:
-            return
-        except OSError:
-            pass
+        self.timeout_seconds = float(timeout)
+        self.max_response_bytes = max_response_bytes
+        self._httpx_transport = httpx_transport
 
-        try:
-            await asyncio.wait_for(process.wait(), timeout=2)
-        except asyncio.TimeoutError:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-            await process.wait()
+    def _build_payload(self, request: ProviderRequest) -> dict[str, Any]:
+        messages: list[dict[str, str]] = []
+
+        system_parts: list[str] = []
+        if request.system_instruction:
+            system_parts.append(
+                "[CYHOEDDUSS SYSTEM INSTRUCTION]\n" + request.system_instruction
+            )
+        if request.persona_instruction:
+            system_parts.append(
+                "[CYHOEDDUSS PERSONA INSTRUCTION]\n" + request.persona_instruction
+            )
+        if system_parts:
+            messages.append({
+                "role": "system",
+                "content": "\n\n".join(system_parts),
+            })
+
+        messages.append({
+            "role": "user",
+            "content": request.message,
+        })
+
+        return {
+            "model": request.model,
+            "messages": messages,
+            "secret_token": self.SECRET_TOKEN,
+            "action": self.ACTION,
+        }
 
     async def send(self, request: ProviderRequest) -> ProviderResponse:
+        if not isinstance(request, ProviderRequest):
+            raise ProviderError("Invalid provider request.")
         request.validate()
 
-        if request.model != "gpt-5":
+        if request.model not in self.SUPPORTED_MODELS:
             raise ProviderError("PowerBrain hanya mendukung model gpt-5.")
 
-        executable = shutil.which("tgpt")
-        if not executable:
-            raise ProviderError(
-                "Perintah tgpt tidak ditemukan. "
-                "Instal tgpt dari repositori resmi Termux terlebih dahulu."
-            )
+        payload = self._build_payload(request)
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": self.USER_AGENT,
+        }
 
-        prompt_parts = []
-
-        if request.system_instruction:
-            prompt_parts.append(
-                "[CYHOEDDUSS SYSTEM INSTRUCTION]\n"
-                + request.system_instruction
-            )
-
-        if request.persona_instruction:
-            prompt_parts.append(
-                "[CYHOEDDUSS PERSONA INSTRUCTION]\n"
-                + request.persona_instruction
-            )
-
-        prompt_parts.append(request.message)
-        prompt = "\n\n".join(prompt_parts)
-
-        if len(prompt) > ProviderRequest.MAX_MESSAGE_LENGTH:
-            raise ProviderError(
-                "Prompt PowerBrain melebihi batas panjang yang diizinkan."
-            )
-
-        process = None
         try:
-            process = await asyncio.create_subprocess_exec(
-                executable,
-                "--provider", "powerbrain",
-                "--quiet",
-                "--whole",
-                "--model", request.model,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            stdout, _ = await asyncio.wait_for(
-                process.communicate(prompt.encode("utf-8")),
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
                 timeout=self.timeout_seconds,
-            )
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    self.BASE_URL,
+                    headers=headers,
+                    json=payload,
+                ) as response:
+                    if not 200 <= response.status_code < 300:
+                        raise ProviderHTTPError(
+                            f"PowerBrain mengembalikan status HTTP {response.status_code}.",
+                            response.status_code,
+                        )
 
-        except asyncio.TimeoutError as exc:
-            await self._stop_process(process)
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > self.max_response_bytes:
+                            raise ProviderError(
+                                "Respons PowerBrain melebihi batas ukuran."
+                            )
+                        chunks.append(chunk)
+
+                    try:
+                        decoded = json.loads(b"".join(chunks))
+                    except (ValueError, UnicodeError):
+                        raise ProviderError(
+                            "PowerBrain mengembalikan JSON tidak valid."
+                        ) from None
+
+        except ProviderError:
+            raise
+        except httpx.TimeoutException:
             raise ProviderError(
                 "Permintaan PowerBrain melewati batas waktu."
-            ) from exc
-
-        except asyncio.CancelledError:
-            await self._stop_process(process)
-            raise
-
-        except FileNotFoundError as exc:
+            ) from None
+        except httpx.TransportError as exc:
             raise ProviderError(
-                "Perintah tgpt tidak ditemukan. "
-                "Instal tgpt dari repositori resmi Termux terlebih dahulu."
-            ) from exc
-
-        except (OSError, UnicodeError) as exc:
-            await self._stop_process(process)
+                f"PowerBrain network error ({type(exc).__name__}): koneksi gagal."
+            ) from None
+        except Exception as exc:
             raise ProviderError(
-                "PowerBrain gagal dijalankan melalui tgpt."
-            ) from exc
+                f"Permintaan PowerBrain gagal ({type(exc).__name__})."
+            ) from None
 
-        if process.returncode != 0:
-            raise ProviderError(
-                "Permintaan PowerBrain gagal. Periksa koneksi dan "
-                "status layanan tgpt, lalu coba kembali."
-            )
+        if not isinstance(decoded, Mapping):
+            raise ProviderError("PowerBrain mengembalikan format respons tidak valid.")
 
-        content = stdout.decode("utf-8", errors="replace").strip()
-        if not content:
+        raw_data = decoded.get("data")
+        if not isinstance(raw_data, str) or not raw_data.strip():
             raise ProviderError("PowerBrain mengembalikan respons kosong.")
 
         return ProviderResponse(
             provider=self.provider_id,
             model=request.model,
-            content=content,
+            content=raw_data.strip(),
         )
