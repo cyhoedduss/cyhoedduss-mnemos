@@ -129,5 +129,97 @@ class TestNativeToolCalling(unittest.TestCase):
         self.assertEqual(seen_tools[0][0]["name"], "add_nums")
 
 
+    def test_agent_loop_replays_thought_signatures_multi_step_only_when_present(self):
+        reg = ToolRegistry()
+        reg.register(ToolSpec(
+            name="step_one",
+            description="Langkah pertama",
+            parameters={"type": "object", "properties": {}},
+            handler=lambda args: "hasil_1",
+        ))
+        reg.register(ToolSpec(
+            name="step_two",
+            description="Langkah kedua",
+            parameters={"type": "object", "properties": {"prev": {"type": "string"}}},
+            handler=lambda args: f"hasil_2:{args['prev']}",
+        ))
+
+        seen_requests = []
+
+        async def fake_send_signed(req: ProviderRequest) -> ProviderResponse:
+            seen_requests.append(req)
+            if len(seen_requests) == 1:
+                return ProviderResponse(
+                    provider="gemini",
+                    model=req.model,
+                    content="",
+                    tool_calls=(
+                        NativeToolCall(
+                            name="step_one",
+                            arguments={},
+                            call_id="c1",
+                            thought_signature="sig_A",
+                        ),
+                    ),
+                )
+            if len(seen_requests) == 2:
+                return ProviderResponse(
+                    provider="gemini",
+                    model=req.model,
+                    content="",
+                    tool_calls=(
+                        NativeToolCall(
+                            name="step_two",
+                            arguments={"prev": "hasil_1"},
+                            call_id="c2",
+                            thought_signature="sig_B",
+                        ),
+                    ),
+                )
+            return ProviderResponse(
+                provider="gemini",
+                model=req.model,
+                content="Selesai berurutan.",
+            )
+
+        runner = AgentLoopRunner(fake_send_signed, reg, max_steps=4, supports_native_tools=True)
+        final = asyncio.run(runner.run(ProviderRequest(message="Jalankan 2 langkah", model="gemini-helium")))
+        self.assertEqual(final.content, "Selesai berurutan.")
+        self.assertEqual(seen_requests[0].tool_history, ())
+        self.assertEqual(seen_requests[1].message, "Jalankan 2 langkah")
+        self.assertEqual(len(seen_requests[1].tool_history), 1)
+        self.assertEqual(seen_requests[1].tool_history[0]["calls"][0]["thought_signature"], "sig_A")
+        self.assertEqual(seen_requests[2].message, "Jalankan 2 langkah")
+        self.assertEqual(len(seen_requests[2].tool_history), 2)
+        self.assertEqual(seen_requests[2].tool_history[0]["calls"][0]["thought_signature"], "sig_A")
+        self.assertEqual(seen_requests[2].tool_history[1]["calls"][0]["thought_signature"], "sig_B")
+
+    def test_agent_loop_keeps_tool_history_empty_without_thought_signature(self):
+        reg = ToolRegistry()
+        reg.register(ToolSpec(
+            name="ping",
+            description="Ping",
+            parameters={"type": "object", "properties": {}},
+            handler=lambda args: "pong",
+        ))
+        seen_requests = []
+
+        async def fake_send_unsigned(req: ProviderRequest) -> ProviderResponse:
+            seen_requests.append(req)
+            if len(seen_requests) == 1:
+                return ProviderResponse(
+                    provider="groq",
+                    model=req.model,
+                    content="",
+                    tool_calls=(NativeToolCall(name="ping", arguments={}, call_id="c1"),),
+                )
+            return ProviderResponse(provider="groq", model=req.model, content="OK pong")
+
+        runner = AgentLoopRunner(fake_send_unsigned, reg, max_steps=3, supports_native_tools=True)
+        final = asyncio.run(runner.run(ProviderRequest(message="Tes ping", model="llama-3.3-70b-versatile")))
+        self.assertEqual(final.content, "OK pong")
+        self.assertEqual(seen_requests[1].tool_history, ())
+        self.assertIn("pong", seen_requests[1].message)
+
 if __name__ == "__main__":
     unittest.main()

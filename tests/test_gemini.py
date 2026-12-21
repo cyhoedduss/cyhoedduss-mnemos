@@ -644,3 +644,111 @@ def test_gemini_adapter_keeps_http_status_when_error_body_is_invalid():
     assert captured.value.status_code == 403
     assert "HTTP 403" in str(captured.value)
     assert "test-secret" not in str(captured.value)
+
+
+def test_gemini_decodes_function_call_id_and_thought_signature_parallel():
+    request = ProviderRequest("Cek cuaca dan waktu", "gemini-helium")
+    payload = {
+        "candidates": [{
+            "content": {
+                "role": "model",
+                "parts": [
+                    {
+                        "functionCall": {
+                            "id": "call_1",
+                            "name": "get_time",
+                            "args": {},
+                        },
+                        "thoughtSignature": "sig_first_part",
+                    },
+                    {
+                        "functionCall": {
+                            "id": "call_2",
+                            "name": "get_weather",
+                            "args": {"city": "Jakarta"},
+                        }
+                    },
+                ],
+            }
+        }]
+    }
+
+    response = GeminiCompatibility().decode_response(payload, request)
+
+    assert len(response.tool_calls) == 2
+    assert response.tool_calls[0].name == "get_time"
+    assert response.tool_calls[0].call_id == "call_1"
+    assert response.tool_calls[0].thought_signature == "sig_first_part"
+    assert response.tool_calls[1].name == "get_weather"
+    assert response.tool_calls[1].call_id == "call_2"
+    assert response.tool_calls[1].thought_signature is None
+
+
+def test_gemini_encodes_tool_history_replaying_thought_signatures_in_order():
+    request = ProviderRequest(
+        message="Cek cuaca dan waktu",
+        model="gemini-helium",
+        tool_history=(
+            {
+                "calls": (
+                    {
+                        "name": "get_time",
+                        "arguments": {},
+                        "call_id": "call_1",
+                        "thought_signature": "sig_first_part",
+                    },
+                    {
+                        "name": "get_weather",
+                        "arguments": {"city": "Jakarta"},
+                        "call_id": "call_2",
+                        "thought_signature": None,
+                    },
+                ),
+                "results": (
+                    {"name": "get_time", "call_id": "call_1", "output": "10:50 WIB"},
+                    {"name": "get_weather", "call_id": "call_2", "output": "Cerah"},
+                ),
+            },
+        ),
+    )
+
+    payload = GeminiCompatibility().encode_request(request)
+
+    assert payload["contents"] == [
+        {"role": "user", "parts": [{"text": "Cek cuaca dan waktu"}]},
+        {
+            "role": "model",
+            "parts": [
+                {
+                    "functionCall": {"name": "get_time", "args": {}, "id": "call_1"},
+                    "thoughtSignature": "sig_first_part",
+                },
+                {
+                    "functionCall": {
+                        "name": "get_weather",
+                        "args": {"city": "Jakarta"},
+                        "id": "call_2",
+                    },
+                },
+            ],
+        },
+        {
+            "role": "user",
+            "parts": [
+                {
+                    "functionResponse": {
+                        "name": "get_time",
+                        "response": {"output": "10:50 WIB"},
+                        "id": "call_1",
+                    }
+                },
+                {
+                    "functionResponse": {
+                        "name": "get_weather",
+                        "response": {"output": "Cerah"},
+                        "id": "call_2",
+                    }
+                },
+            ],
+        },
+    ]

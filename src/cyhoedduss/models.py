@@ -30,6 +30,7 @@ class ProviderRequest:
     web_search: bool = False
     tools: tuple[dict[str, Any], ...] = ()
     images: tuple[tuple[str, str], ...] = ()
+    tool_history: tuple[dict[str, Any], ...] = ()
 
     def __post_init__(self):
         self.validate()
@@ -60,6 +61,8 @@ class ProviderRequest:
             raise ValidationError('web_search must be a boolean.')
         if not isinstance(self.tools, tuple):
             raise ValidationError('tools must be a tuple.')
+        if not isinstance(self.tool_history, tuple):
+            raise ValidationError('tool_history must be a tuple.')
 
         self._validate_text(
             self.message,
@@ -132,6 +135,7 @@ class NativeToolCall:
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
     call_id: str = ""
+    thought_signature: str | None = None
 
 
 @dataclass(frozen=True)

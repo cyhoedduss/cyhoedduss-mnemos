@@ -57,6 +57,50 @@ class GeminiCompatibility(ProviderCompatibility):
             "parts": user_parts,
         })
 
+        for turn in request.tool_history or ():
+            if not isinstance(turn, Mapping):
+                continue
+            model_parts = []
+            for call in turn.get("calls") or ():
+                if not isinstance(call, Mapping):
+                    continue
+                c_name = str(call.get("name", "")).strip()
+                if not c_name:
+                    continue
+                c_args = call.get("arguments")
+                fc: dict[str, Any] = {
+                    "name": c_name,
+                    "args": dict(c_args) if isinstance(c_args, Mapping) else {},
+                }
+                c_id = call.get("call_id")
+                if isinstance(c_id, str) and c_id.strip():
+                    fc["id"] = c_id.strip()
+                part: dict[str, Any] = {"functionCall": fc}
+                c_sig = call.get("thought_signature")
+                if isinstance(c_sig, str) and c_sig:
+                    part["thoughtSignature"] = c_sig
+                model_parts.append(part)
+
+            response_parts = []
+            for res in turn.get("results") or ():
+                if not isinstance(res, Mapping):
+                    continue
+                r_name = str(res.get("name", "")).strip()
+                if not r_name:
+                    continue
+                fr: dict[str, Any] = {
+                    "name": r_name,
+                    "response": {"output": res.get("output", "")},
+                }
+                r_id = res.get("call_id")
+                if isinstance(r_id, str) and r_id.strip():
+                    fr["id"] = r_id.strip()
+                response_parts.append({"functionResponse": fr})
+
+            if model_parts and response_parts:
+                contents.append({"role": "model", "parts": model_parts})
+                contents.append({"role": "user", "parts": response_parts})
+
         payload["contents"] = contents
         if request.tools:
             decls = []
@@ -116,10 +160,16 @@ class GeminiCompatibility(ProviderCompatibility):
                 fc_name = fc.get("name")
                 if isinstance(fc_name, str) and fc_name.strip():
                     fc_args = fc.get("args")
+                    fc_id = fc.get("id")
+                    thought_sig = part.get("thoughtSignature")
                     tool_calls.append(
                         NativeToolCall(
                             name=fc_name.strip(),
                             arguments=dict(fc_args) if isinstance(fc_args, Mapping) else {},
+                            call_id=fc_id.strip() if isinstance(fc_id, str) and fc_id.strip() else "",
+                            thought_signature=(
+                                thought_sig if isinstance(thought_sig, str) and thought_sig else None
+                            ),
                         )
                     )
                     continue

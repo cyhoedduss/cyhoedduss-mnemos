@@ -391,6 +391,8 @@ class AgentLoopRunner:
         tool_schemas = self.registry.to_tool_schemas()
         use_native_tools = bool(tool_schemas) and self.supports_native_tools
         tool_steps = []
+        structured_tool_history: list[dict[str, Any]] = []
+        replay_thought_signatures = False
         working_message = request.message
         last_call_sig = None
         repeat_count = 0
@@ -408,11 +410,15 @@ class AgentLoopRunner:
             if len(step_msg) > ProviderRequest.MAX_MESSAGE_LENGTH:
                 step_msg = step_msg[-ProviderRequest.MAX_MESSAGE_LENGTH:]
 
+            use_structured_replay = (
+                use_native_tools and replay_thought_signatures and bool(structured_tool_history)
+            )
             step_req = replace(
                 request,
-                message=step_msg,
+                message=request.message if use_structured_replay else step_msg,
                 system_instruction=system_native if use_native_tools else system_fallback,
                 tools=tool_schemas if use_native_tools else (),
+                tool_history=tuple(structured_tool_history) if use_structured_replay else (),
             )
             try:
                 last_response = await self.send_fn(step_req)
@@ -441,7 +447,14 @@ class AgentLoopRunner:
                                 "Jawab langsung atau tulis JSON tool_call sebagai teks biasa."
                             )
                             last_response = await self.send_fn(
-                                replace(step_req, system_instruction=fb_hint, tools=(), web_search=False)
+                                replace(
+                                    step_req,
+                                    message=step_msg,
+                                    system_instruction=fb_hint,
+                                    tools=(),
+                                    tool_history=(),
+                                    web_search=False,
+                                )
                             )
                     except Exception:
                         raise
@@ -451,9 +464,16 @@ class AgentLoopRunner:
             native_calls = getattr(last_response, "tool_calls", ()) or ()
             if native_calls:
                 calls_to_run = [
-                    (tc.name, dict(tc.arguments or {}))
+                    (
+                        tc.name,
+                        dict(tc.arguments or {}),
+                        str(getattr(tc, "call_id", "") or ""),
+                        getattr(tc, "thought_signature", None),
+                    )
                     for tc in native_calls
                 ]
+                if any(isinstance(sig, str) and sig for _, _, _, sig in calls_to_run):
+                    replay_thought_signatures = True
             else:
                 parsed = parse_tool_call(last_response.content)
                 if parsed is None:
@@ -461,9 +481,11 @@ class AgentLoopRunner:
                     if cleaned != last_response.content:
                         return replace(last_response, content=cleaned)
                     return last_response
-                calls_to_run = [parsed]
+                calls_to_run = [(parsed[0], parsed[1], "", None)]
 
-            for tool_name, arguments in calls_to_run:
+            turn_calls: list[dict[str, Any]] = []
+            turn_results: list[dict[str, Any]] = []
+            for tool_name, arguments, call_id, thought_sig in calls_to_run:
                 call_sig = (tool_name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
                 sig_key = f"{call_sig[0]}:{call_sig[1]}"
                 seen_calls[sig_key] = seen_calls.get(sig_key, 0) + 1
@@ -489,6 +511,23 @@ class AgentLoopRunner:
                     json.dumps(arguments, ensure_ascii=False),
                     tool_output,
                 ))
+                turn_calls.append({
+                    "name": tool_name,
+                    "arguments": dict(arguments),
+                    "call_id": call_id,
+                    "thought_signature": thought_sig,
+                })
+                turn_results.append({
+                    "name": tool_name,
+                    "call_id": call_id,
+                    "output": tool_output,
+                })
+
+            if native_calls:
+                structured_tool_history.append({
+                    "calls": tuple(turn_calls),
+                    "results": tuple(turn_results),
+                })
 
             working_message = compact_tool_working_message(
                 request.message,
