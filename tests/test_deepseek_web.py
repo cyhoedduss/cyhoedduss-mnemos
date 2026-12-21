@@ -114,8 +114,8 @@ def test_adapter_uses_direct_http_and_streams_without_tgpt(monkeypatch):
     completion = calls[-1]
     assert completion.url.path == "/api/v0/chat/completion"
     completion_body = json.loads(completion.content)
-    assert completion_body["search_enabled"] is False
-    assert completion_body["thinking_enabled"] is False
+    assert completion_body["search_enabled"] is True
+    assert completion_body["thinking_enabled"] is True
     assert completion.headers["authorization"] == "Bearer fake-token"
     assert completion.headers["x-ds-pow-response"]
 
@@ -220,7 +220,7 @@ def test_sse_parser_supports_choices_delta():
     assert DeepSeekWebProviderAdapter._event_text(event) == "hello"
 
 
-def test_native_search_and_thinking_default_off(monkeypatch):
+def test_native_search_and_thinking_default_on(monkeypatch):
     transport, calls = make_transport()
     adapter = DeepSeekWebProviderAdapter(httpx_transport=transport)
 
@@ -242,13 +242,14 @@ def test_native_search_and_thinking_default_off(monkeypatch):
     )
     body = json.loads(completion.content)
 
-    assert body["search_enabled"] is False
-    assert body["thinking_enabled"] is False
+    assert body["search_enabled"] is True
+    assert body["thinking_enabled"] is True
 
 
 @pytest.mark.parametrize(
     ("search_enabled", "thinking_enabled"),
     [
+        (False, False),
         (True, False),
         (False, True),
         (True, True),
@@ -279,3 +280,149 @@ def test_native_search_and_thinking_follow_adapter_settings(
 
     assert body["search_enabled"] is search_enabled
     assert body["thinking_enabled"] is thinking_enabled
+
+
+def test_sse_filters_thinking_and_search_fragments_and_deduplicates(monkeypatch):
+    events = [
+        {
+            "v": {
+                "response": {
+                    "message_id": "msg-think-1",
+                    "fragments": [
+                        {"id": 1, "type": "THINK", "content": "用户需要Singkawang未来3天的天气预报。"},
+                    ],
+                }
+            }
+        },
+        {
+            "p": "response/fragments/-1/content",
+            "o": "APPEND",
+            "v": "我会搜索BMKG。",
+        },
+        {
+            "p": "response/fragments",
+            "o": "APPEND",
+            "v": [{"id": 2, "type": "SEARCH", "content": "Found 21 web pages"}],
+        },
+        # Re-sent snapshot containing THINK + SEARCH must not leak or duplicate
+        {
+            "v": {
+                "response": {
+                    "fragments": [
+                        {"id": 1, "type": "THINK", "content": "用户需要Singkawang未来3天的天气预报。"},
+                        {"id": 2, "type": "SEARCH", "content": "Found 21 web pages"},
+                    ]
+                }
+            }
+        },
+        {
+            "p": "response/fragments",
+            "o": "APPEND",
+            "v": [{"id": 3, "type": "RESPONSE", "content": "Prakiraan cuaca "}],
+        },
+        {
+            "p": "response/fragments/-1/content",
+            "o": "APPEND",
+            "v": "Singkawang cerah.",
+        },
+        # Final snapshot with repeated response must not duplicate output
+        {
+            "v": {
+                "response": {
+                    "fragments": [
+                        {"id": 1, "type": "THINK", "content": "用户需要Singkawang未来3天的天气预报。"},
+                        {"id": 2, "type": "SEARCH", "content": "Found 21 web pages"},
+                        {"id": 3, "type": "RESPONSE", "content": "Prakiraan cuaca Singkawang cerah."},
+                    ]
+                }
+            }
+        },
+    ]
+    raw_sse = "".join("data: " + json.dumps(e) + "\n\n" for e in events) + "data: [DONE]\n\n"
+
+    def handler(request):
+        if request.url.path == "/api/v0/chat_session/create":
+            return httpx.Response(200, json=session_response())
+        if request.url.path == "/api/v0/chat/create_pow_challenge":
+            return httpx.Response(200, json=challenge_response())
+        if request.url.path == "/api/v0/chat/completion":
+            return httpx.Response(
+                200,
+                text=raw_sse,
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(404)
+
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=httpx.MockTransport(handler))
+
+    async def fake_pow(challenge):
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
+
+    chunks = []
+    response = asyncio.run(
+        adapter.stream_authenticated(make_request(), "fake-token", chunks.append)
+    )
+
+    assert response.content == "Prakiraan cuaca Singkawang cerah."
+    assert "".join(chunks) == "Prakiraan cuaca Singkawang cerah."
+    assert "用户" not in response.content
+    assert "Found 21 web pages" not in response.content
+
+
+def test_sse_batch_patch_filters_non_response_fragments(monkeypatch):
+    events = [
+        {
+            "o": "BATCH",
+            "v": [
+                {
+                    "p": "response/fragments",
+                    "o": "APPEND",
+                    "v": [{"type": "THINK", "content": "internal thought"}],
+                },
+                {
+                    "p": "response/fragments/-1/content",
+                    "o": "APPEND",
+                    "v": " more thought",
+                },
+                {
+                    "p": "response/fragments",
+                    "o": "APPEND",
+                    "v": [{"type": "RESPONSE", "content": "Final "}],
+                },
+                {
+                    "p": "response/fragments/-1/content",
+                    "o": "APPEND",
+                    "v": "answer.",
+                },
+            ],
+        }
+    ]
+    raw_sse = "".join("data: " + json.dumps(e) + "\n\n" for e in events) + "data: [DONE]\n\n"
+
+    def handler(request):
+        if request.url.path == "/api/v0/chat_session/create":
+            return httpx.Response(200, json=session_response())
+        if request.url.path == "/api/v0/chat/create_pow_challenge":
+            return httpx.Response(200, json=challenge_response())
+        if request.url.path == "/api/v0/chat/completion":
+            return httpx.Response(
+                200,
+                text=raw_sse,
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(404)
+
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=httpx.MockTransport(handler))
+
+    async def fake_pow(challenge):
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
+
+    response = asyncio.run(
+        adapter.send_authenticated(make_request(), "fake-token")
+    )
+
+    assert response.content == "Final answer."

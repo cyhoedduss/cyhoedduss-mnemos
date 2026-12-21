@@ -35,8 +35,8 @@ class DeepSeekWebProviderAdapter(ProviderAdapter):
         self._runtime = runtime
         self._sessions = {}
         self._lock = asyncio.Lock()
-        self.search_enabled = False
-        self.thinking_enabled = False
+        self.search_enabled = True
+        self.thinking_enabled = True
 
     async def send(self, request):
         raise ProviderError(
@@ -303,7 +303,27 @@ process.stdin.on("end", async () => {
         return None
 
     @staticmethod
-    def _event_text(event):
+    def _is_response_fragment(item):
+        if not isinstance(item, dict):
+            return False
+        frag_type = item.get("type")
+        if frag_type is None:
+            return True
+        return isinstance(frag_type, str) and frag_type.upper() == "RESPONSE"
+
+    @classmethod
+    def _fragments_text(cls, fragments):
+        if not isinstance(fragments, list):
+            return ""
+        return "".join(
+            item.get("content", "")
+            for item in fragments
+            if cls._is_response_fragment(item)
+            and isinstance(item.get("content", ""), str)
+        )
+
+    @classmethod
+    def _event_text(cls, event):
         if not isinstance(event, dict):
             return ""
 
@@ -319,50 +339,43 @@ process.stdin.on("end", async () => {
         value = event.get("v")
         path = event.get("p", "")
 
+        if isinstance(path, str) and (
+            "thinking" in path.lower()
+            or "reasoning" in path.lower()
+            or "search" in path.lower()
+        ):
+            return ""
+
         if isinstance(value, str):
             if not path or path.endswith("content"):
                 return value
             return ""
 
         if isinstance(value, dict):
+            response = value.get("response")
+            if isinstance(response, dict):
+                fragments = response.get("fragments")
+                if isinstance(fragments, list):
+                    return cls._fragments_text(fragments)
+                content = response.get("content")
+                if isinstance(content, str):
+                    return content
+
+            fragments = value.get("fragments")
+            if isinstance(fragments, list):
+                return cls._fragments_text(fragments)
+
             content = value.get("content")
             if isinstance(content, str) and (
                 path.startswith("response") or not path
             ):
-                return content
-
-            response = value.get("response")
-            if isinstance(response, dict):
-                content = response.get("content")
-                if isinstance(content, str):
+                if cls._is_response_fragment(value):
                     return content
-                fragments = response.get("fragments")
-                if isinstance(fragments, list):
-                    return "".join(
-                        item.get("content", "")
-                        for item in fragments
-                        if isinstance(item, dict)
-                        and isinstance(item.get("content", ""), str)
-                    )
-
-            fragments = value.get("fragments")
-            if isinstance(fragments, list):
-                return "".join(
-                    item.get("content", "")
-                    for item in fragments
-                    if isinstance(item, dict)
-                    and isinstance(item.get("content", ""), str)
-                )
 
         if isinstance(value, list) and (
             path.endswith("fragments") or not path
         ):
-            return "".join(
-                item.get("content", "")
-                for item in value
-                if isinstance(item, dict)
-                and isinstance(item.get("content", ""), str)
-            )
+            return cls._fragments_text(value)
 
         return ""
 
@@ -388,10 +401,158 @@ process.stdin.on("end", async () => {
         response_message_id = None
         total = 0
         data_lines = []
+        fragment_types = {}
+        last_fragment_index = -1
+
+        def emit_delta(delta):
+            nonlocal last_emitted
+            if not delta:
+                return
+            text_parts.append(delta)
+            last_emitted += delta
+            on_chunk(delta)
+
+        def emit_snapshot(snapshot):
+            nonlocal last_emitted
+            if not snapshot:
+                return
+            if snapshot == last_emitted or last_emitted.startswith(snapshot):
+                return
+            if snapshot.startswith(last_emitted):
+                delta = snapshot[len(last_emitted):]
+                last_emitted = snapshot
+                if delta:
+                    text_parts[:] = [snapshot]
+                    on_chunk(delta)
+            else:
+                text_parts[:] = [snapshot]
+                last_emitted = snapshot
+                on_chunk(snapshot)
+
+        def _fragment_index(path):
+            prefix = "response/fragments/"
+            if not isinstance(path, str) or not path.startswith(prefix):
+                return None, None
+            rest = path[len(prefix):]
+            idx_str, _, field = rest.partition("/")
+            try:
+                idx = int(idx_str)
+            except ValueError:
+                return None, None
+            if idx == -1:
+                idx = last_fragment_index
+            return idx, field
+
+        def apply_patch(event):
+            nonlocal last_fragment_index, response_message_id
+            if not isinstance(event, dict):
+                return
+
+            op = event.get("o")
+            if isinstance(op, str):
+                op = op.upper()
+            path = event.get("p", "")
+            value = event.get("v")
+
+            if op == "BATCH" and isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict):
+                        apply_patch(item)
+                return
+
+            message_id = self._message_id(event)
+            if message_id is not None:
+                response_message_id = message_id
+
+            if isinstance(path, str) and path in (
+                "response/fragments", "fragments"
+            ) and isinstance(value, list):
+                if op == "APPEND":
+                    response_chunks = []
+                    for item in value:
+                        if not isinstance(item, dict):
+                            continue
+                        last_fragment_index += 1
+                        ftype = item.get("type")
+                        if isinstance(ftype, str):
+                            fragment_types[last_fragment_index] = ftype.upper()
+                        else:
+                            fragment_types[last_fragment_index] = None
+                        if self._is_response_fragment(item):
+                            content = item.get("content")
+                            if isinstance(content, str) and content:
+                                response_chunks.append(content)
+                    if response_chunks:
+                        emit_delta("".join(response_chunks))
+                else:
+                    fragment_types.clear()
+                    last_fragment_index = -1
+                    response_chunks = []
+                    for item in value:
+                        if not isinstance(item, dict):
+                            continue
+                        last_fragment_index += 1
+                        ftype = item.get("type")
+                        if isinstance(ftype, str):
+                            fragment_types[last_fragment_index] = ftype.upper()
+                        else:
+                            fragment_types[last_fragment_index] = None
+                        if self._is_response_fragment(item):
+                            content = item.get("content")
+                            if isinstance(content, str) and content:
+                                response_chunks.append(content)
+                    if response_chunks:
+                        emit_snapshot("".join(response_chunks))
+                return
+
+            if isinstance(value, dict) and isinstance(value.get("response"), dict):
+                resp = value["response"]
+                fragments = resp.get("fragments")
+                if isinstance(fragments, list):
+                    fragment_types.clear()
+                    last_fragment_index = -1
+                    for item in fragments:
+                        if not isinstance(item, dict):
+                            continue
+                        last_fragment_index += 1
+                        ftype = item.get("type")
+                        fragment_types[last_fragment_index] = (
+                            ftype.upper() if isinstance(ftype, str) else None
+                        )
+                    snapshot = self._fragments_text(fragments)
+                    if snapshot:
+                        emit_snapshot(snapshot)
+                    return
+
+            idx, field = _fragment_index(path)
+            if idx is not None:
+                if field == "type" and isinstance(value, str):
+                    fragment_types[idx] = value.upper()
+                    return
+                if field == "content" and isinstance(value, str):
+                    ftype = fragment_types.get(idx)
+                    if ftype is not None and ftype != "RESPONSE":
+                        return
+                    emit_delta(value)
+                    return
+                if field and field != "content":
+                    return
+
+            content = self._event_text(event)
+            if not content:
+                return
+
+            if op == "APPEND" or (
+                isinstance(event.get("choices"), list)
+                and event.get("choices")
+            ):
+                emit_delta(content)
+            elif isinstance(path, str) and path.endswith("content"):
+                emit_delta(content)
+            else:
+                emit_snapshot(content)
 
         def process_event(raw):
-            nonlocal last_emitted, response_message_id
-
             if raw == "[DONE]":
                 return
 
@@ -409,26 +570,7 @@ process.stdin.on("end", async () => {
                     "DeepSeek Web reported a provider-side error."
                 )
 
-            message_id = self._message_id(event)
-            if message_id is not None:
-                response_message_id = message_id
-
-            content = self._event_text(event)
-            if not content:
-                return
-
-            # DeepSeek may send full fragment snapshots as well as deltas.
-            # Emit only the suffix when a snapshot extends existing text.
-            if content.startswith(last_emitted):
-                delta = content[len(last_emitted):]
-                last_emitted = content
-                if delta:
-                    text_parts[:] = [content]
-                    on_chunk(delta)
-            else:
-                text_parts.append(content)
-                last_emitted += content
-                on_chunk(content)
+            apply_patch(event)
 
         try:
             async with client.stream(
@@ -444,6 +586,7 @@ process.stdin.on("end", async () => {
 
                 async for line in response.aiter_lines():
                     total += len(line.encode("utf-8")) + 1
+                    line = line.rstrip("\r\n")
                     if total > self.max_response_bytes:
                         raise ProviderError(
                             "DeepSeek Web response exceeds the size limit."
