@@ -333,6 +333,7 @@ class AgentLoopRunner:
         max_calls_per_step: int = 8,
         history_compact_threshold: int = 20_000,
         history_compact_item_chars: int = 1_200,
+        preflight_token_limit: int | None = None,
     ):
         if not callable(send_fn):
             raise ValidationError("send_fn must be callable.")
@@ -354,6 +355,27 @@ class AgentLoopRunner:
         self.history_compact_item_chars = (
             int(history_compact_item_chars) if history_compact_item_chars > 0 else 1_200
         )
+        self.preflight_token_limit = (
+            int(preflight_token_limit)
+            if preflight_token_limit is not None and int(preflight_token_limit) > 0
+            else None
+        )
+
+    @staticmethod
+    def _estimate_request_tokens(
+        message: str,
+        system_instruction: str,
+        tool_schemas: tuple[dict[str, Any], ...],
+        tool_history: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    ) -> int:
+        chars = len(message or "") + len(system_instruction or "")
+        if tool_schemas:
+            chars += len(json.dumps(tool_schemas, ensure_ascii=False))
+        if tool_history:
+            for turn in tool_history:
+                for res in turn.get("results", ()):
+                    chars += len(str(res.get("output", "")))
+        return chars // 4
 
     @staticmethod
     def _normalize_call_signature(tool_name: str, arguments: dict[str, Any]) -> tuple[str, str]:
@@ -486,6 +508,23 @@ class AgentLoopRunner:
                     "segera tuntaskan aksi utama yang diminta (mis. simpan/tulis file dengan data yang "
                     "sudah terkumpul) atau berikan jawaban final.",
                 )
+            if (
+                self.preflight_token_limit is not None
+                and use_structured_replay
+                and len(step_history) > 1
+            ):
+                est_tokens = self._estimate_request_tokens(
+                    request.message,
+                    step_system,
+                    tool_schemas if use_native_tools else (),
+                    step_history,
+                )
+                if est_tokens > self.preflight_token_limit:
+                    step_history = self._compact_structured_history(
+                        list(step_history),
+                        threshold=1,
+                        item_chars=250,
+                    )
             step_req = replace(
                 request,
                 message=request.message if use_structured_replay else step_msg,

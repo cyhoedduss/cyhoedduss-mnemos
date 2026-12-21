@@ -5422,6 +5422,7 @@ class NexusApplication:
             max_calls_per_step=(4 if self.selected_provider == "groq" else 8),
             history_compact_threshold=(10_000 if self.selected_provider == "groq" else 20_000),
             history_compact_item_chars=(500 if self.selected_provider == "groq" else 1_200),
+            preflight_token_limit=({"groq": 4_500, "cloudflare": 6_000}.get(self.selected_provider)),
         )
         req = ProviderRequest(
             message=(
@@ -5823,6 +5824,7 @@ class NexusApplication:
                     max_calls_per_step=(4 if self.selected_provider == "groq" else 8),
                     history_compact_threshold=(10_000 if self.selected_provider == "groq" else 20_000),
                     history_compact_item_chars=(500 if self.selected_provider == "groq" else 1_200),
+                    preflight_token_limit=({"groq": 4_500, "cloudflare": 6_000}.get(self.selected_provider)),
                     supports_native_tools=self.selected_provider in {
                         "gemini", "groq", "openrouter", "zai", "cloudflare"
                     },
