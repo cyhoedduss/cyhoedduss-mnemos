@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.7.0] - 2026-12-22
+
+### Added
+- **Hybrid Model Discovery & 24h Cache (`8f9e69c`, `b7bcc25`):** Tambah `src/cyhoedduss/providers/model_discovery.py` untuk menyaring model chat/agent kompatibel di **semua 5 provider HTTP** (`gemini`, `openrouter`, `groq`, `zai`, `cloudflare`) menggunakan endpoint metadata `GET /models` (0 token) dengan cache persisten 24 jam (`~/.config/cyhoedduss/model_discovery_cache.json`). Model yang sudah pensiun (mis. `meta/muse-ember-1.1:free`) otomatis dilewati dari `_fallback_models_for()` dan `_cross_provider_candidates()`, sementara kandidat baru diisolasi di `new_candidates` (tidak disisipkan otomatis). Fitur `generate_image` tetap terpisah di `image_gen.py` (Cloudflare Workers AI + AI Horde).
+- **Automatic Cross-Provider Fallback (`9c33d6b`):** Aktif secara default tanpa perintah `/` baru; saat semua model pada satu provider mengalami kegagalan sementara/429, MNEMOS otomatis mencoba satu hop ke provider HTTP lain yang memiliki kredensial di Vault terbuka (`gemini` → `groq` → `openrouter` → `cloudflare` → `zai`), tanpa mengubah `selected_provider`/`selected_model`.
+- **Cooldown Status & Rate-Limit Header Parsing (`a5cc7ac`):** Ekstraksi `Retry-After` / `X-RateLimit-Reset` di semua 5 provider HTTP (`transport.py`, `cloudflare_transport.py`), baris `Cooldown model : ...` di `/status`, serta pembaruan label `Status MNEMOS:`.
+
+### Changed / Performance
+- **Intent-Scoped Lazy Tool Schemas (`4770e71`):** Memangkas schema tool awal menjadi 5 tool dasar (`get_current_time`, `web_search`, `read_url`, `memory_search`, `history_search`) dengan pemisahan tool storage dasar vs manajemen, sehingga penggunaan token prompt turun signifikan pada provider free-tier.
+- **Pre-Flight Token Estimate (`49e14bf`):** Estimasi token sebelum kirim permintaan untuk `groq` (`4_500`) dan `cloudflare` (`6_000`) dengan kompresi darurat otomatis pada giliran riwayat lama agar terhindar dari HTTP 413/TPM error.
+- **Adaptive `read_url` Excerpt Limits & TTL LRU Cache (`46acc50`):** Batas kutipan per-provider (`gemini`/`openrouter`: 3.500, `zai`: 3.000, `cloudflare`: 2.000, `groq`: 1.500 karakter) serta cache LRU in-memory (`web_search` 5 menit, `read_url` 15 menit, maks. 50 entri).
+- **Adaptive Tool Budgets, History Compaction & 429 Fast-Fallback (`9a5e847`, `89f0d3d`):** Batas panggilan tool adaptif per langkah, kompresi riwayat terstruktur yang mempertahankan `call_id` & `thought_signature`, nudge `[LANGKAH TERAKHIR]`, fast-fallback langsung pada HTTP 429 tanpa `retry_after` (dengan cooldown 60 detik).
+
+### Fixed
+- **Gemini `retry_after` & Transient Diagnostics (`28844f9`):** Meneruskan `retry_after` pada mode non-stream dan stream Gemini serta menampilkan alasan singkat error transient saat fallback.
+
 ## [2.6.0] - 2026-12-21
 ### Added
 - **DeepSeek Web remote sessions:** Tambah `/ds-sessions`, `/ds-use`, `/ds-new`, dan `/ds-delete` untuk membaca/melanjutkan/menghapus sesi langsung dari `chat.deepseek.com` tanpa menyimpan riwayat lokal Cyhoedduss (`84f4f73`).
