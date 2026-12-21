@@ -3777,6 +3777,10 @@ class NexusApplication:
                 "/ds-search off",
                 "/ds-thinking on",
                 "/ds-thinking off",
+                "/ds-sessions",
+                "/ds-use",
+                "/ds-new",
+                "/ds-delete",
                 "/ds-status",
             ))
         return tuple(suggestions)
@@ -4153,6 +4157,10 @@ class NexusApplication:
                     ("/ds-search off", "Nonaktifkan DeepSeek Search"),
                     ("/ds-thinking on", "Aktifkan DeepSeek Thinking"),
                     ("/ds-thinking off", "Nonaktifkan DeepSeek Thinking"),
+                    ("/ds-sessions", "Daftar sesi DeepSeek Web"),
+                    ("/ds-use <no|id>", "Lanjutkan sesi DeepSeek Web"),
+                    ("/ds-new", "Mulai sesi baru DeepSeek Web"),
+                    ("/ds-delete <no|id>", "Hapus sesi DeepSeek Web"),
                     ("/ds-status", "Pengaturan DeepSeek"),
                 ))
 
@@ -5448,6 +5456,7 @@ class NexusApplication:
             self.history_manager is not None
             and self.vault.is_unlocked
             and self.history_status == "active"
+            and self.selected_provider != "deepseek_web"
         )
         if not history_enabled:
             self._active_conversation_id = None
@@ -6500,7 +6509,8 @@ class NexusApplication:
         ds_command = parts[0].lower()
 
         if ds_command in (
-            "/ds-search", "/ds-thinking", "/ds-status"
+            "/ds-search", "/ds-thinking", "/ds-status",
+            "/ds-sessions", "/ds-use", "/ds-new", "/ds-delete",
         ):
             if (
                 not getattr(self, "_conversation_active", False)
@@ -6522,6 +6532,7 @@ class NexusApplication:
                     raise ValidationError(
                         "Gunakan /ds-status tanpa argumen."
                     )
+                active_remote = adapter.get_active_session("__default__")
                 self.output("DeepSeek Web Settings")
                 self.output(
                     "Search   : "
@@ -6531,6 +6542,110 @@ class NexusApplication:
                     "Thinking : "
                     + ("ON" if adapter.thinking_enabled else "OFF")
                 )
+                if active_remote:
+                    label = active_remote.get("title") or active_remote["id"][:12]
+                    self.output(f"Session  : {label}")
+                else:
+                    self.output("Session  : Baru (belum terikat)")
+                return
+
+            if ds_command == "/ds-new":
+                if len(parts) != 1:
+                    raise ValidationError("Gunakan /ds-new tanpa argumen.")
+                adapter.clear_remote_session("__default__")
+                self.output(
+                    "Sesi DeepSeek Web dilepas. Pesan berikutnya memulai sesi baru di DeepSeek Web."
+                )
+                return
+
+            if ds_command in ("/ds-sessions", "/ds-use", "/ds-delete"):
+                if not self.vault.is_unlocked:
+                    raise ValidationError(
+                        "Buka Vault terlebih dahulu untuk mengakses sesi DeepSeek Web."
+                    )
+                credential = self.vault.get_deepseek_web_token()
+                if not credential:
+                    raise ValidationError(
+                        "Token DeepSeek Web belum tersedia di Vault."
+                    )
+
+                if ds_command == "/ds-sessions":
+                    if len(parts) != 1:
+                        raise ValidationError("Gunakan /ds-sessions tanpa argumen.")
+                    sessions = asyncio.run(adapter.list_sessions(credential))
+                    self._ds_session_cache = sessions
+                    if not sessions:
+                        self.output("Tidak ada sesi ditemukan di DeepSeek Web.")
+                        return
+                    self.output("Sesi DeepSeek Web:")
+                    for idx, item in enumerate(sessions, 1):
+                        pin = " [pin]" if item.get("pinned") else ""
+                        short_id = item["id"][:12]
+                        self.output(f"{idx}. {item['title']}{pin} ({short_id})")
+                    self.output("Gunakan /ds-use <nomor|id> untuk melanjutkan sesi.")
+                    return
+
+                if ds_command == "/ds-delete":
+                    if len(parts) != 2:
+                        raise ValidationError("Gunakan /ds-delete <nomor|id>.")
+                    target = parts[1].strip()
+                    cached = getattr(self, "_ds_session_cache", [])
+                    chosen = None
+                    if target.isdigit():
+                        idx = int(target) - 1
+                        if 0 <= idx < len(cached):
+                            chosen = cached[idx]
+                        else:
+                            raise ValidationError(
+                                "Nomor sesi tidak valid. Jalankan /ds-sessions terlebih dahulu."
+                            )
+                    else:
+                        chosen = next(
+                            (s for s in cached if s["id"] == target or s["id"].startswith(target)),
+                            {"id": target, "title": ""},
+                        )
+                    asyncio.run(adapter.delete_session(credential, chosen["id"]))
+                    self._ds_session_cache = [
+                        s for s in cached if s["id"] != chosen["id"]
+                    ]
+                    label = chosen.get("title") or chosen["id"][:12]
+                    self.output(f"Sesi DeepSeek Web dihapus: {label}")
+                    return
+
+                if len(parts) != 2:
+                    raise ValidationError("Gunakan /ds-use <nomor|id>.")
+                target = parts[1].strip()
+                cached = getattr(self, "_ds_session_cache", [])
+                chosen = None
+                if target.isdigit():
+                    idx = int(target) - 1
+                    if 0 <= idx < len(cached):
+                        chosen = cached[idx]
+                    else:
+                        raise ValidationError(
+                            "Nomor sesi tidak valid. Jalankan /ds-sessions terlebih dahulu."
+                        )
+                else:
+                    chosen = next(
+                        (s for s in cached if s["id"] == target or s["id"].startswith(target)),
+                        {"id": target, "title": ""},
+                    )
+                messages, last_id = asyncio.run(
+                    adapter.get_session_history(credential, chosen["id"])
+                )
+                adapter.bind_remote_session(
+                    "__default__",
+                    chosen["id"],
+                    parent_message_id=last_id,
+                    title=chosen.get("title", ""),
+                )
+                label = chosen.get("title") or chosen["id"][:12]
+                self.output(f"Terhubung ke sesi DeepSeek Web: {label}")
+                for msg in messages[-3:]:
+                    preview = msg["content"].replace("\n", " ")[:120]
+                    if preview:
+                        role_label = "Kamu" if msg["role"] == "user" else "DeepSeek"
+                        self.output(f"  {role_label}: {preview}")
                 return
 
             if len(parts) != 2 or parts[1].lower() not in ("on", "off"):

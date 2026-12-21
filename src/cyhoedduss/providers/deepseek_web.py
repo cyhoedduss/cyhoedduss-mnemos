@@ -106,6 +106,238 @@ class DeepSeekWebProviderAdapter(ProviderAdapter):
 
         return data
 
+    async def _json_get(self, client, path, token, params=None):
+        try:
+            response = await client.get(
+                self.base_url + path,
+                headers=self._headers(token),
+                params=params,
+            )
+        except Exception:
+            raise ProviderError(
+                "DeepSeek Web connection failed."
+            ) from None
+
+        if not 200 <= response.status_code < 300:
+            raise ProviderError(
+                f"DeepSeek Web returned HTTP {response.status_code}."
+            )
+
+        if len(response.content) > self.max_response_bytes:
+            raise ProviderError(
+                "DeepSeek Web response exceeds the size limit."
+            )
+
+        try:
+            data = response.json()
+        except (ValueError, UnicodeError):
+            raise ProviderError(
+                "DeepSeek Web returned invalid JSON."
+            ) from None
+
+        if not isinstance(data, dict):
+            raise ProviderError("Invalid DeepSeek Web response.")
+
+        return data
+
+    def _apply_configured_url(self):
+        configured_url = (
+            os.environ.get("DEEPSEEK_WEB_URL")
+            or os.environ.get("DEEPSEEK_WEB_BASE_URL")
+        )
+        if configured_url:
+            if not configured_url.startswith("https://"):
+                raise ProviderError("Invalid DeepSeek Web URL.")
+            self.base_url = configured_url.rstrip("/")
+
+    @staticmethod
+    def _validate_credential(credential):
+        if (
+            not isinstance(credential, str)
+            or not credential
+            or len(credential) > 8192
+            or any(c in credential for c in "\x00\r\n")
+        ):
+            raise ProviderError(
+                "DeepSeek Web credentials are unavailable."
+            )
+
+    def bind_remote_session(
+        self,
+        conversation_key,
+        session_id,
+        parent_message_id=None,
+        title="",
+    ):
+        key = conversation_key or "__default__"
+        self._sessions[key] = {
+            "id": session_id,
+            "parent": parent_message_id,
+            "title": title if isinstance(title, str) else "",
+        }
+
+    def clear_remote_session(self, conversation_key="__default__"):
+        key = conversation_key or "__default__"
+        self._sessions.pop(key, None)
+
+    def get_active_session(self, conversation_key="__default__"):
+        key = conversation_key or "__default__"
+        return self._sessions.get(key)
+
+    async def list_sessions(self, credential, count=20):
+        self._validate_credential(credential)
+        self._apply_configured_url()
+
+        async with self._lock:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                data = await self._json_get(
+                    client,
+                    "/api/v0/chat_session/fetch_page",
+                    credential,
+                    params={"lte_cursor.pinned": "false"},
+                )
+
+        biz = (
+            data.get("data", {}).get("biz_data", {})
+            if isinstance(data.get("data"), dict)
+            else {}
+        )
+        raw_sessions = (
+            biz.get("chat_sessions")
+            or biz.get("sessions")
+            or (
+                data.get("data", {}).get("chat_sessions")
+                if isinstance(data.get("data"), dict)
+                else None
+            )
+            or []
+        )
+        if not isinstance(raw_sessions, list):
+            raise ProviderError("Invalid DeepSeek Web session list.")
+
+        sessions = []
+        for item in raw_sessions[:count]:
+            if not isinstance(item, dict):
+                continue
+            sid = item.get("id")
+            if not isinstance(sid, str) or not sid:
+                continue
+            sessions.append({
+                "id": sid,
+                "title": (
+                    item.get("title")
+                    if isinstance(item.get("title"), str) and item.get("title").strip()
+                    else "Tanpa judul"
+                ),
+                "updated_at": item.get("updated_at"),
+                "pinned": bool(item.get("pinned", False)),
+            })
+        return sessions
+
+    async def get_session_history(self, credential, session_id):
+        self._validate_credential(credential)
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise ProviderError("Invalid DeepSeek Web session ID.")
+        self._apply_configured_url()
+
+        async with self._lock:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                data = await self._json_get(
+                    client,
+                    "/api/v0/chat/history_messages",
+                    credential,
+                    params={"chat_session_id": session_id.strip()},
+                )
+
+        biz = (
+            data.get("data", {}).get("biz_data", {})
+            if isinstance(data.get("data"), dict)
+            else {}
+        )
+        raw_messages = (
+            biz.get("chat_messages")
+            or biz.get("messages")
+            or (
+                data.get("data", {}).get("chat_messages")
+                if isinstance(data.get("data"), dict)
+                else None
+            )
+            or []
+        )
+        if not isinstance(raw_messages, list):
+            raise ProviderError("Invalid DeepSeek Web session history.")
+
+        messages = []
+        last_message_id = None
+        for item in raw_messages:
+            if not isinstance(item, dict):
+                continue
+            msg_id = item.get("message_id") or item.get("id")
+            if isinstance(msg_id, (str, int)) and not isinstance(msg_id, bool):
+                last_message_id = msg_id
+            role = item.get("role")
+            if not isinstance(role, str) or not role:
+                role = "user"
+            content = item.get("content")
+            if not isinstance(content, str):
+                fragments = item.get("fragments")
+                if isinstance(fragments, list):
+                    content = self._fragments_text(fragments)
+                else:
+                    content = ""
+            messages.append({
+                "id": msg_id,
+                "role": role.lower(),
+                "content": content.strip(),
+            })
+
+        return messages, last_message_id
+
+    async def delete_session(self, credential, session_id):
+        self._validate_credential(credential)
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise ProviderError("Invalid DeepSeek Web session ID.")
+        self._apply_configured_url()
+
+        sid = session_id.strip()
+        async with self._lock:
+            async with httpx.AsyncClient(
+                verify=create_secure_ssl_context(),
+                transport=self._httpx_transport,
+                timeout=self.timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                data = await self._json_post(
+                    client,
+                    "/api/v0/chat_session/delete",
+                    credential,
+                    {"chat_session_id": sid},
+                )
+
+        if isinstance(data, dict) and data.get("code") not in (0, None):
+            raise ProviderError(
+                "DeepSeek Web failed to delete session."
+            )
+
+        for key, value in list(self._sessions.items()):
+            if isinstance(value, dict) and value.get("id") == sid:
+                self._sessions.pop(key, None)
+
+        return True
+
     @staticmethod
     def _session_id(data):
         try:
@@ -675,14 +907,7 @@ process.stdin.on("end", async () => {
         if not callable(on_chunk):
             raise ProviderError("Invalid DeepSeek Web stream callback.")
 
-        configured_url = (
-            os.environ.get("DEEPSEEK_WEB_URL")
-            or os.environ.get("DEEPSEEK_WEB_BASE_URL")
-        )
-        if configured_url:
-            if not configured_url.startswith("https://"):
-                raise ProviderError("Invalid DeepSeek Web URL.")
-            self.base_url = configured_url.rstrip("/")
+        self._apply_configured_url()
 
         conversation_key = request.conversation_id or "__default__"
 

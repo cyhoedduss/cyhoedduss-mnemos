@@ -491,3 +491,82 @@ def test_sse_suppresses_bare_v_deltas_during_think_and_search(monkeypatch):
     assert "".join(chunks) == "Langkah belajar Python dari awal."
     assert "Bahasa Indonesia" in captured[0]["prompt"]
     assert "bagaimana belajar python dari awal" in captured[0]["prompt"]
+
+
+def test_list_sessions_and_bind_remote_session_skips_create(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.path == "/api/v0/chat_session/fetch_page":
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": {
+                        "biz_data": {
+                            "chat_sessions": [
+                                {"id": "remote-1", "title": "Belajar Python", "pinned": True},
+                                {"id": "remote-2", "title": "Cuaca", "pinned": False},
+                            ]
+                        }
+                    },
+                },
+            )
+        if request.url.path == "/api/v0/chat/history_messages":
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": {
+                        "biz_data": {
+                            "chat_messages": [
+                                {"message_id": 10, "role": "USER", "content": "Halo"},
+                                {"message_id": 11, "role": "ASSISTANT", "content": "Halo juga!"},
+                            ]
+                        }
+                    },
+                },
+            )
+        if request.url.path == "/api/v0/chat/create_pow_challenge":
+            return httpx.Response(200, json=challenge_response())
+        if request.url.path == "/api/v0/chat/completion":
+            return httpx.Response(
+                200,
+                text=sse_response(),
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(404)
+
+    adapter = DeepSeekWebProviderAdapter(httpx_transport=httpx.MockTransport(handler))
+
+    async def fake_pow(challenge):
+        return 42
+
+    monkeypatch.setattr(adapter, "_solve_pow", fake_pow)
+
+    sessions = asyncio.run(adapter.list_sessions("fake-token"))
+    assert len(sessions) == 2
+    assert sessions[0]["id"] == "remote-1"
+    assert sessions[0]["title"] == "Belajar Python"
+    assert sessions[0]["pinned"] is True
+
+    messages, last_id = asyncio.run(
+        adapter.get_session_history("fake-token", "remote-1")
+    )
+    assert last_id == 11
+    assert messages[-1]["content"] == "Halo juga!"
+
+    adapter.bind_remote_session(
+        "test-conversation", "remote-1", parent_message_id=last_id, title="Belajar Python"
+    )
+    asyncio.run(adapter.send_authenticated(make_request(), "fake-token"))
+
+    assert not any(c.url.path == "/api/v0/chat_session/create" for c in calls)
+    comp = next(c for c in calls if c.url.path == "/api/v0/chat/completion")
+    body = json.loads(comp.content)
+    assert body["chat_session_id"] == "remote-1"
+    assert body["parent_message_id"] == 11
+
+    adapter.clear_remote_session("test-conversation")
+    assert adapter.get_active_session("test-conversation") is None
