@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.6.0] - 2026-12-21
+### Added
+- **DeepSeek Web remote sessions:** Tambah `/ds-sessions`, `/ds-use`, `/ds-new`, dan `/ds-delete` untuk membaca/melanjutkan/menghapus sesi langsung dari `chat.deepseek.com` tanpa menyimpan riwayat lokal Cyhoedduss (`84f4f73`).
+
+### Fixed
+- **DeepSeek Web defaults & SSE cleanup:** Aktifkan default `search_enabled` dan `thinking_enabled`, terapkan instruksi jawaban Bahasa Indonesia, deduplikasi snapshot SSE, dan tekan delta `THINK`/`SEARCH` tanpa path eksplisit (`5467667`, `a11bedc`).
+- **Gemini transport & decoding:** Pertahankan `groundingMetadata` pada mode streaming, lempar `ProviderHTTPError` dengan kode status + diagnostic di streaming, saring part `thought: true`, tambahkan diagnostik `finishReason`, naikkan timeout default ke `90s`, dan tambahkan `line.rstrip("\r\n")` di `_iter_sse_data()`.
+- **OpenRouter test hygiene:** Perbaiki `RuntimeWarning` coroutine `perform_probe` yang tidak di-await di `tests/test_openrouter_refresh_cooldown.py`.
+
 ## [2.5.1] - 2026-12-21
 
 ### Added
