@@ -4994,7 +4994,7 @@ class NexusApplication:
     def _apply_discovery_cache(self, provider_id: str, curated: tuple[str, ...]) -> tuple[str, ...]:
         if not getattr(self, "_use_discovery_cache", True):
             return curated
-        if provider_id not in ("gemini", "openrouter", "groq"):
+        if provider_id not in ("gemini", "openrouter", "groq", "zai", "cloudflare"):
             return curated
         try:
             from .providers.model_discovery import get_cached_verified_models
@@ -5010,16 +5010,26 @@ class NexusApplication:
     async def _refresh_model_discovery(self, provider_id: str, *, force_refresh: bool = False) -> bool:
         prov = str(provider_id or "").strip().lower()
         curated = self._CURATED_FALLBACK_MODELS.get(prov)
-        if not curated or prov not in ("gemini", "openrouter", "groq"):
+        if not curated or prov not in ("gemini", "openrouter", "groq", "zai", "cloudflare"):
             return False
         credential = None
+        account_id = None
         vault = getattr(self, "vault", None)
         if vault is not None and getattr(vault, "is_unlocked", False):
             try:
-                credential = vault.get(prov)
+                if prov == "cloudflare":
+                    cf_creds = vault.get_cloudflare_credentials()
+                    if isinstance(cf_creds, dict):
+                        account_id = cf_creds.get("account_id")
+                        credential = cf_creds.get("api_token")
+                else:
+                    credential = vault.get(prov)
             except Exception:
                 credential = None
-        if prov in ("gemini", "groq") and not credential:
+                account_id = None
+        if prov in ("gemini", "groq", "zai") and not credential:
+            return False
+        if prov == "cloudflare" and (not credential or not account_id):
             return False
         try:
             from .providers.model_discovery import discover_models_with_cache
@@ -5028,6 +5038,7 @@ class NexusApplication:
                 prov,
                 curated,
                 credential=credential,
+                account_id=account_id,
                 force_refresh=force_refresh,
                 cache_path=getattr(self, "_discovery_cache_path", None),
             )

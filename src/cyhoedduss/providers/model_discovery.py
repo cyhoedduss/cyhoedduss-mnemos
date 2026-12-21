@@ -20,7 +20,7 @@ import httpx
 from .transport import create_secure_ssl_context
 
 DISCOVERY_CACHE_TTL_SECONDS = 86_400.0  # 24 hours
-SUPPORTED_DISCOVERY_PROVIDERS = frozenset({"gemini", "openrouter", "groq"})
+SUPPORTED_DISCOVERY_PROVIDERS = frozenset({"gemini", "openrouter", "groq", "zai", "cloudflare"})
 
 _COMMON_EXCLUDED_TOKENS = (
     "embedding",
@@ -54,11 +54,30 @@ _PROVIDER_EXCLUDED_TOKENS: dict[str, tuple[str, ...]] = {
         "orpheus",
         "distil-whisper",
     ),
+    "zai": _COMMON_EXCLUDED_TOKENS + (
+        "cogview",
+        "cogvideo",
+        "image",
+    ),
+    "cloudflare": _COMMON_EXCLUDED_TOKENS + (
+        "flux",
+        "stable-diffusion",
+        "dreamshaper",
+        "phoenix",
+        "image",
+        "bge-",
+        "clef",
+        "guard",
+    ),
 }
 
 _GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 _GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
+_ZAI_MODELS_URL = "https://api.z.ai/api/paas/v4/models"
+_CLOUDFLARE_MODELS_URL_TEMPLATE = (
+    "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search"
+)
 
 
 def default_discovery_cache_path() -> Path:
@@ -103,6 +122,15 @@ def is_compatible_model(
     excluded = _PROVIDER_EXCLUDED_TOKENS.get(prov, _COMMON_EXCLUDED_TOKENS)
     if any(tok in low for tok in excluded):
         return False
+
+    if prov == "cloudflare" and isinstance(metadata, Mapping):
+        task = metadata.get("task")
+        if isinstance(task, Mapping):
+            tname = str(task.get("name") or "").strip().lower()
+            if tname and tname != "text generation":
+                return False
+        elif isinstance(task, str) and task.strip().lower() not in ("", "text generation"):
+            return False
 
     if prov == "gemini" and isinstance(metadata, Mapping):
         methods = metadata.get("supportedGenerationMethods")
@@ -162,6 +190,7 @@ async def fetch_provider_models(
     provider_id: str,
     credential: str | None = None,
     *,
+    account_id: str | None = None,
     timeout: float = 12.0,
     httpx_transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[dict[str, Any]]:
@@ -200,6 +229,8 @@ async def fetch_provider_models(
 
     if prov == "gemini":
         items = payload.get("models") if isinstance(payload, Mapping) else []
+    elif prov == "cloudflare":
+        items = payload.get("result") if isinstance(payload, Mapping) else []
     else:
         items = payload.get("data") if isinstance(payload, Mapping) else []
     return [dict(item) for item in (items or []) if isinstance(item, Mapping)]
@@ -210,6 +241,7 @@ async def discover_models_with_cache(
     curated_priority: Sequence[str],
     credential: str | None = None,
     *,
+    account_id: str | None = None,
     ttl_seconds: float = DISCOVERY_CACHE_TTL_SECONDS,
     cache_path: Path | None = None,
     force_refresh: bool = False,
@@ -241,6 +273,7 @@ async def discover_models_with_cache(
         items = await fetch_provider_models(
             prov,
             credential,
+            account_id=account_id,
             httpx_transport=httpx_transport,
         )
     except Exception:
@@ -253,6 +286,11 @@ async def discover_models_with_cache(
                 **(
                     {"supportedGenerationMethods": it["supportedGenerationMethods"]}
                     if "supportedGenerationMethods" in it
+                    else {}
+                ),
+                **(
+                    {"task": it["task"]}
+                    if prov == "cloudflare" and "task" in it
                     else {}
                 ),
             }
