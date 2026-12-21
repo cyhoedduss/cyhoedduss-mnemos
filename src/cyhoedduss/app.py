@@ -5141,7 +5141,7 @@ class NexusApplication:
                         await sleep_fn(wait_s)
         raise last_exc
 
-    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None):
+    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None):
         from .agent_tools import build_readonly_agent_registry
 
         return build_readonly_agent_registry(
@@ -5161,6 +5161,8 @@ class NexusApplication:
             search_engine_out=search_engine_out,
             search_client_factory=self._build_web_search_client,
             on_tool_call=self._record_agent_tool_call,
+            user_prompt=user_prompt,
+            deep_agent=bool(getattr(self, "_deep_agent_enabled", False)),
             delegate_send_fn=(
                 (lambda req: self._send_with_resilience(self.selected_provider, req))
                 if self.selected_provider and self.selected_provider != "deepseek_web"
@@ -5302,7 +5304,7 @@ class NexusApplication:
 
         runner = AgentLoopRunner(
             send_fn=lambda req: self._send_with_resilience(self.selected_provider, req),
-            registry=self._build_agent_registry(allow_python_exec=False),
+            registry=self._build_agent_registry(allow_python_exec=False, user_prompt=prompt_text),
             max_steps=4,
             on_tool_call=lambda name, _args: self.output(
                 f"⚙ Menjalankan tool jadwal: {name}"
@@ -5707,6 +5709,7 @@ class NexusApplication:
                         sources_out=agent_sources,
                         generated_images_out=self._generated_images_buffer,
                         search_engine_out=agent_search_engines,
+                        user_prompt=request.message,
                     ),
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,

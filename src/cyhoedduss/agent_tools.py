@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from datetime import datetime
 import asyncio
 from pathlib import Path
@@ -46,6 +48,105 @@ def _resolve_safe_path(root: Path, raw_path: str) -> Path:
     return candidate
 
 
+
+_BASE_TOOLS = frozenset({
+    "get_current_time",
+    "web_search",
+    "read_url",
+    "memory_search",
+    "history_search",
+})
+_STORAGE_BASIC_TOOLS = frozenset({
+    "list_storage_files",
+    "read_storage_file",
+    "write_storage_file",
+    "edit_storage_file",
+    "search_storage",
+})
+_STORAGE_MANAGE_TOOLS = frozenset({
+    "create_storage_dir",
+    "move_storage_file",
+    "copy_storage_file",
+    "trash_storage_file",
+})
+_WORKSPACE_SYSTEM_TOOLS = frozenset({
+    "get_system_status",
+    "list_workspace_files",
+    "read_workspace_file",
+})
+_SKILL_DELEGATE_TOOLS = frozenset({
+    "skill_view",
+    "skill_propose",
+    "delegate_task",
+    "delegate_tasks",
+})
+_FILE_EXT_RE = re.compile(
+    r"\.(?:txt|md|py|js|ts|json|csv|yaml|yml|toml|ini|log|html|css|sh|sql|pdf|docx|xlsx)\b",
+    re.IGNORECASE,
+)
+
+
+def select_tools_for_prompt(
+    user_prompt: str | None,
+    *,
+    deep_agent: bool = False,
+) -> set[str] | None:
+    """Return allowed tool names based on prompt intent, or None to keep all tools."""
+    if user_prompt is None:
+        return None
+    text = " ".join(str(user_prompt).lower().split())
+    if not text:
+        return None
+
+    allowed = set(_BASE_TOOLS)
+
+    has_file_ext = bool(_FILE_EXT_RE.search(text))
+    storage_basic_kw = (
+        "file", "berkas", "simpan", "tulis", "tuliskan", "catatan", "dokumen",
+        "edit", "ubah", "perbarui", "update", "storage", "arsip", "daftar",
+    )
+    storage_manage_kw = (
+        "folder", "direktori", "mkdir", "pindah", "pindahkan", "move",
+        "salin", "copy", "duplikat", "hapus", "delete", "trash", "buang",
+        "bersihkan", "rename", "ganti nama",
+    )
+    python_kw = (
+        "python", "script", "skrip", "jalankan", "eksekusi", "kode python", "pytest",
+    )
+    workspace_kw = (
+        "sistem", "system", "status", "cpu", "ram", "memori hp", "baterai",
+        "disk", "termux", "repo", "repository", "workspace", "git",
+        "source code", "kode sumber", "pyproject", "readme", "src/", "tests/", ".py",
+    )
+    skill_delegate_kw = (
+        "skill", "delegasi", "delegate", "subagent", "sub-agent",
+        "paralel", "parallel", "riset mendalam", "deep research", "multi-agent",
+    )
+    image_kw = (
+        "gambar", "foto", "ilustrasi", "logo", "poster", "desain", "banner",
+        "wallpaper", "ikon", "icon", "avatar", "lukis", "lukisan", "stiker",
+        "sticker", "generate image", "image gen",
+    )
+
+    if has_file_ext or any(k in text for k in storage_basic_kw):
+        allowed.update(_STORAGE_BASIC_TOOLS)
+    if any(k in text for k in storage_manage_kw):
+        allowed.update(_STORAGE_MANAGE_TOOLS)
+        allowed.add("list_storage_files")
+        allowed.add("search_storage")
+    if any(k in text for k in python_kw):
+        allowed.add("run_storage_python")
+        allowed.update(_STORAGE_BASIC_TOOLS)
+    if any(k in text for k in workspace_kw):
+        allowed.update(_WORKSPACE_SYSTEM_TOOLS)
+    if deep_agent or any(k in text for k in skill_delegate_kw):
+        allowed.update(_SKILL_DELEGATE_TOOLS)
+    if any(k in text for k in image_kw):
+        allowed.add("generate_image")
+
+    return allowed
+
+
 def build_readonly_agent_registry(
     *,
     selected_provider: str | None = None,
@@ -65,6 +166,8 @@ def build_readonly_agent_registry(
     request_python_exec_fn=None,
     on_tool_call=None,
     subagent_timeout_sec: float = 45.0,
+    user_prompt: str | None = None,
+    deep_agent: bool = False,
     allow_python_exec: bool = True,
     generated_images_out: list[str] | None = None,
     search_engine_out: list[str] | None = None,
@@ -887,5 +990,13 @@ def build_readonly_agent_registry(
             },
             handler=_generate_image_tool,
         ))
+
+    allowed_tools = select_tools_for_prompt(user_prompt, deep_agent=deep_agent)
+    if allowed_tools is not None:
+        registry._tools = {
+            name: spec
+            for name, spec in registry._tools.items()
+            if name in allowed_tools
+        }
 
     return registry
