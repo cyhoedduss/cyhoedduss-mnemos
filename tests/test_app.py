@@ -687,7 +687,7 @@ def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
     rendered = "\n".join(output)
 
     assert "Daftar Perintah CYHOEDDUSS-MNEMOS:" in rendered
-    assert "Status NEXUS:" in rendered
+    assert "Status MNEMOS:" in rendered
     assert "Provider terdaftar" in rendered
     assert app.running is False
     assert app.vault.closed is True

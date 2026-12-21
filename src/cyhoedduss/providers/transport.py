@@ -599,6 +599,36 @@ def _parse_retry_after(headers: Mapping[str, Any] | None) -> float | None:
     return seconds
 
 
+def _extract_rate_limit_wait(headers: Mapping[str, Any] | None) -> float | None:
+    """Return Retry-After seconds, falling back to future X-RateLimit-Reset timestamp."""
+    ra = _parse_retry_after(headers)
+    if ra is not None:
+        return ra
+    if not headers:
+        return None
+    raw = headers.get("x-ratelimit-reset")
+    if raw is None and isinstance(headers, Mapping):
+        for k, v in headers.items():
+            if isinstance(k, str) and k.lower() == "x-ratelimit-reset":
+                raw = v
+                break
+    if raw is None:
+        return None
+    try:
+        import time
+        val = float(str(raw).strip())
+        if val > 1_000_000_000_000:
+            val /= 1000.0
+        if val > 1_000_000_000:
+            diff = val - time.time()
+            if diff > 0:
+                return min(diff, 86_400.0)
+        elif 0 < val <= 86_400.0:
+            return val
+    except ValueError:
+        return None
+    return None
+
 class GroqHTTPTransport:
     """Verified HTTPS transport for Groq Chat Completions."""
 
@@ -980,6 +1010,7 @@ class ZaiHTTPTransport:
                         raise ProviderHTTPError(
                             f"Z.ai returned HTTP status {response.status_code}.",
                             response.status_code,
+                            retry_after=_extract_rate_limit_wait(response.headers),
                         )
                     async for data in _iter_sse_data(
                         response, self.max_response_bytes, "Z.ai"
@@ -1108,6 +1139,7 @@ class ZaiHTTPTransport:
                         raise ProviderHTTPError(
                             "Z.ai returned an unsuccessful HTTP status.",
                             response.status_code,
+                            retry_after=_extract_rate_limit_wait(response.headers),
                         )
 
                     chunks = []
@@ -1241,6 +1273,7 @@ class OpenRouterHTTPTransport:
                             "OpenRouter returned HTTP status "
                             f"{response.status_code}.",
                             response.status_code,
+                            retry_after=_extract_rate_limit_wait(response.headers),
                         )
 
                     chunks = []

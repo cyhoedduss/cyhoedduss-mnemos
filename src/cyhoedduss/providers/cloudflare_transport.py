@@ -9,7 +9,7 @@ from urllib.parse import quote
 import httpx
 
 from ..errors import ProviderError, ProviderHTTPError
-from .transport import _iter_sse_data, create_secure_ssl_context
+from .transport import _extract_rate_limit_wait, _iter_sse_data, create_secure_ssl_context
 
 
 CLOUDFLARE_MODELS = (
@@ -141,6 +141,7 @@ class CloudflareHTTPTransport:
                         raise ProviderHTTPError(
                             "Cloudflare returned an unsuccessful HTTP status.",
                             response.status_code,
+                            retry_after=_extract_rate_limit_wait(response.headers),
                         )
 
                     chunks = []
@@ -214,6 +215,7 @@ class CloudflareHTTPTransport:
                         raise ProviderHTTPError(
                             "Cloudflare returned an unsuccessful HTTP status.",
                             response.status_code,
+                            retry_after=_extract_rate_limit_wait(response.headers),
                         )
 
                     async for data in _iter_sse_data(

@@ -4190,9 +4190,22 @@ class NexusApplication:
             else:
                 self.output(f"  {number:2}. {command:<30} {description}")
 
+    @staticmethod
+    def _format_cooldown_remaining(seconds: float) -> str:
+        total = max(0, int(round(seconds)))
+        if total < 60:
+            return f"{total}d"
+        hours, rem = divmod(total, 3600)
+        minutes, secs = divmod(rem, 60)
+        if hours > 0:
+            return f"{hours}j {minutes}m"
+        if secs > 0:
+            return f"{minutes}m {secs}d"
+        return f"{minutes}m"
+
     def _status(self):
         providers = self.engine.list_providers()
-        self.output("Status NEXUS:")
+        self.output("Status MNEMOS:")
         self.output(f"  Koneksi            : {self._connection_label()}")
         self.output(f"  Detail koneksi     : {self.connection_detail}")
         if self.connection_status == "ONLINE":
@@ -4258,6 +4271,27 @@ class NexusApplication:
                     "  Kredensial         : "
                     + ("Tersedia" if present else "Belum tersedia")
                 )
+
+        import time as _time
+        cooldowns = getattr(self, "_model_cooldowns", None) or {}
+        now_mono = _time.monotonic()
+        active_cd = sorted(
+            (
+                (prov, mod, until - now_mono)
+                for (prov, mod), until in cooldowns.items()
+                if until > now_mono
+            ),
+            key=lambda item: item[2],
+            reverse=True,
+        )
+        if active_cd:
+            formatted = ", ".join(
+                f"{prov}/{mod} ({self._format_cooldown_remaining(rem)})"
+                for prov, mod, rem in active_cd
+            )
+            self.output(f"  Cooldown model     : {formatted}")
+        else:
+            self.output("  Cooldown model     : Tidak ada")
 
     def _provider_memory_command(self, action):
         provider_id = self.selected_provider
