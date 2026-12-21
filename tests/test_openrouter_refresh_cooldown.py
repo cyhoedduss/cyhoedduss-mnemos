@@ -76,7 +76,19 @@ def test_openrouter_probe_429_sets_isolated_cooldown_and_reason(monkeypatch):
     app.vault.get.return_value = "test-key"
 
     def fake_run(coro):
-        coro.close()
+        import inspect
+
+        def _close_tree(obj):
+            if not inspect.iscoroutine(obj):
+                return
+            frame = obj.cr_frame
+            if frame is not None:
+                for val in list(frame.f_locals.values()):
+                    if inspect.iscoroutine(val) and val is not obj:
+                        _close_tree(val)
+            obj.close()
+
+        _close_tree(coro)
         raise exc
 
     monkeypatch.setattr(asyncio, "run", fake_run)
