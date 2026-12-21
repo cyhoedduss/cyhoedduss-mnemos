@@ -4997,6 +4997,35 @@ class NexusApplication:
             base = tuple(verified)
         return tuple(m for m in base if m != active_model)[:limit]
 
+    def _cross_provider_candidates(self, failed_provider: str):
+        if failed_provider == "deepseek_web":
+            return ()
+        vault = getattr(self, "vault", None)
+        if vault is None or not getattr(vault, "is_unlocked", False):
+            return ()
+        order = ("gemini", "groq", "openrouter", "cloudflare", "zai")
+        default_models = {
+            "gemini": "gemini-3.5-flash-lite",
+            "groq": "openai/gpt-oss-120b",
+            "openrouter": "openrouter/free",
+            "cloudflare": "@cf/zai-org/glm-4.7-flash",
+            "zai": "glm-4.7-flash",
+        }
+        candidates = []
+        for prov in order:
+            if prov == failed_provider:
+                continue
+            try:
+                if prov == "cloudflare":
+                    has_key = bool(vault.get_cloudflare_credentials())
+                else:
+                    has_key = bool(vault.get(prov))
+            except Exception:
+                has_key = False
+            if has_key:
+                candidates.append((prov, default_models[prov]))
+        return tuple(candidates)
+
     async def _send_with_resilience(
         self,
         provider_id,
@@ -5007,6 +5036,7 @@ class NexusApplication:
         max_retry_after=30.0,
         sleep_fn=None,
         now_fn=None,
+        _allow_cross_provider=True,
     ):
         from dataclasses import replace as dc_replace
         import time
@@ -5113,6 +5143,26 @@ class NexusApplication:
                         else dc_replace(request, model=best_model)
                     )
                     return await self.engine.send(provider_id, req_best)
+            if _allow_cross_provider and last_exc is not None and self._is_transient_provider_error(last_exc):
+                for fb_prov, fb_model in self._cross_provider_candidates(provider_id):
+                    reason = self._format_transient_reason(last_exc)
+                    self.output(
+                        f"↻ Semua model {provider_id} tidak tersedia ({reason}), mencoba provider cadangan: {fb_prov} ({fb_model})..."
+                    )
+                    fb_req = dc_replace(request, model=fb_model)
+                    try:
+                        return await self._send_with_resilience(
+                            fb_prov,
+                            fb_req,
+                            retries=0,
+                            backoff_base=backoff_base,
+                            max_retry_after=max_retry_after,
+                            sleep_fn=sleep_fn,
+                            now_fn=now_fn,
+                            _allow_cross_provider=False,
+                        )
+                    except Exception as fb_exc:
+                        last_exc = fb_exc
             raise last_exc
 
         cooldowns = getattr(self, "_model_cooldowns", None)
@@ -5173,6 +5223,26 @@ class NexusApplication:
                                 f"↻ {model_name} ({reason}), mencoba ulang ({try_idx + 1}/{retries})..."
                             )
                         await sleep_fn(wait_s)
+        if _allow_cross_provider and last_exc is not None and self._is_transient_provider_error(last_exc):
+            for fb_prov, fb_model in self._cross_provider_candidates(provider_id):
+                reason = self._format_transient_reason(last_exc)
+                self.output(
+                    f"↻ Semua model {provider_id} tidak tersedia ({reason}), mencoba provider cadangan: {fb_prov} ({fb_model})..."
+                )
+                fb_req = dc_replace(request, model=fb_model)
+                try:
+                    return await self._send_with_resilience(
+                        fb_prov,
+                        fb_req,
+                        retries=0,
+                        backoff_base=backoff_base,
+                        max_retry_after=max_retry_after,
+                        sleep_fn=sleep_fn,
+                        now_fn=now_fn,
+                        _allow_cross_provider=False,
+                    )
+                except Exception as fb_exc:
+                    last_exc = fb_exc
         raise last_exc
 
     def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None):
