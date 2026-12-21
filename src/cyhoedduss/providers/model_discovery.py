@@ -346,3 +346,28 @@ def get_cached_verified_models(
         return fallback
     verified, _ = partition_models(prov, raw_models, fallback)
     return verified if verified else fallback
+
+
+def get_cached_new_candidates(
+    provider_id: str,
+    curated_priority: Sequence[str],
+    *,
+    cache_path: Path | None = None,
+) -> tuple[str, ...]:
+    """Synchronously return discovered compatible models not in curated_priority.
+
+    Never performs network I/O and returns an empty tuple if the provider is
+    unsupported or the cache is missing/corrupt/empty.
+    """
+    prov = str(provider_id or "").strip().lower()
+    if prov not in SUPPORTED_DISCOVERY_PROVIDERS:
+        return ()
+    cache = load_discovery_cache(cache_path)
+    entry = cache.get(prov) if isinstance(cache.get(prov), Mapping) else None
+    if entry is None:
+        return ()
+    raw_models = entry.get("models")
+    if not isinstance(raw_models, list) or not raw_models:
+        return ()
+    _, new_cands = partition_models(prov, raw_models, tuple(curated_priority))
+    return new_cands

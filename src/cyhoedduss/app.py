@@ -1812,8 +1812,12 @@ class NexusApplication:
                 models = self.VERIFIED_ZAI_MODELS
                 provider_label = "Z.ai"
 
-            statuses = {model: "BELUM DIUJI" for model in models}
-            diagnostics = {model: "not_tested" for model in models}
+            new_candidates = self._new_candidate_models_for(provider_id)
+            new_candidate_set = set(new_candidates)
+            menu_models = tuple(models) + new_candidates
+
+            statuses = {model: "BELUM DIUJI" for model in menu_models}
+            diagnostics = {model: "not_tested" for model in menu_models}
             if provider_id == "openrouter":
                 import time as _time
                 now_init = _time.monotonic()
@@ -1834,8 +1838,9 @@ class NexusApplication:
                         "Catatan: model :free tidak memakai jaminan Zero Data Retention (ZDR)."
                     )
 
-                for index, model in enumerate(models, 1):
-                    self.output(f"{index}. {model} — {statuses[model]}")
+                for index, model in enumerate(menu_models, 1):
+                    label = f"{model} {self._baru_badge()}" if model in new_candidate_set else model
+                    self.output(f"{index}. {label} — {statuses[model]}")
 
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
@@ -1899,8 +1904,8 @@ class NexusApplication:
                             statuses[model] = "BELUM TERSEDIA"
                     continue
 
-                if choice.isdigit() and 1 <= int(choice) <= len(models):
-                    selected = models[int(choice) - 1]
+                if choice.isdigit() and 1 <= int(choice) <= len(menu_models):
+                    selected = menu_models[int(choice) - 1]
                     self._refresh_menu_screen()
                     self._select_model(selected)
                     self._pause_menu_result()
@@ -1910,15 +1915,19 @@ class NexusApplication:
 
         if provider_id == "cloudflare":
             models = self.VERIFIED_CLOUDFLARE_MODELS
-            statuses = {model: "BELUM DIUJI" for model in models}
-            diagnostics = {model: "not_tested" for model in models}
+            new_candidates = self._new_candidate_models_for(provider_id)
+            new_candidate_set = set(new_candidates)
+            menu_models = tuple(models) + new_candidates
+            statuses = {model: "BELUM DIUJI" for model in menu_models}
+            diagnostics = {model: "not_tested" for model in menu_models}
 
             while True:
                 self._refresh_menu_screen()
                 self.output("Pilih model Cloudflare Workers AI:")
 
-                for index, model in enumerate(models, 1):
-                    self.output(f"{index}. {model} — {statuses[model]}")
+                for index, model in enumerate(menu_models, 1):
+                    label = f"{model} {self._baru_badge()}" if model in new_candidate_set else model
+                    self.output(f"{index}. {label} — {statuses[model]}")
 
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
@@ -1940,8 +1949,8 @@ class NexusApplication:
                         )
                     continue
 
-                if choice.isdigit() and 1 <= int(choice) <= len(models):
-                    selected = models[int(choice) - 1]
+                if choice.isdigit() and 1 <= int(choice) <= len(menu_models):
+                    selected = menu_models[int(choice) - 1]
                     self._refresh_menu_screen()
                     self._select_model(selected)
                     self._pause_menu_result()
@@ -4471,7 +4480,8 @@ class NexusApplication:
         if not model or len(model) > ProviderRequest.MAX_MODEL_LENGTH:
             raise ValidationError("Nama model tidak valid.")
         verified_models = self._verified_models_for(self.selected_provider)
-        if verified_models is not None and model not in verified_models:
+        selectable_models = self._selectable_models_for(self.selected_provider)
+        if selectable_models is not None and model not in selectable_models:
             raise ValidationError(
                 f"Model {self.selected_provider} belum diverifikasi dan "
                 "tidak dapat dipilih. Gunakan /model list untuk melihat "
@@ -4485,6 +4495,10 @@ class NexusApplication:
         self.config.update(default_model=model)
         self._render_connection_status()
         self.output(f"Model dipilih: {model}")
+        if verified_models is not None and model not in verified_models:
+            self.output(
+                f"Catatan: {model} berlabel [baru] (belum masuk auto-fallback)."
+            )
 
     def _list_gemini_models(self):
         if not self.selected_provider:
@@ -4541,6 +4555,12 @@ class NexusApplication:
                 "Refresh berhasil terakhir: "
                 f"{self.aihorde_refresh_success_at or 'Belum ada'}"
             )
+
+        new_candidates = self._new_candidate_models_for(self.selected_provider)
+        if new_candidates:
+            self.output("Kandidat baru terdeteksi (manual saja, belum auto-fallback):")
+            for model_id in new_candidates:
+                self.output(f"  {model_id} {self._baru_badge()}")
 
         self.output("Pilih dengan: /model select NAMA_MODEL")
 
@@ -5006,6 +5026,39 @@ class NexusApplication:
             )
         except Exception:
             return curated
+
+    def _baru_badge(self) -> str:
+        if getattr(self, "color", False):
+            return self._paint("[baru]", AMBER_GOLD)
+        return "[baru]"
+
+    def _new_candidate_models_for(self, provider_id: str) -> tuple[str, ...]:
+        if not getattr(self, "_use_discovery_cache", True):
+            return ()
+        prov = str(provider_id or "").strip().lower()
+        if prov not in ("gemini", "openrouter", "groq", "zai", "cloudflare"):
+            return ()
+        try:
+            from .providers.model_discovery import get_cached_new_candidates
+
+            verified = self._verified_models_for(prov) or ()
+            return get_cached_new_candidates(
+                prov,
+                verified,
+                cache_path=getattr(self, "_discovery_cache_path", None),
+            )
+        except Exception:
+            return ()
+
+    def _selectable_models_for(self, provider_id: str) -> tuple[str, ...] | None:
+        verified = self._verified_models_for(provider_id)
+        if verified is None:
+            return None
+        new_cands = self._new_candidate_models_for(provider_id)
+        if not new_cands:
+            return verified
+        verified_set = set(verified)
+        return tuple(verified) + tuple(m for m in new_cands if m not in verified_set)
 
     async def _refresh_model_discovery(self, provider_id: str, *, force_refresh: bool = False) -> bool:
         prov = str(provider_id or "").strip().lower()
@@ -5653,10 +5706,10 @@ class NexusApplication:
             raise ValidationError(
                 "Pilih model terlebih dahulu: /model select NAMA_MODEL"
             )
-        verified_models = self._verified_models_for(self.selected_provider)
+        selectable_models = self._selectable_models_for(self.selected_provider)
         if (
-            verified_models is not None
-            and self.selected_model not in verified_models
+            selectable_models is not None
+            and self.selected_model not in selectable_models
         ):
             raise ValidationError(
                 f"Model {self.selected_provider} yang tersimpan belum "
@@ -6411,12 +6464,12 @@ class NexusApplication:
             ):
                 latest_model = self.history_manager.latest_model(target_id)
                 if latest_model:
-                    verified_models = self._verified_models_for(
+                    selectable_models = self._selectable_models_for(
                         self.selected_provider
                     )
                     if (
-                        verified_models is not None
-                        and latest_model not in verified_models
+                        selectable_models is not None
+                        and latest_model not in selectable_models
                     ):
                         raise ValidationError(
                             f"Model sesi {self.selected_provider} tidak lagi "

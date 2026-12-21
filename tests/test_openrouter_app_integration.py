@@ -21,6 +21,7 @@ def make_openrouter_app(tmp_path, secret_fn, input_fn=lambda prompt: ""):
         vault=vault,
         color=False,
     )
+    app._discovery_cache_path = tmp_path / "model_discovery_cache.json"
     return app, vault, output
 
 
