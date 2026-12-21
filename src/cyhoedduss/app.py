@@ -57,6 +57,8 @@ class NexusApplication:
             'gemini-3.5-flash-lite',
             'gemini-3.6-flash',
             'gemini-4-hydrogen',
+            'gemini-flash-lite-latest',
+            'gemini-helium',
         }),
         'groq': frozenset({
             'openai/gpt-oss-20b',
@@ -75,6 +77,8 @@ class NexusApplication:
         "gemini-3.5-flash-lite",
         "gemini-3.6-flash",
         "gemini-4-hydrogen",
+        "gemini-flash-lite-latest",
+        "gemini-helium",
     )
     VERIFIED_GROQ_MODELS = (
         "openai/gpt-oss-20b",
