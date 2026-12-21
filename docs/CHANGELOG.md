@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.5.1] - 2026-12-21
+
+### Added
+- **Gemini Multi-Turn `thoughtSignature` Replay (`0c95dd4`)**: `NativeToolCall.thought_signature` dan `ProviderRequest.tool_history` di `models.py`, ekstraksi `fc.id` + `part.thoughtSignature` serta encoding `model` → `user` (`functionCall`/`functionResponse`) berurutan di `gemini.py`, dan aktivasi terukur di `agent_loop.py` hanya saat `thought_signature` dikembalikan (provider lain tetap `tool_history=()`).
+- **Katalog Model Gemini (`cb85b90`)**: menambahkan `gemini-flash-lite-latest` dan `gemini-helium` ke `WEB_SEARCH_MODELS` dan `VERIFIED_GEMINI_MODELS`.
+
+### Changed
+- **PowerBrain Native `httpx` (`1fc69ab`)**: migrasi ke klien `httpx` langsung tanpa `tgpt` dan tanpa kredensial pengguna.
+- **Auto-Detect Reasoning Effort (`5ec5afc`)**: pengaturan reasoning otomatis pada `zai`, `cloudflare`, dan `openrouter` (`compatibility.py`, `transport.py`).
+
+## [2.5.0] - 2026-12-20
+
+### Added
+- **Hermes Classic CLI UI** dan perbaikan navigasi `/back` (`46e8266`).
+
 ## [2.4.0] - 2026-12-20
 
 ### Added

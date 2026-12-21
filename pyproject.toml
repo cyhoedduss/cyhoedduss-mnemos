@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cyhoedduss"
-version = "2.5.0"
+version = "2.5.1"
 description = "Intelligent & Secure AI Provider Gateway"
 requires-python = ">=3.11"
 dependencies = ["httpx>=0.28", "cryptography>=44.0"]
