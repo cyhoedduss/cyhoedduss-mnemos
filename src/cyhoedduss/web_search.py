@@ -21,6 +21,45 @@ MAX_SNIPPET_LENGTH = 280
 MAX_TITLE_LENGTH = 140
 MAX_PAGE_BYTES = 500_000
 MAX_PAGE_EXCERPT_CHARS = 1_500
+DEFAULT_SEARCH_CACHE_TTL = 300.0
+DEFAULT_PAGE_CACHE_TTL = 900.0
+DEFAULT_CACHE_MAX_ENTRIES = 50
+
+
+class _TTLCache:
+    """Small in-memory LRU cache with monotonic TTL expiration."""
+
+    def __init__(self, *, ttl: float, max_entries: int = DEFAULT_CACHE_MAX_ENTRIES):
+        from collections import OrderedDict
+        self._ttl = float(ttl)
+        self._max_entries = max(1, int(max_entries))
+        self._data: OrderedDict = OrderedDict()
+
+    def get(self, key):
+        import time
+        entry = self._data.get(key)
+        if entry is None:
+            return None
+        expires_at, value = entry
+        if time.monotonic() >= expires_at:
+            self._data.pop(key, None)
+            return None
+        self._data.move_to_end(key)
+        return value
+
+    def set(self, key, value) -> None:
+        import time
+        self._data[key] = (time.monotonic() + self._ttl, value)
+        self._data.move_to_end(key)
+        while len(self._data) > self._max_entries:
+            self._data.popitem(last=False)
+
+    def clear(self) -> None:
+        self._data.clear()
+
+
+_SEARCH_CACHE = _TTLCache(ttl=DEFAULT_SEARCH_CACHE_TTL)
+_PAGE_CACHE = _TTLCache(ttl=DEFAULT_PAGE_CACHE_TTL)
 URL_PATTERN = re.compile(r"https?://[^\s<>()\[\]\"']+")
 
 
@@ -258,16 +297,32 @@ class DuckDuckGoWebSearchClient:
         timeout: float = 15.0,
         max_results: int = MAX_RESULTS,
         max_fetched_pages: int = MAX_FETCHED_PAGES,
+        max_page_excerpt_chars: int = MAX_PAGE_EXCERPT_CHARS,
         httpx_transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.timeout = float(timeout)
         self.max_results = max_results
         self.max_fetched_pages = max_fetched_pages
+        self.max_page_excerpt_chars = (
+            int(max_page_excerpt_chars)
+            if int(max_page_excerpt_chars) > 0
+            else MAX_PAGE_EXCERPT_CHARS
+        )
         self._httpx_transport = httpx_transport
 
-    async def fetch_page(self, url: str) -> tuple[str, str]:
+    async def fetch_page(self, url: str, *, max_chars: int | None = None) -> tuple[str, str]:
         if not _is_safe_public_url(url):
             return "", ""
+        limit = (
+            int(max_chars)
+            if max_chars is not None and int(max_chars) > 0
+            else self.max_page_excerpt_chars
+        )
+        cache_key = (url, limit)
+        if self._httpx_transport is None:
+            cached = _PAGE_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
 
         headers = {
             "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-NEXUS/1.0",
@@ -303,11 +358,17 @@ class DuckDuckGoWebSearchClient:
             return "", ""
 
         if "text/plain" in content_type and "html" not in content_type:
-            cleaned = " ".join(raw_text.split())[:MAX_PAGE_EXCERPT_CHARS]
-            return url, cleaned
+            cleaned = " ".join(raw_text.split())[:limit]
+            result = (url, cleaned)
+            if cleaned and self._httpx_transport is None:
+                _PAGE_CACHE.set(cache_key, result)
+            return result
 
-        title, body = extract_page_text(raw_text)
-        return title or url, body
+        title, body = extract_page_text(raw_text, max_chars=limit)
+        result = (title or url, body)
+        if body and self._httpx_transport is None:
+            _PAGE_CACHE.set(cache_key, result)
+        return result
 
     async def search(self, query: str) -> tuple[str, tuple[tuple[str, str], ...]]:
         cleaned = re.sub(r"\s+", " ", (query or "").strip())
@@ -631,6 +692,7 @@ class MultiWebSearchClient:
         timeout: float = 15.0,
         max_results: int = MAX_RESULTS,
         max_fetched_pages: int = MAX_FETCHED_PAGES,
+        max_page_excerpt_chars: int = MAX_PAGE_EXCERPT_CHARS,
         httpx_transport: httpx.AsyncBaseTransport | None = None,
         clients: dict[str, object] | None = None,
     ):
@@ -644,6 +706,11 @@ class MultiWebSearchClient:
         self.timeout = float(timeout)
         self.max_results = max_results
         self.max_fetched_pages = max_fetched_pages
+        self.max_page_excerpt_chars = (
+            int(max_page_excerpt_chars)
+            if int(max_page_excerpt_chars) > 0
+            else MAX_PAGE_EXCERPT_CHARS
+        )
         self._httpx_transport = httpx_transport
         self._clients = dict(clients or {})
         self.last_engine: str | None = None
@@ -651,6 +718,7 @@ class MultiWebSearchClient:
             timeout=self.timeout,
             max_results=self.max_results,
             max_fetched_pages=self.max_fetched_pages,
+            max_page_excerpt_chars=self.max_page_excerpt_chars,
             httpx_transport=self._httpx_transport,
         )
 
@@ -697,11 +765,21 @@ class MultiWebSearchClient:
             if eng == "duckduckgo" or eng in self._clients or self.api_keys.get(eng)
         ]
 
-    async def fetch_page(self, url: str) -> tuple[str, str]:
+    async def fetch_page(self, url: str, *, max_chars: int | None = None) -> tuple[str, str]:
+        if max_chars is not None:
+            return await self._page_reader.fetch_page(url, max_chars=max_chars)
         return await self._page_reader.fetch_page(url)
 
     async def search(self, query: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+        norm_q = " ".join((query or "").strip().lower().split())
         order = self.engine_order()
+        cache_key = (self.primary, norm_q)
+        if norm_q and self._httpx_transport is None and not self._clients:
+            cached = _SEARCH_CACHE.get(cache_key)
+            if cached is not None:
+                cached_eng, cached_context, cached_sources = cached
+                self.last_engine = cached_eng
+                return cached_context, cached_sources
         errors = []
         for eng in order:
             client = self._build_engine_client(eng)
@@ -711,6 +789,8 @@ class MultiWebSearchClient:
                 context, sources = await client.search(query)
                 if sources or context:
                     self.last_engine = eng
+                    if norm_q and self._httpx_transport is None and not self._clients:
+                        _SEARCH_CACHE.set(cache_key, (eng, context, sources))
                     return context, sources
             except Exception as exc:
                 errors.append(f"{eng}: {exc}")

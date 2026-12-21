@@ -4839,7 +4839,19 @@ class NexusApplication:
                         api_keys[key_name] = val
                 except Exception:
                     pass
-        return MultiWebSearchClient(primary=primary, api_keys=api_keys)
+        excerpt_limits = {
+            "gemini": 3_500,
+            "openrouter": 3_500,
+            "zai": 3_000,
+            "cloudflare": 2_000,
+            "groq": 1_500,
+        }
+        max_excerpt = excerpt_limits.get(self.selected_provider, 2_000)
+        return MultiWebSearchClient(
+            primary=primary,
+            api_keys=api_keys,
+            max_page_excerpt_chars=max_excerpt,
+        )
 
     def _perform_client_web_search(self, query):
         client = self._build_web_search_client()
