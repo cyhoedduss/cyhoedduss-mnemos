@@ -5105,6 +5105,12 @@ class NexusApplication:
                                 f"↻ {model_name} ({reason}), menunggu {wait_s:.1f}s lalu mencoba ulang ({try_idx + 1}/{retries})..."
                             )
                         else:
+                            is_quota_429 = (
+                                getattr(exc, "status_code", None) == 429
+                                or "resource_exhausted" in str(exc).lower()
+                            )
+                            if is_quota_429 and model_idx < len(all_models) - 1:
+                                break
                             wait_s = backoff_base * (2 ** try_idx)
                             reason = self._format_transient_reason(exc)
                             self.output(
@@ -5285,6 +5291,9 @@ class NexusApplication:
             max_tool_output_chars=(4_000 if self.selected_provider == "groq" else 6_000),
             max_working_chars=(8_000 if self.selected_provider == "groq" else 24_000),
             tool_output_limits=({"web_search": 1_800, "read_url": 1_800} if self.selected_provider == "groq" else None),
+            max_calls_per_step=(4 if self.selected_provider == "groq" else 8),
+            history_compact_threshold=(10_000 if self.selected_provider == "groq" else 20_000),
+            history_compact_item_chars=(500 if self.selected_provider == "groq" else 1_200),
         )
         req = ProviderRequest(
             message=(
@@ -5682,6 +5691,9 @@ class NexusApplication:
                     max_tool_output_chars=(4_000 if self.selected_provider == "groq" else 6_000),
                     max_working_chars=(8_000 if self.selected_provider == "groq" else 24_000),
                     tool_output_limits=({"web_search": 1_800, "read_url": 1_800} if self.selected_provider == "groq" else None),
+                    max_calls_per_step=(4 if self.selected_provider == "groq" else 8),
+                    history_compact_threshold=(10_000 if self.selected_provider == "groq" else 20_000),
+                    history_compact_item_chars=(500 if self.selected_provider == "groq" else 1_200),
                     supports_native_tools=self.selected_provider in {
                         "gemini", "groq", "openrouter", "zai", "cloudflare"
                     },

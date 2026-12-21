@@ -330,6 +330,9 @@ class AgentLoopRunner:
         max_tool_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
         max_working_chars: int = 24_000,
         tool_output_limits: dict[str, int] | None = None,
+        max_calls_per_step: int = 8,
+        history_compact_threshold: int = 20_000,
+        history_compact_item_chars: int = 1_200,
     ):
         if not callable(send_fn):
             raise ValidationError("send_fn must be callable.")
@@ -344,6 +347,59 @@ class AgentLoopRunner:
         self.max_tool_output_chars = int(max_tool_output_chars) if max_tool_output_chars > 0 else self.MAX_TOOL_OUTPUT_CHARS
         self.max_working_chars = int(max_working_chars) if max_working_chars > 0 else 24_000
         self.tool_output_limits = dict(tool_output_limits or {})
+        self.max_calls_per_step = int(max_calls_per_step) if max_calls_per_step > 0 else 8
+        self.history_compact_threshold = (
+            int(history_compact_threshold) if history_compact_threshold > 0 else 20_000
+        )
+        self.history_compact_item_chars = (
+            int(history_compact_item_chars) if history_compact_item_chars > 0 else 1_200
+        )
+
+    @staticmethod
+    def _normalize_call_signature(tool_name: str, arguments: dict[str, Any]) -> tuple[str, str]:
+        normalized: dict[str, Any] = {}
+        for k, v in (arguments or {}).items():
+            if isinstance(v, str) and k in {"query", "url", "text"}:
+                normalized[k] = " ".join(v.strip().lower().split())
+            else:
+                normalized[k] = v
+        return (tool_name, json.dumps(normalized, sort_keys=True, ensure_ascii=False))
+
+    @staticmethod
+    def _compact_structured_history(
+        history: list[dict[str, Any]],
+        *,
+        threshold: int,
+        item_chars: int,
+    ) -> list[dict[str, Any]]:
+        if len(history) <= 1 or threshold <= 0 or item_chars <= 0:
+            return history
+        total_chars = sum(
+            len(str(res.get("output", "")))
+            for turn in history
+            for res in turn.get("results", ())
+        )
+        if total_chars <= threshold:
+            return history
+        compacted: list[dict[str, Any]] = []
+        last_idx = len(history) - 1
+        for idx, turn in enumerate(history):
+            if idx == last_idx:
+                compacted.append(turn)
+                continue
+            new_results = []
+            for res in turn.get("results", ()):
+                out = str(res.get("output", ""))
+                if len(out) > item_chars:
+                    trimmed = out[:item_chars].rstrip() + "\n...[diringkas]"
+                    new_results.append({**res, "output": trimmed})
+                else:
+                    new_results.append(res)
+            compacted.append({
+                "calls": turn.get("calls", ()),
+                "results": tuple(new_results),
+            })
+        return compacted
 
     async def _execute_tool(self, name: str, arguments: dict[str, Any]) -> str:
         spec = self.registry.get(name)
@@ -413,12 +469,29 @@ class AgentLoopRunner:
             use_structured_replay = (
                 use_native_tools and replay_thought_signatures and bool(structured_tool_history)
             )
+            step_history = (
+                self._compact_structured_history(
+                    structured_tool_history,
+                    threshold=self.history_compact_threshold,
+                    item_chars=self.history_compact_item_chars,
+                )
+                if use_structured_replay
+                else ()
+            )
+            step_system = system_native if use_native_tools else system_fallback
+            if self.max_steps >= 2 and _step == self.max_steps - 1 and tool_steps:
+                step_system = self._append_system(
+                    step_system,
+                    "[LANGKAH TERAKHIR] Ini putaran tool terakhir. Hentikan pencarian tambahan dan "
+                    "segera tuntaskan aksi utama yang diminta (mis. simpan/tulis file dengan data yang "
+                    "sudah terkumpul) atau berikan jawaban final.",
+                )
             step_req = replace(
                 request,
                 message=request.message if use_structured_replay else step_msg,
-                system_instruction=system_native if use_native_tools else system_fallback,
+                system_instruction=step_system,
                 tools=tool_schemas if use_native_tools else (),
-                tool_history=tuple(structured_tool_history) if use_structured_replay else (),
+                tool_history=tuple(step_history) if use_structured_replay else (),
             )
             try:
                 last_response = await self.send_fn(step_req)
@@ -485,27 +558,34 @@ class AgentLoopRunner:
 
             turn_calls: list[dict[str, Any]] = []
             turn_results: list[dict[str, Any]] = []
-            for tool_name, arguments, call_id, thought_sig in calls_to_run:
-                call_sig = (tool_name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
-                sig_key = f"{call_sig[0]}:{call_sig[1]}"
-                seen_calls[sig_key] = seen_calls.get(sig_key, 0) + 1
-                if call_sig == last_call_sig:
-                    repeat_count += 1
-                else:
-                    last_call_sig = call_sig
-                    repeat_count = 0
-                if repeat_count >= 1 or seen_calls[sig_key] >= 2:
+            for call_idx, (tool_name, arguments, call_id, thought_sig) in enumerate(calls_to_run):
+                if call_idx >= self.max_calls_per_step:
                     tool_output = (
-                        f"[LOOP_BREAKER] Tool '{tool_name}' dipanggil berulang dengan argumen identik. "
-                        "Gunakan hasil sebelumnya untuk melanjutkan langkah lain atau berikan jawaban final."
+                        f"[CALL_LIMIT] Melebihi batas {self.max_calls_per_step} tool call paralel "
+                        "pada satu putaran. Prioritaskan panggilan terpenting di putaran berikutnya "
+                        "atau lanjutkan dengan hasil yang sudah terkumpul."
                     )
                 else:
-                    if self.on_tool_call is not None:
-                        try:
-                            self.on_tool_call(tool_name, arguments)
-                        except Exception:
-                            pass
-                    tool_output = await self._execute_tool(tool_name, arguments)
+                    call_sig = self._normalize_call_signature(tool_name, arguments)
+                    sig_key = f"{call_sig[0]}:{call_sig[1]}"
+                    seen_calls[sig_key] = seen_calls.get(sig_key, 0) + 1
+                    if call_sig == last_call_sig:
+                        repeat_count += 1
+                    else:
+                        last_call_sig = call_sig
+                        repeat_count = 0
+                    if repeat_count >= 1 or seen_calls[sig_key] >= 2:
+                        tool_output = (
+                            f"[LOOP_BREAKER] Tool '{tool_name}' dipanggil berulang dengan argumen identik. "
+                            "Gunakan hasil sebelumnya untuk melanjutkan langkah lain atau berikan jawaban final."
+                        )
+                    else:
+                        if self.on_tool_call is not None:
+                            try:
+                                self.on_tool_call(tool_name, arguments)
+                            except Exception:
+                                pass
+                        tool_output = await self._execute_tool(tool_name, arguments)
                 tool_steps.append((
                     tool_name,
                     json.dumps(arguments, ensure_ascii=False),
