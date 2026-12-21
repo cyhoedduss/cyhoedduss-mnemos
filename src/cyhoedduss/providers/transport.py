@@ -46,6 +46,7 @@ async def _iter_sse_data(response, max_bytes: int, provider: str):
             raise ProviderError(
                 f"{provider} response exceeds the size limit."
             )
+        line = line.rstrip("\r\n")
 
         if line == "":
             if data_lines:
@@ -75,7 +76,7 @@ class GeminiHTTPTransport:
     def __init__(
         self,
         *,
-        timeout: float = 30,
+        timeout: float = 90,
         max_response_bytes: int = MAX_RESPONSE_BYTES,
         httpx_transport: httpx.AsyncBaseTransport | None = None,
     ):
@@ -248,6 +249,7 @@ class GeminiHTTPTransport:
         text_parts = []
         response_id = None
         usage_metadata = {}
+        grounding_metadata = None
         finish_reason = None
 
         try:
@@ -266,8 +268,43 @@ class GeminiHTTPTransport:
                     json=dict(payload),
                 ) as response:
                     if not 200 <= response.status_code < 300:
-                        raise ProviderError(
-                            "Gemini returned an unsuccessful streaming status."
+                        diagnostic = ""
+                        error_chunks = []
+                        total = 0
+                        try:
+                            async for chunk in response.aiter_bytes():
+                                remaining = 4096 - total
+                                if remaining <= 0:
+                                    break
+                                part = chunk[:remaining]
+                                error_chunks.append(part)
+                                total += len(part)
+                                if total >= 4096:
+                                    break
+                            decoded_error = json.loads(b"".join(error_chunks))
+                            error_data = (
+                                decoded_error.get("error")
+                                if isinstance(decoded_error, Mapping)
+                                else None
+                            )
+                            provider_status = (
+                                error_data.get("status")
+                                if isinstance(error_data, Mapping)
+                                else None
+                            )
+                            if (
+                                isinstance(provider_status, str)
+                                and re.fullmatch(
+                                    r"[A-Z][A-Z0-9_]{0,63}",
+                                    provider_status,
+                                )
+                            ):
+                                diagnostic = f" ({provider_status})"
+                        except Exception:
+                            diagnostic = ""
+                        raise ProviderHTTPError(
+                            f"Gemini HTTP {response.status_code}{diagnostic}.",
+                            response.status_code,
                         )
 
                     async for event_data in _iter_sse_data(
@@ -317,6 +354,10 @@ class GeminiHTTPTransport:
                                     )
                                 finish_reason = candidate_finish
 
+                            gm = candidate.get("groundingMetadata")
+                            if isinstance(gm, Mapping):
+                                grounding_metadata = dict(gm)
+
                             content = candidate.get("content")
                             if content is None:
                                 continue
@@ -334,6 +375,8 @@ class GeminiHTTPTransport:
                                     raise ProviderError(
                                         "Gemini returned an invalid streaming part."
                                     )
+                                if part.get("thought") is True:
+                                    continue
                                 value = part.get("text")
                                 if value is None:
                                     continue
@@ -359,14 +402,17 @@ class GeminiHTTPTransport:
                     "Gemini stream did not complete normally."
                 )
 
+            candidate_payload = {
+                "content": {
+                    "role": "model",
+                    "parts": [{"text": answer}],
+                }
+            }
+            if grounding_metadata is not None:
+                candidate_payload["groundingMetadata"] = grounding_metadata
             return {
                 "responseId": response_id,
-                "candidates": [{
-                    "content": {
-                        "role": "model",
-                        "parts": [{"text": answer}],
-                    }
-                }],
+                "candidates": [candidate_payload],
                 "usageMetadata": usage_metadata,
             }
         except ProviderError:

@@ -752,3 +752,81 @@ def test_gemini_encodes_tool_history_replaying_thought_signatures_in_order():
             ],
         },
     ]
+
+
+def test_gemini_decode_filters_thought_parts_and_reports_finish_reason():
+    from cyhoedduss.providers.gemini import GeminiCompatibility
+
+    compat = GeminiCompatibility()
+    req = ProviderRequest(message="Hi", model="gemini-4-hydrogen")
+    resp = compat.decode_response(
+        {
+            "candidates": [{
+                "finishReason": "STOP",
+                "content": {
+                    "parts": [
+                        {"text": "internal reasoning", "thought": True},
+                        {"text": "Final answer"},
+                    ]
+                },
+            }]
+        },
+        req,
+    )
+    assert resp.content == "Final answer"
+
+    with pytest.raises(ProviderError, match="SAFETY"):
+        compat.decode_response(
+            {
+                "candidates": [{
+                    "finishReason": "SAFETY",
+                    "content": {"parts": []},
+                }]
+            },
+            req,
+        )
+
+
+def test_gemini_stream_preserves_grounding_filters_thought_and_raises_http_error():
+    from cyhoedduss.errors import ProviderHTTPError
+
+    sse = "".join([
+        'data: {"responseId": "r1", "candidates": [{"content": {"parts": [{"text": "secret thought", "thought": true}]}}]}\n\n',
+        'data: {"candidates": [{"content": {"parts": [{"text": "Halo "}]}}]}\n\n',
+        'data: {"candidates": [{"finishReason": "STOP", "groundingMetadata": {"groundingChunks": [{"web": {"uri": "https://example.com", "title": "Example"}}]}, "content": {"parts": [{"text": "Partner!"}]}}]}\n\n',
+    ])
+
+    def ok_handler(request):
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    adapter = GeminiProviderAdapter(httpx_transport=httpx.MockTransport(ok_handler))
+    assert adapter.transport.timeout == 90.0
+    chunks = []
+    resp = asyncio.run(
+        adapter.stream_authenticated(
+            ProviderRequest(message="Hi", model="gemini-4-hydrogen", web_search=True),
+            "fake-key",
+            chunks.append,
+        )
+    )
+    assert resp.content == "Halo Partner!"
+    assert "".join(chunks) == "Halo Partner!"
+    assert resp.sources == (("Example", "https://example.com"),)
+
+    def err_handler(request):
+        return httpx.Response(
+            429,
+            json={"error": {"status": "RESOURCE_EXHAUSTED"}},
+        )
+
+    adapter_err = GeminiProviderAdapter(httpx_transport=httpx.MockTransport(err_handler))
+    with pytest.raises(ProviderHTTPError) as exc_info:
+        asyncio.run(
+            adapter_err.stream_authenticated(
+                ProviderRequest(message="Hi", model="gemini-4-hydrogen"),
+                "fake-key",
+                lambda _: None,
+            )
+        )
+    assert exc_info.value.status_code == 429
+    assert "RESOURCE_EXHAUSTED" in str(exc_info.value)

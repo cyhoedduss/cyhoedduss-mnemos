@@ -174,6 +174,9 @@ class GeminiCompatibility(ProviderCompatibility):
                     )
                     continue
 
+            if part.get("thought") is True:
+                continue
+
             value = part.get("text")
             if value is not None:
                 if not isinstance(value, str):
@@ -183,6 +186,11 @@ class GeminiCompatibility(ProviderCompatibility):
         answer = "".join(text_parts)
 
         if not answer.strip() and not tool_calls:
+            finish_reason = candidate.get("finishReason")
+            if isinstance(finish_reason, str) and finish_reason and finish_reason != "STOP":
+                raise ProviderError(
+                    f"Gemini returned an empty text response ({finish_reason})."
+                )
             raise ProviderError("Gemini returned an empty text response.")
 
         request_id = payload.get("responseId")
@@ -273,7 +281,7 @@ class GeminiProviderAdapter(CompatibleProviderAdapter):
     def __init__(
         self,
         *,
-        timeout: float = 30,
+        timeout: float = 90,
         max_response_bytes: int = GeminiHTTPTransport.MAX_RESPONSE_BYTES,
         httpx_transport=None,
     ):
