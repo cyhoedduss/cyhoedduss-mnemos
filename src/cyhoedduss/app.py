@@ -1839,15 +1839,40 @@ class NexusApplication:
                     )
 
                 for index, model in enumerate(menu_models, 1):
-                    label = f"{model} {self._baru_badge()}" if model in new_candidate_set else model
+                    label = f"{model} {self._candidate_badge(provider_id, model)}" if model in new_candidate_set else model
                     self.output(f"{index}. {label} — {statuses[model]}")
 
+                if new_candidates:
+                    self.output("P. Probe kandidat baru (chat + tool calling)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
                 choice = self.input_fn("Model > ").strip()
 
                 if choice == "0":
                     return
+
+                if choice.lower() == "p" and new_candidates:
+                    target = None
+                    pick = self.input_fn(
+                        "Nomor kandidat (Enter = pertama): "
+                    ).strip()
+                    if not pick:
+                        target = new_candidates[0]
+                    elif pick.isdigit():
+                        idx_pick = int(pick) - 1
+                        if 0 <= idx_pick < len(menu_models) and menu_models[idx_pick] in new_candidate_set:
+                            target = menu_models[idx_pick]
+                    if not target:
+                        self.output("Pilih nomor model kandidat baru yang valid.")
+                        self._pause_menu_result()
+                        continue
+                    self.output(f"Mem-probe {target} (chat + tool calling)...")
+                    p_status, p_reason = self._probe_model_capabilities(provider_id, target)
+                    statuses[target] = f"{p_status.upper()} ({p_reason})" if p_reason else p_status.upper()
+                    diagnostics[target] = p_reason
+                    self.output(f"Hasil probe {target}: {statuses[target]}")
+                    self._pause_menu_result()
+                    continue
 
                 if choice.lower() == "r":
                     if provider_id == "openrouter":
@@ -1926,15 +1951,40 @@ class NexusApplication:
                 self.output("Pilih model Cloudflare Workers AI:")
 
                 for index, model in enumerate(menu_models, 1):
-                    label = f"{model} {self._baru_badge()}" if model in new_candidate_set else model
+                    label = f"{model} {self._candidate_badge(provider_id, model)}" if model in new_candidate_set else model
                     self.output(f"{index}. {label} — {statuses[model]}")
 
+                if new_candidates:
+                    self.output("P. Probe kandidat baru (chat + tool calling)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
                 choice = self.input_fn("Model > ").strip()
 
                 if choice == "0":
                     return
+
+                if choice.lower() == "p" and new_candidates:
+                    target = None
+                    pick = self.input_fn(
+                        "Nomor kandidat (Enter = pertama): "
+                    ).strip()
+                    if not pick:
+                        target = new_candidates[0]
+                    elif pick.isdigit():
+                        idx_pick = int(pick) - 1
+                        if 0 <= idx_pick < len(menu_models) and menu_models[idx_pick] in new_candidate_set:
+                            target = menu_models[idx_pick]
+                    if not target:
+                        self.output("Pilih nomor model kandidat baru yang valid.")
+                        self._pause_menu_result()
+                        continue
+                    self.output(f"Mem-probe {target} (chat + tool calling)...")
+                    p_status, p_reason = self._probe_model_capabilities(provider_id, target)
+                    statuses[target] = f"{p_status.upper()} ({p_reason})" if p_reason else p_status.upper()
+                    diagnostics[target] = p_reason
+                    self.output(f"Hasil probe {target}: {statuses[target]}")
+                    self._pause_menu_result()
+                    continue
 
                 if choice.lower() == "r":
                     for model in models:
@@ -4560,7 +4610,7 @@ class NexusApplication:
         if new_candidates:
             self.output("Kandidat baru terdeteksi (manual saja, belum auto-fallback):")
             for model_id in new_candidates:
-                self.output(f"  {model_id} {self._baru_badge()}")
+                self.output(f"  {model_id} {self._candidate_badge(self.selected_provider, model_id)}")
 
         self.output("Pilih dengan: /model select NAMA_MODEL")
 
@@ -5032,6 +5082,180 @@ class NexusApplication:
             return self._paint("[baru]", AMBER_GOLD)
         return "[baru]"
 
+    def _candidate_badge(self, provider_id: str, model_id: str) -> str:
+        try:
+            from .providers.model_probe import get_probe_entry
+
+            entry = get_probe_entry(
+                provider_id,
+                model_id,
+                cache_path=getattr(self, "_probe_cache_path", None),
+            )
+        except Exception:
+            entry = None
+        if not entry:
+            return self._baru_badge()
+        status = str(entry.get("status") or "")
+        mapping = {
+            "preferred": ("[utama]", MINT),
+            "promoted": ("[promoted]", MINT),
+            "chat_only": ("[chat-only]", BRONZE_GOLD),
+            "failed": ("[gagal]", "\033[38;2;220;110;110m"),
+        }
+        text, color = mapping.get(status, ("[baru]", AMBER_GOLD))
+        if getattr(self, "color", False):
+            return self._paint(text, color)
+        return text
+
+    def _promoted_candidate_models_for(self, provider_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        if not getattr(self, "_use_discovery_cache", True):
+            return (), ()
+        prov = str(provider_id or "").strip().lower()
+        if prov not in ("gemini", "openrouter", "groq", "zai", "cloudflare"):
+            return (), ()
+        try:
+            from .providers.model_probe import get_promoted_models
+
+            return get_promoted_models(
+                prov,
+                cache_path=getattr(self, "_probe_cache_path", None),
+            )
+        except Exception:
+            return (), ()
+
+    def _record_passive_model_outcome(self, provider_id: str, model_name: str, *, response=None, exc=None) -> None:
+        if not getattr(self, "_use_discovery_cache", True):
+            return
+        prov = str(provider_id or "").strip().lower()
+        if prov not in ("gemini", "openrouter", "groq", "zai", "cloudflare"):
+            return
+        verified = self._verified_models_for(prov) or ()
+        if model_name in verified:
+            return
+        try:
+            from .providers.model_probe import record_usage_outcome
+
+            cache_path = getattr(self, "_probe_cache_path", None)
+            if exc is not None:
+                msg = str(exc)
+                low = msg.lower()
+                is_429 = (
+                    getattr(exc, "status_code", None) == 429
+                    or "resource_exhausted" in low
+                    or "rate limit" in low
+                    or "rate_limited" in low
+                )
+                record_usage_outcome(
+                    prov,
+                    model_name,
+                    chat_ok=False,
+                    rate_limited=is_429,
+                    reason=msg[:100],
+                    cache_path=cache_path,
+                )
+                return
+            has_tool_call = bool(getattr(response, "tool_calls", None))
+            if has_tool_call:
+                record_usage_outcome(
+                    prov,
+                    model_name,
+                    chat_ok=False,
+                    tool_ok=True,
+                    cache_path=cache_path,
+                )
+            else:
+                content = str(getattr(response, "content", "") or "").strip()
+                if content:
+                    record_usage_outcome(
+                        prov,
+                        model_name,
+                        chat_ok=True,
+                        tool_ok=False,
+                        cache_path=cache_path,
+                    )
+        except Exception:
+            return
+
+    def _probe_model_capabilities(self, provider_id: str, model: str) -> tuple[str, str]:
+        """Manually probe one candidate model (Stage A: chat, Stage B: tool call)."""
+        import time as _time
+        from .providers.model_probe import record_probe_result
+
+        cache_path = getattr(self, "_probe_cache_path", None)
+        started = _time.monotonic()
+        available, diagnostic = self._probe_model_availability(provider_id, model)
+        diag_text = str(diagnostic or "")
+        if not available:
+            is_429 = diag_text.startswith("rate_limited")
+            record_probe_result(
+                provider_id,
+                model,
+                chat_ok=False,
+                tool_ok=False,
+                rate_limited=is_429,
+                reason=diag_text,
+                cache_path=cache_path,
+            )
+            return ("rate_limited" if is_429 else "failed"), diag_text
+
+        ping_tool = {
+            "type": "function",
+            "function": {
+                "name": "ping",
+                "description": "Echo a short token to verify tool calling support.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                },
+            },
+        }
+        tool_ok = False
+        tool_reason = "tool_not_called"
+        try:
+            req = ProviderRequest(
+                message="Call the ping tool with value='ok'.",
+                model=model,
+                tools=(ping_tool,),
+            )
+            resp = asyncio.run(
+                asyncio.wait_for(
+                    self.engine.send(provider_id, req),
+                    timeout=25,
+                )
+            )
+            if getattr(resp, "tool_calls", None):
+                tool_ok = True
+                tool_reason = "confirmed"
+        except Exception as exc:
+            msg = str(exc)
+            low = msg.lower()
+            if getattr(exc, "status_code", None) == 429 or "rate limit" in low:
+                record_probe_result(
+                    provider_id,
+                    model,
+                    chat_ok=True,
+                    tool_ok=False,
+                    rate_limited=True,
+                    reason=msg[:100],
+                    cache_path=cache_path,
+                )
+                return "rate_limited", msg[:80]
+            tool_reason = f"tool_error:{msg[:60]}"
+
+        latency_ms = int((_time.monotonic() - started) * 1000)
+        entry = record_probe_result(
+            provider_id,
+            model,
+            chat_ok=True,
+            tool_ok=tool_ok,
+            latency_ms=latency_ms,
+            reason=tool_reason,
+            cache_path=cache_path,
+        )
+        status = str((entry or {}).get("status") or ("promoted" if tool_ok else "chat_only"))
+        return status, tool_reason
+
     def _new_candidate_models_for(self, provider_id: str) -> tuple[str, ...]:
         if not getattr(self, "_use_discovery_cache", True):
             return ()
@@ -5106,7 +5330,14 @@ class NexusApplication:
         else:
             verified = self._verified_models_for(provider_id) or ()
             base = tuple(verified)
-        return tuple(m for m in base if m != active_model)[:limit]
+        preferred, promoted = self._promoted_candidate_models_for(provider_id)
+        seen = set()
+        ordered = []
+        for m in (*preferred, *base, *promoted):
+            if m != active_model and m not in seen:
+                seen.add(m)
+                ordered.append(m)
+        return tuple(ordered[:limit])
 
     def _cross_provider_candidates(self, failed_provider: str):
         if failed_provider == "deepseek_web":
@@ -5194,8 +5425,11 @@ class NexusApplication:
                     else dc_replace(request, model=model_name)
                 )
                 try:
-                    return await self.engine.send(provider_id, req_for_model)
+                    resp = await self.engine.send(provider_id, req_for_model)
+                    self._record_passive_model_outcome(provider_id, model_name, response=resp)
+                    return resp
                 except Exception as exc:
+                    self._record_passive_model_outcome(provider_id, model_name, exc=exc)
                     last_exc = exc
                     if not self._is_transient_provider_error(exc):
                         raise
@@ -5299,8 +5533,11 @@ class NexusApplication:
                 )
             for try_idx in range(max_tries):
                 try:
-                    return await self.engine.send(provider_id, req_for_model)
+                    resp = await self.engine.send(provider_id, req_for_model)
+                    self._record_passive_model_outcome(provider_id, model_name, response=resp)
+                    return resp
                 except Exception as exc:
+                    self._record_passive_model_outcome(provider_id, model_name, exc=exc)
                     last_exc = exc
                     if not self._is_transient_provider_error(exc):
                         raise

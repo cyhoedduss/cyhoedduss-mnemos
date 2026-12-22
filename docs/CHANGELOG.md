@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.8.0] - 2026-12-22
+
+### Added
+- **Candidate Model Badges & Manual Probe (`0216191`):** Menampilkan `new_candidates` dari `model_discovery_cache.json` dengan badge berwarna (`[baru]` `AMBER_GOLD`, `[promoted]`/`[utama]` `MINT`, `[chat-only]` `BRONZE_GOLD`, `[gagal]`) di `_menu_model()` (termasuk `cloudflare`) dan `/model list`, serta tombol manual **`P`** untuk uji 2 tahap (chat smoke test + dummy tool call `ping`).
+- **Isolated Probe & Passive Reputation Cache (`src/cyhoedduss/providers/model_probe.py`):** Cache terpisah `~/.config/cyhoedduss/model_probe_cache.json` dengan TTL per status (`promoted`/`preferred` 7 hari, `chat_only` 3 hari, `failed` 24 jam). Kandidat otomatis naik ke `[promoted]` setelah lolos chat + tool calling dari pemakaian nyata, lalu ke `[utama]` di depan `_fallback_models_for()` setelah `>=10` sukses, `>=2` tool OK, dan rasio sukses non-429 `>=95%` — **tanpa pernah mengganti `default_model`**.
+
+### Fixed
+- **Premature Passive Promotion & HTTP 429 Immunity:** Memisahkan pencatatan `tool_ok` pada hop perantara dari `chat_ok` (hanya diset saat jawaban teks akhir non-kosong berhasil kembali), menahan error tunggal non-429 pada status `untested` (`[baru]`) hingga 3 gagal beruntun, serta memastikan HTTP `429` tidak pernah menurunkan reputasi model.
+- **Test Cache Isolation:** Mengisolasi `app._discovery_cache_path` pada `tests/test_openrouter_app_integration.py` agar suite pengujian tidak terpengaruh cache live Termux.
+
 ## [2.7.0] - 2026-12-22
 
 ### Added

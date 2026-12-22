@@ -13,14 +13,14 @@
 - **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
 - **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
-## Instalasi Cepat di Termux (`v2.7.0`)
+## Instalasi Cepat di Termux (`v2.8.0`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.7.0**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.8.0**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.7.0/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.8.0/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v2.7.0`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v2.8.0`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -67,7 +67,10 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file`, `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage`, `trash_storage_file` ke `.trash/` tanpa hapus permanen, serta `run_storage_python` dengan konfirmasi `ya`).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
-## Pembaruan Utama v2.7.0
+## Pembaruan Utama v2.8.0
+
+- **Candidate Model Discovery & Manual Probe (`[baru]` / `[promoted]` / `[utama]`):** Kandidat baru dari cache `/models` ditampilkan dengan badge warna signature (`AMBER_GOLD` `[baru]`, `MINT` `[promoted]`/`[utama]`, `BRONZE_GOLD` `[chat-only]`, merah lembut `[gagal]`) di menu model dan `/model list`, dengan tombol manual **`P`** untuk menguji chat + tool calling.
+- **Passive Auto-Promotion & Fallback Reputation Cache (`model_probe.py`):** Cache terisolasi `~/.config/cyhoedduss/model_probe_cache.json` mempromosikan model yang lolos chat + tool calling (hanya setelah jawaban teks akhir berhasil), menaikkan model stabil (`>=10` sukses, `>=2` tool OK, rasio `>=95%`) ke **`[utama]`** di urutan terdepan `_fallback_models_for()` tanpa pernah menimpa `default_model`, auto-demotion pada 3 gagal beruntun non-429, serta imunitas penuh terhadap HTTP `429`.
 
 - **Hybrid Model Discovery & Cache 24 Jam (`8f9e69c`, `b7bcc25`)**: `model_discovery.py` menyaring model chat/agent kompatibel di **semua 5 provider HTTP** (`gemini`, `openrouter`, `groq`, `zai`, `cloudflare`) lewat endpoint metadata `GET /models` (0 token). Model yang pensiun otomatis dilewati dari fallback, sedangkan kandidat baru diisolasi di `new_candidates` (fitur `generate_image` tetap terpisah di `image_gen.py`).
 - **Automatic Cross-Provider Fallback (`9c33d6b`)**: aktif secara default tanpa perintah `/` baru — saat semua model di satu provider gagal/429, MNEMOS mencoba satu hop ke provider lain yang memiliki kredensial di Vault terbuka.
@@ -92,8 +95,8 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 
 ## Status Verifikasi Terbaru (2026-12-22)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v2.7.0` (`pyproject.toml` `2.7.0`, tag `v2.7.0`, dan aset `installer.sh` di GitHub Releases).
-- **Suite pengujian lengkap:** **914 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v2.8.0` (`pyproject.toml` `2.8.0`, tag `v2.8.0`, dan aset `installer.sh` di GitHub Releases).
+- **Suite pengujian lengkap:** **924 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
-- **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.7.0`.
+- **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.0`.
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.
