@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.8.3] - 2026-12-22
+
+### Added
+- **Stop Paksa Lintas Antarmuka (`app.py`, `plain_terminal_ui.py`, `terminal_ui.py`, `web_chat/`):** Menangkap `KeyboardInterrupt` (`Ctrl+C`) di Plain UI dan Curses UI tanpa menutup percakapan, menambahkan petunjuk `(Ctrl+C: stop)` pada label aktivitas, serta menambahkan tombol `#stop-button` (`AbortController` + `POST /api/stop`) pada Web UI.
+- **Info Kuota & Rate Limit OpenRouter (`providers/openrouter.py`, `app.py`):** Menambahkan `fetch_openrouter_rate_info()` (`GET /api/v1/key`, cache 60 detik per hash SHA-256 pendek tanpa menyimpan raw key) dan menampilkannya pada `/status`.
+- **Activity Hooks Web Chat (`web_chat/conversation_ui.py`):** Menambahkan `begin_activity()`, `update_activity()`, dan `stop_activity()`.
+
+### Changed & Polished
+- **Badge Model Berwarna (`app.py`, `plain_terminal_ui.py`, `web_chat/static/app.js`, `style.css`):** Menampilkan badge berwarna di `/status`, `/model list`, Plain UI (`_colorize_badges`), dan Web UI (`highlightModelBadges`); model bawaan terverifikasi (`VERIFIED_*_MODELS`) tanpa entri probe ditampilkan sebagai `[terverifikasi]` alih-alih `[baru]`.
+- **Plain UI (`plain_terminal_ui.py`):** Word-wrap per kata utuh pada teks biasa dan `stream_text_smooth()`, input pengguna berwarna gold terang, frame spinner pertama langsung tampil dan dihentikan bersih saat respons muncul, serta pembaruan header saat status berubah `ONLINE`/`OFFLINE`.
+- **Curses UI (`terminal_ui.py`):** Warna kolom input disamakan dengan gold header, `redrawwin()` + `clearok(True)` saat resize/kembali dari aplikasi lain, dan `touchline(0, 1)` saat status berubah `ONLINE`/`OFFLINE`.
+- **Web UI (`web_chat/static/index.html`, `style.css`, `app.js`):** Semua elemen turn aktif disisipkan sebelum `#turn-spacer` (menghilangkan celah kosong atas dan getaran saat streaming), bubble user naik mulus ke atas, chip tool teks kecil dengan ikon gear berputar, satu banner retry/fallback (`↻`) *in-place* di luar bubble, banner error merah (`429`/`503`/dll), dan `Sedang mengetik` tetap tepat di bawah tool saat bekerja.
+
+### Fixed
+- **Navigasi Sub-Menu (`app.py`):** Tombol `0. Kembali` di `_menu_model()`/`_menu_aihorde()` kini mengembalikan `"back"` agar kembali 1 level ke daftar Provider tanpa mengganggu alur keluar otomatis setelah memilih model; jeda Enter ekstra dihilangkan saat kembali dari `_menu_memory_management()`.
+
+### Planned (v2.9+)
+- Pencatatan folder log error privat otomatis (`data/logs/`, `0o700`/`0o600`, `.gitignore`, `_SENSITIVE_NAMES`, sanitasi `secure_logging.py`, rotasi file, serta perintah `/logs` dan `/logs clear`).
+
 ## [2.8.2] - 2026-12-22
 
 ### Security
