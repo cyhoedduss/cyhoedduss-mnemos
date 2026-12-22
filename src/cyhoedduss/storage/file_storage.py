@@ -1026,9 +1026,11 @@ class FileStorageManager:
             "    if not isinstance(raw_p, (str, bytes, os.PathLike)):\n"
             "        return\n"
             "    p_str = os.fsdecode(raw_p)\n"
-            "    if not p_str or p_str.startswith('/dev/'):\n"
+            "    if not p_str:\n"
             "        return\n"
             "    rp = os.path.realpath(p_str)\n"
+            "    if rp == '/dev/null':\n"
+            "        return\n"
             "    if rp.lower().endswith('.cyenc'):\n"
             "        raise PermissionError('Akses ke file .cyenc dilarang di sandbox')\n"
             "    if _in_dir(rp, _ROOT):\n"
@@ -1052,13 +1054,13 @@ class FileStorageManager:
             "        _check_path(args[0], write=False)\n"
             "    elif event in ('os.symlink', 'os.link', 'os.mkfifo', 'os.mknod', 'subprocess.Popen', 'os.system', 'os.popen', 'os.exec', 'os.fork', 'os.forkpty', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
             "        raise PermissionError(f'Operasi sistem {event} dilarang di sandbox')\n"
-            "    elif event in ('socket.connect', 'socket.sendto', 'socket.bind'):\n"
+            "    elif event in ('socket.connect', 'socket.sendto', 'socket.sendmsg', 'socket.bind', 'socket.getaddrinfo'):\n"
             "        raise PermissionError('Operasi jaringan dilarang di sandbox storage')\n"
             "sys.argv = [_TARGET] + sys.argv[3:]\n"
             "sys.addaudithook(_audit)\n"
             "runpy.run_path(_TARGET, run_name='__main__')\n"
         )
-        cmd = [sys.executable, "-c", audit_wrapper, str(root), str(target), *(pending.get("args") or [])]
+        cmd = [sys.executable, "-I", "-c", audit_wrapper, str(root), str(target), *(pending.get("args") or [])]
         timeout = max(1, min(30, int(pending.get("timeout_sec") or 15)))
         try:
             proc = subprocess.run(

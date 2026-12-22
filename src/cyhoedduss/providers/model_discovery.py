@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,6 +80,7 @@ _ZAI_MODELS_URL = "https://api.z.ai/api/paas/v4/models"
 _CLOUDFLARE_MODELS_URL_TEMPLATE = (
     "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search"
 )
+_CLOUDFLARE_ACCOUNT_ID_RE = re.compile(r"^[a-fA-F0-9]{16,64}$")
 
 
 def default_discovery_cache_path() -> Path:
@@ -179,12 +182,38 @@ def load_discovery_cache(cache_path: Path | None = None) -> dict[str, Any]:
 
 def save_discovery_cache(data: Mapping[str, Any], cache_path: Path | None = None) -> None:
     path = cache_path or default_discovery_cache_path()
+    tmp_name: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_name(path.name + ".tmp")
-        tmp_path.write_text(json.dumps(dict(data), ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp_path, path)
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
+        payload = json.dumps(dict(data), ensure_ascii=False, indent=2)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=path.name + ".",
+            suffix=".tmp",
+            dir=str(path.parent),
+        )
+        try:
+            os.fchmod(fd, 0o600)
+        except (AttributeError, OSError):
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_name, path)
+        tmp_name = None
     except Exception:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
         return
 
 
@@ -211,11 +240,24 @@ async def fetch_provider_models(
         headers = {"accept": "application/json"}
         if credential:
             headers["authorization"] = f"Bearer {credential}"
-    else:
+    elif prov == "groq":
         if not credential:
             return []
         url = _GROQ_MODELS_URL
         headers = {"authorization": f"Bearer {credential}", "accept": "application/json"}
+    elif prov == "zai":
+        if not credential:
+            return []
+        url = _ZAI_MODELS_URL
+        headers = {"authorization": f"Bearer {credential}", "accept": "application/json"}
+    elif prov == "cloudflare":
+        acct = str(account_id or "").strip()
+        if not credential or not _CLOUDFLARE_ACCOUNT_ID_RE.fullmatch(acct):
+            return []
+        url = _CLOUDFLARE_MODELS_URL_TEMPLATE.format(account_id=acct)
+        headers = {"authorization": f"Bearer {credential}", "accept": "application/json"}
+    else:
+        return []
 
     async with httpx.AsyncClient(
         verify=create_secure_ssl_context(),

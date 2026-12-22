@@ -22,7 +22,8 @@ def test_permissions_are_isolated_by_provider():
 
 def test_persona_and_memory_permissions_are_supported_default_deny():
     manager = ProviderPermissionManager()
-    assert manager.ALLOWED_PERMISSIONS == frozenset({"persona", "memory"})
+    assert manager.ALLOWED_PERMISSIONS == frozenset({"persona", "memory", "history"})
+    assert manager.is_allowed("provider-a", "history") is False
     assert manager.is_allowed("provider-a", "memory") is False
     manager.set_permission("provider-a", "memory", True)
     assert manager.is_allowed("provider-a", "memory") is True

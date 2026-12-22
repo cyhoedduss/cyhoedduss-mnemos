@@ -13,14 +13,14 @@
 - **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
 - **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
-## Instalasi Cepat di Termux (`v2.8.1`)
+## Instalasi Cepat di Termux (`v2.8.2`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.8.1**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.8.2**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.8.1/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.8.2/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v2.8.1`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v2.8.2`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -67,6 +67,10 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file`, `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage`, `trash_storage_file` ke `.trash/` tanpa hapus permanen, serta `run_storage_python` dengan konfirmasi `ya`).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
+## Pembaruan Utama v2.8.2
+
+- **Hardening Keamanan `v2.8.2`:** Perbaikan routing endpoint discovery `zai`/`cloudflare` (mencegah kebocoran kredensial ke Groq + validasi ketat `account_id`), penulisan cache atomik berizin privat `0o700`/`0o600` (`tempfile.mkstemp` + `fsync` + `replace`), sanitasi alasan error & parsing cache fail-closed, deteksi HTTP `429` terpadu, scope `"history"` opt-in di `ProviderPermissionManager`, batas ukuran baca workspace 2 MB, serta penguatan sandbox Python (`realpath` `/dev/null`, blokir `socket.getaddrinfo`/`sendmsg`, flag `-I`).
+
 ## Pembaruan Utama v2.8.1
 
 - **Candidate Model Discovery & Manual Probe (`[baru]` / `[promoted]` / `[utama]`):** Kandidat baru dari cache `/models` ditampilkan dengan badge warna signature (`AMBER_GOLD` `[baru]`, `MINT` `[promoted]`/`[utama]`, `BRONZE_GOLD` `[chat-only]`, merah lembut `[gagal]`) di menu model dan `/model list`, dengan tombol manual **`P`** untuk menguji chat + tool calling.
@@ -95,8 +99,8 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 
 ## Status Verifikasi Terbaru (2026-12-22)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v2.8.1` (`pyproject.toml` `2.8.1`, tag `v2.8.1`, dan aset `installer.sh` di GitHub Releases).
-- **Suite pengujian lengkap:** **924 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v2.8.2` (`pyproject.toml` `2.8.2`, tag `v2.8.2`, dan aset `installer.sh` di GitHub Releases).
+- **Suite pengujian lengkap:** **931 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
-- **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.1`.
+- **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2`.
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.

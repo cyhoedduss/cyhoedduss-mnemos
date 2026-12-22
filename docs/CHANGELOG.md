@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.8.2] - 2026-12-22
+
+### Security
+- **Cross-Provider Credential Routing Fix (`model_discovery.py`):** Menambahkan cabang eksplisit untuk `groq`, `zai`, dan `cloudflare` (dengan validasi ketat regex `account_id`) serta fail-closed `return []` untuk provider tak dikenal agar API key Z.AI / token Cloudflare tidak pernah terkirim ke endpoint Groq.
+- **Private Atomic Cache Persistence (`model_discovery.py`, `model_probe.py`):** Menegakkan izin direktori `0o700` dan file `0o600` melalui `tempfile.mkstemp` + `os.fchmod` + `os.fsync` + `os.replace`, serta membersihkan alasan error (`_classify_probe_error`, `_sanitize_reason`) agar pesan exception mentah tidak tersimpan di cache.
+- **Fail-Closed Cache Parsing & Unified 429 Detection (`model_probe.py`, `app.py`):** Menambahkan helper `_safe_int` / `_safe_float` untuk mencegah crash pada nilai cache korup/non-finite (`NaN`/`Inf`), serta menyatukan deteksi HTTP `429` (`_is_rate_limit_error`) antara pencatatan pasif dan probe manual Stage B.
+- **Optional History Permission & Workspace Hardening (`permissions.py`, `agent_tools.py`):** Menambahkan scope `"history"` (default-deny) di `ProviderPermissionManager.ALLOWED_PERMISSIONS` dengan parameter opt-in `require_history_permission=False` pada `build_readonly_agent_registry()` agar kompatibilitas penuh terjaga; menambahkan `model_probe_cache.json` & `model_discovery_cache.json` ke `_SENSITIVE_NAMES`, membatasi query `history_search` ke 200 karakter, serta membatasi pembacaan `read_workspace_file` maksimal 2 MB.
+- **Python Sandbox Defense-in-Depth (`storage/file_storage.py`):** Meresolve `os.path.realpath()` sebelum mengecek `/dev/null` (mengganti prefix `/dev/`), memblokir `socket.getaddrinfo` dan `socket.sendmsg`, serta menjalankan interpreter sandbox dengan flag isolasi `-I`.
+
+### Fixed
+- **CLI Usage Hint (`app.py`):** Memperbarui pesan penggunaan pada stderr untuk argumen tidak dikenal menjadi `Penggunaan: cyhoedduss [setup | --new | --help]`.
+
+### Tests
+- Menambahkan `tests/test_security_hardening_v282.py` (7 tes regresi keamanan baru) dan memperbarui assertion `ALLOWED_PERMISSIONS` pada `tests/test_provider_permissions.py`.
+
 ## [2.8.1] - 2026-12-22
 
 ### Fixed

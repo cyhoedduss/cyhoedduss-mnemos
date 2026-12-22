@@ -17,7 +17,10 @@ _SENSITIVE_NAMES = {
     ".env",
     "id_rsa",
     "id_ed25519",
+    "model_probe_cache.json",
+    "model_discovery_cache.json",
 }
+_MAX_WORKSPACE_READ_BYTES = 2 * 1024 * 1024
 _SENSITIVE_PREFIXES = (".env.",)
 _SENSITIVE_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".key", ".pem", ".p12", ".pfx")
 _IGNORED_DIRS = {".git", "__pycache__", ".venv", ".venv-next", "venv", "node_modules", "build"}
@@ -171,6 +174,7 @@ def build_readonly_agent_registry(
     allow_python_exec: bool = True,
     generated_images_out: list[str] | None = None,
     search_engine_out: list[str] | None = None,
+    require_history_permission: bool = False,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -264,7 +268,14 @@ def build_readonly_agent_registry(
     def _history_search(args: dict[str, Any]) -> Any:
         if history_manager is None or not getattr(vault, "is_unlocked", False):
             return "History tidak tersedia atau Vault masih terkunci."
-        query = str(args.get("query", "")).strip()
+        if (
+            require_history_permission
+            and permission_manager is not None
+            and selected_provider
+            and not permission_manager.is_allowed(selected_provider, "history")
+        ):
+            return f"Izin akses riwayat percakapan untuk provider '{selected_provider}' belum diaktifkan."
+        query = str(args.get("query", "")).strip()[:200]
         if not query:
             return "Kata kunci pencarian history tidak boleh kosong."
         limit = args.get("limit", 8)
@@ -311,6 +322,8 @@ def build_readonly_agent_registry(
             end_line = start_line + 119
         end_line = min(end_line, start_line + 199)
         try:
+            if target.stat().st_size > _MAX_WORKSPACE_READ_BYTES:
+                return "File terlalu besar untuk dibaca langsung (maksimal 2 MB)."
             text = target.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             return "File bukan teks UTF-8 dan tidak dapat dibaca."

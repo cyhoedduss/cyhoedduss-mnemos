@@ -19,7 +19,10 @@ Rate-limit (HTTP 429) responses never penalize reputation or demote a model.
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -61,23 +64,76 @@ def load_probe_cache(cache_path: Path | None = None) -> dict[str, dict[str, dict
         return {}
 
 
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return parsed if parsed >= 0 else default
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(parsed):
+        return default
+    return parsed
+
+
+def _sanitize_reason(reason: Any) -> str:
+    text = _CTRL_RE.sub(" ", str(reason or "")).strip()
+    return text[:120]
+
+
 def save_probe_cache(data: Mapping[str, Any], cache_path: Path | None = None) -> None:
     path = cache_path or default_probe_cache_path()
+    tmp_name: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_name(path.name + ".tmp")
-        tmp_path.write_text(
-            json.dumps(dict(data), ensure_ascii=False, indent=2),
-            encoding="utf-8",
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
+        payload = json.dumps(dict(data), ensure_ascii=False, indent=2)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=path.name + ".",
+            suffix=".tmp",
+            dir=str(path.parent),
         )
-        os.replace(tmp_path, path)
+        try:
+            os.fchmod(fd, 0o600)
+        except (AttributeError, OSError):
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_name, path)
+        tmp_name = None
     except Exception:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
         return
 
 
 def _compute_success_rate(entry: Mapping[str, Any]) -> float:
-    ok = int(entry.get("success_count") or 0)
-    fail = int(entry.get("failure_count") or 0)
+    ok = _safe_int(entry.get("success_count"), 0)
+    fail = _safe_int(entry.get("failure_count"), 0)
     total = ok + fail
     if total <= 0:
         return 0.0
@@ -87,21 +143,21 @@ def _compute_success_rate(entry: Mapping[str, Any]) -> float:
 def _is_expired(entry: Mapping[str, Any], now: float) -> bool:
     status = str(entry.get("status") or "")
     ttl = _TTL_BY_STATUS.get(status, FAILED_TTL_SECONDS)
-    updated_at = float(entry.get("updated_at") or entry.get("probed_at") or 0.0)
+    updated_at = _safe_float(entry.get("updated_at") or entry.get("probed_at"), 0.0)
     if updated_at <= 0.0:
         return True
     return (now - updated_at) >= ttl
 
 
 def _resolve_status(entry: Mapping[str, Any]) -> str:
-    if int(entry.get("consecutive_failures") or 0) >= DEMOTE_CONSECUTIVE_FAILURES:
+    if _safe_int(entry.get("consecutive_failures"), 0) >= DEMOTE_CONSECUTIVE_FAILURES:
         return "failed"
     chat_ok = bool(entry.get("chat_ok"))
     tool_ok = bool(entry.get("tool_ok"))
     if chat_ok and tool_ok:
         if (
-            int(entry.get("success_count") or 0) >= PREFERRED_MIN_SUCCESSES
-            and int(entry.get("tool_ok_count") or 0) >= PREFERRED_MIN_TOOL_OK
+            _safe_int(entry.get("success_count"), 0) >= PREFERRED_MIN_SUCCESSES
+            and _safe_int(entry.get("tool_ok_count"), 0) >= PREFERRED_MIN_TOOL_OK
             and _compute_success_rate(entry) >= PREFERRED_MIN_SUCCESS_RATE
         ):
             return "preferred"
@@ -172,10 +228,11 @@ def get_promoted_models(
         if _is_expired(entry, ts):
             continue
         status = str(entry.get("status") or "")
-        latency = float(entry.get("latency_ms") if entry.get("latency_ms") is not None else 999_999.0)
+        raw_lat = entry.get("latency_ms")
+        latency = _safe_float(raw_lat, 999_999.0) if raw_lat is not None else 999_999.0
         sort_key = (
             -_compute_success_rate(entry),
-            -int(entry.get("success_count") or 0),
+            -_safe_int(entry.get("success_count"), 0),
             latency,
             mid,
         )
@@ -226,18 +283,18 @@ def record_probe_result(
     entry["probed_at"] = ts
     entry["updated_at"] = ts
     if latency_ms is not None:
-        entry["latency_ms"] = max(0, int(latency_ms))
+        entry["latency_ms"] = max(0, _safe_int(latency_ms, 0))
     if reason:
-        entry["reason"] = str(reason)[:120]
+        entry["reason"] = _sanitize_reason(reason)
 
     if chat_ok:
         entry["consecutive_failures"] = 0
-        entry["success_count"] = max(1, int(entry.get("success_count") or 0))
+        entry["success_count"] = max(1, _safe_int(entry.get("success_count"), 0))
         if tool_ok:
-            entry["tool_ok_count"] = max(1, int(entry.get("tool_ok_count") or 0))
+            entry["tool_ok_count"] = max(1, _safe_int(entry.get("tool_ok_count"), 0))
     else:
         entry["consecutive_failures"] = DEMOTE_CONSECUTIVE_FAILURES
-        entry["failure_count"] = int(entry.get("failure_count") or 0) + 1
+        entry["failure_count"] = _safe_int(entry.get("failure_count"), 0) + 1
 
     entry["status"] = _resolve_status(entry)
     prov_map[mid] = entry
@@ -281,18 +338,18 @@ def record_usage_outcome(
     entry["updated_at"] = ts
     entry.setdefault("probed_at", ts)
     if reason:
-        entry["reason"] = str(reason)[:120]
+        entry["reason"] = _sanitize_reason(reason)
 
     if tool_ok:
         entry["tool_ok"] = True
-        entry["tool_ok_count"] = int(entry.get("tool_ok_count") or 0) + 1
+        entry["tool_ok_count"] = _safe_int(entry.get("tool_ok_count"), 0) + 1
     if chat_ok:
         entry["chat_ok"] = True
-        entry["success_count"] = int(entry.get("success_count") or 0) + 1
+        entry["success_count"] = _safe_int(entry.get("success_count"), 0) + 1
         entry["consecutive_failures"] = 0
     elif not tool_ok:
-        entry["failure_count"] = int(entry.get("failure_count") or 0) + 1
-        entry["consecutive_failures"] = int(entry.get("consecutive_failures") or 0) + 1
+        entry["failure_count"] = _safe_int(entry.get("failure_count"), 0) + 1
+        entry["consecutive_failures"] = _safe_int(entry.get("consecutive_failures"), 0) + 1
 
     entry["status"] = _resolve_status(entry)
     prov_map[mid] = entry

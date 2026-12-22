@@ -5154,20 +5154,14 @@ class NexusApplication:
 
             cache_path = getattr(self, "_probe_cache_path", None)
             if exc is not None:
-                msg = str(exc)
-                low = msg.lower()
-                is_429 = (
-                    getattr(exc, "status_code", None) == 429
-                    or "resource_exhausted" in low
-                    or "rate limit" in low
-                    or "rate_limited" in low
-                )
+                is_429 = self._is_rate_limit_error(exc)
+                reason_code = "rate_limited" if is_429 else self._classify_probe_error(exc)
                 record_usage_outcome(
                     prov,
                     model_name,
                     chat_ok=False,
                     rate_limited=is_429,
-                    reason=msg[:100],
+                    reason=reason_code,
                     cache_path=cache_path,
                 )
                 return
@@ -5192,6 +5186,26 @@ class NexusApplication:
                     )
         except Exception:
             return
+
+    @staticmethod
+    def _is_rate_limit_error(exc: Exception) -> bool:
+        if getattr(exc, "status_code", None) == 429:
+            return True
+        low = str(exc or "").lower()
+        return any(
+            tok in low
+            for tok in ("resource_exhausted", "rate limit", "rate_limited", "http 429")
+        )
+
+    @classmethod
+    def _classify_probe_error(cls, exc: Exception) -> str:
+        if cls._is_rate_limit_error(exc):
+            return "rate_limited"
+        code = getattr(exc, "status_code", None)
+        if isinstance(code, int) and 100 <= code <= 599:
+            return f"http_{code}"
+        name = type(exc).__name__.strip().lower()
+        return f"err:{name[:40]}" if name else "err:unknown"
 
     def _probe_model_capabilities(self, provider_id: str, model: str) -> tuple[str, str]:
         """Manually probe one candidate model (Stage A: chat, Stage B: tool call)."""
@@ -5245,20 +5259,18 @@ class NexusApplication:
                 tool_ok = True
                 tool_reason = "confirmed"
         except Exception as exc:
-            msg = str(exc)
-            low = msg.lower()
-            if getattr(exc, "status_code", None) == 429 or "rate limit" in low:
+            if self._is_rate_limit_error(exc):
                 record_probe_result(
                     provider_id,
                     model,
                     chat_ok=True,
                     tool_ok=False,
                     rate_limited=True,
-                    reason=msg[:100],
+                    reason="rate_limited",
                     cache_path=cache_path,
                 )
-                return "rate_limited", msg[:80]
-            tool_reason = f"tool_error:{msg[:60]}"
+                return "rate_limited", "rate_limited"
+            tool_reason = f"tool_{self._classify_probe_error(exc)}"
 
         latency_ms = int((_time.monotonic() - started) * 1000)
         entry = record_probe_result(
@@ -7671,7 +7683,7 @@ def main(argv=None):
 
     unknown = " ".join(args)
     print(f"Perintah tidak dikenal: {unknown}", file=sys.stderr)
-    print("Penggunaan: cyhoedduss [setup]", file=sys.stderr)
+    print("Penggunaan: cyhoedduss [setup | --new | --help]", file=sys.stderr)
     raise SystemExit(2)
 
 
