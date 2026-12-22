@@ -13,6 +13,7 @@ from collections.abc import Mapping
 
 from .commands import CommandProcessor
 from .config import ConfigManager
+from . import error_log
 from .core import CoreEngine
 from .errors import CyhoeddussError, ProviderError, ProviderHTTPError, ValidationError
 from .models import ProviderRequest
@@ -7829,6 +7830,7 @@ class NexusApplication:
                 self.vault.close()
 
 def main(argv=None):
+    error_log.install_hooks()
     args = sys.argv[1:] if argv is None else list(argv)
     if args == ["--run-due-jobs"]:
         app = NexusApplication()
