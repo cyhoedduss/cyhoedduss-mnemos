@@ -223,7 +223,7 @@ class CoreEngine:
         except ProviderHTTPError as exc:
             if resolved_id == "gemini":
                 raise
-            if resolved_id == "groq" and exc.status_code in (429, 502, 503, 504):
+            if exc.status_code in (429, 502, 503, 504):
                 raise ProviderHTTPError(
                     f"Request to provider '{resolved_id}' failed (HTTP {exc.status_code}).",
                     exc.status_code,

@@ -5461,6 +5461,32 @@ class NexusApplication:
                     candidates.append((prov, active[0]))
         return tuple(candidates)
 
+    def _make_sticky_agent_send(self, initial_provider: str, initial_model: str):
+        from dataclasses import replace as dc_replace
+
+        state = {"provider": initial_provider, "model": initial_model}
+
+        async def _send(req):
+            active_prov = state["provider"]
+            active_model = state["model"]
+            target_req = (
+                req
+                if active_prov == initial_provider
+                else dc_replace(req, model=active_model)
+            )
+            resp = await self._send_with_resilience(active_prov, target_req)
+            resp_prov = getattr(resp, "provider", None)
+            resp_model = getattr(resp, "model", None)
+            if isinstance(resp_prov, str) and resp_prov and resp_prov != state["provider"]:
+                state["provider"] = resp_prov
+                if isinstance(resp_model, str) and resp_model:
+                    state["model"] = resp_model
+            elif isinstance(resp_model, str) and resp_model and active_prov != initial_provider:
+                state["model"] = resp_model
+            return resp
+
+        return _send
+
     async def _send_with_resilience(
         self,
         provider_id,
@@ -5580,7 +5606,15 @@ class NexusApplication:
                         if best_model == getattr(request, "model", None)
                         else dc_replace(request, model=best_model)
                     )
-                    return await self.engine.send(provider_id, req_best)
+                    try:
+                        resp = await self.engine.send(provider_id, req_best)
+                        self._record_passive_model_outcome(provider_id, best_model, response=resp)
+                        return resp
+                    except Exception as exc:
+                        self._record_passive_model_outcome(provider_id, best_model, exc=exc)
+                        last_exc = exc
+                        if not self._is_transient_provider_error(exc):
+                            raise
             if _allow_cross_provider and last_exc is not None and self._is_transient_provider_error(last_exc):
                 for fb_prov, fb_model in self._cross_provider_candidates(provider_id):
                     reason = self._format_transient_reason(last_exc)
@@ -5848,7 +5882,7 @@ class NexusApplication:
         from .agent_loop import AgentLoopRunner
 
         runner = AgentLoopRunner(
-            send_fn=lambda req: self._send_with_resilience(self.selected_provider, req),
+            send_fn=self._make_sticky_agent_send(self.selected_provider, self.selected_model),
             registry=self._build_agent_registry(allow_python_exec=False, user_prompt=prompt_text),
             max_steps=4,
             on_tool_call=lambda name, _args: self.output(
@@ -6164,16 +6198,48 @@ class NexusApplication:
                     self._paint(f"▎ {self.selected_provider}", CYAN)
                 )
                 stream_started = True
+                stream_active = True
+                emitted_any = False
+
+                def on_ui_chunk(chunk):
+                    nonlocal emitted_any
+                    if chunk:
+                        emitted_any = True
+                    ui.write_stream(chunk)
+
                 try:
-                    response = asyncio.run(
-                        self.engine.send_stream(
-                            self.selected_provider,
-                            request,
-                            ui.write_stream,
+                    try:
+                        response = asyncio.run(
+                            self.engine.send_stream(
+                                self.selected_provider,
+                                request,
+                                on_ui_chunk,
+                            )
                         )
-                    )
+                    except Exception as stream_exc:
+                        if emitted_any or not self._is_transient_provider_error(stream_exc):
+                            raise
+                        if stream_active:
+                            ui.finish_stream()
+                            stream_active = False
+                            stream_started = False
+                        reason = self._format_transient_reason(stream_exc)
+                        self.output(
+                            f"↻ Streaming {self.selected_provider} gagal ({reason}), beralih ke retry/fallback..."
+                        )
+                        response = asyncio.run(
+                            self._send_with_resilience(self.selected_provider, request)
+                        )
+                        if response.content:
+                            ui.begin_stream(
+                                self._paint(f"▎ {response.provider}", CYAN)
+                            )
+                            stream_started = True
+                            stream_active = True
+                            ui.write_stream(response.content)
                 finally:
-                    ui.finish_stream()
+                    if stream_active:
+                        ui.finish_stream()
             elif live_stream:
                 width = max(
                     20,
@@ -6187,6 +6253,7 @@ class NexusApplication:
 
                 pending = ""
                 column = 0
+                emitted_any = False
 
                 def write_word(word):
                     nonlocal column
@@ -6209,7 +6276,9 @@ class NexusApplication:
                             column = 0
 
                 def display_chunk(chunk):
-                    nonlocal pending, column
+                    nonlocal pending, column, emitted_any
+                    if chunk:
+                        emitted_any = True
                     pending += chunk
                     while pending:
                         index = next(
@@ -6233,13 +6302,34 @@ class NexusApplication:
                         pending = pending[index + 1:]
                     sys.stdout.flush()
 
-                response = asyncio.run(
-                    self.engine.send_stream(
-                        self.selected_provider,
-                        request,
-                        display_chunk,
+                try:
+                    response = asyncio.run(
+                        self.engine.send_stream(
+                            self.selected_provider,
+                            request,
+                            display_chunk,
+                        )
                     )
-                )
+                except Exception as stream_exc:
+                    if emitted_any or not self._is_transient_provider_error(stream_exc):
+                        raise
+                    reason = self._format_transient_reason(stream_exc)
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+                    stream_started = False
+                    self.output(
+                        f"↻ Streaming {self.selected_provider} gagal ({reason}), beralih ke retry/fallback..."
+                    )
+                    response = asyncio.run(
+                        self._send_with_resilience(self.selected_provider, request)
+                    )
+                    sys.stdout.write(
+                        self._paint(response.provider, CYAN) + " "
+                    )
+                    sys.stdout.flush()
+                    stream_started = True
+                    if response.content:
+                        display_chunk(response.content)
                 write_word(pending)
                 sys.stdout.write("\n")
                 sys.stdout.flush()
@@ -6250,7 +6340,7 @@ class NexusApplication:
                 if not hasattr(self, '_generated_images_buffer'):
                     self._generated_images_buffer = []
                 runner = AgentLoopRunner(
-                    send_fn=lambda req: self._send_with_resilience(self.selected_provider, req),
+                    send_fn=self._make_sticky_agent_send(self.selected_provider, self.selected_model),
                     registry=self._build_agent_registry(
                         sources_out=agent_sources,
                         generated_images_out=self._generated_images_buffer,

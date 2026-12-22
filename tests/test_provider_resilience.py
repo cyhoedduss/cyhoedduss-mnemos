@@ -226,3 +226,163 @@ def test_groq_waits_shortest_cooldown_when_all_models_rate_limited():
     assert resp.model == "openai/gpt-oss-120b"
     assert sleeps == [12.0]
     assert any("menunggu 12.0s" in line for line in logs)
+
+
+def test_core_preserves_transient_http_errors_for_all_providers():
+    from cyhoedduss.core import CoreEngine
+    from cyhoedduss.errors import ProviderHTTPError
+
+    for prov in ("groq", "openrouter", "cloudflare", "zai"):
+        class TransientProvider:
+            provider_id = prov
+
+            async def send(self, request):
+                raise ProviderHTTPError("Sensitive diagnostic", 429, retry_after=7.5)
+
+        engine = CoreEngine()
+        engine.register_provider(TransientProvider())
+
+        with pytest.raises(ProviderHTTPError) as captured:
+            asyncio.run(engine.send(prov, ProviderRequest("Test", "test-model")))
+
+        assert captured.value.status_code == 429
+        assert captured.value.retry_after == 7.5
+        assert "HTTP 429" in str(captured.value)
+        assert "Sensitive diagnostic" not in str(captured.value)
+
+
+def test_core_still_redacts_non_transient_http_errors_for_other_providers():
+    from cyhoedduss.core import CoreEngine
+    from cyhoedduss.errors import ProviderError, ProviderHTTPError
+
+    class AuthFailProvider:
+        provider_id = "openrouter"
+
+        async def send(self, request):
+            raise ProviderHTTPError("Sensitive secret", 403)
+
+    engine = CoreEngine()
+    engine.register_provider(AuthFailProvider())
+
+    with pytest.raises(ProviderError) as captured:
+        asyncio.run(engine.send("openrouter", ProviderRequest("Test", "test-model")))
+
+    assert str(captured.value) == "Request to provider 'openrouter' failed."
+    assert "Sensitive secret" not in str(captured.value)
+
+
+def test_groq_safety_net_failure_falls_back_cross_provider():
+    from cyhoedduss.errors import ProviderHTTPError
+
+    app, logs = _make_stub_app()
+    app.selected_provider = "groq"
+    app.selected_model = "openai/gpt-oss-20b"
+    app.vault = types.SimpleNamespace(
+        is_unlocked=True,
+        get=lambda prov: "fake-key" if prov == "gemini" else None,
+        get_cloudflare_credentials=lambda: None,
+    )
+    app._use_discovery_cache = False
+    clock = [100.0]
+
+    async def fake_sleep(sec):
+        clock[0] += sec
+
+    async def fake_send(provider_id, req):
+        if provider_id == "groq":
+            raise ProviderHTTPError("Groq HTTP 429.", 429, retry_after=5.0)
+        return ProviderResponse(provider=provider_id, model=req.model, content="FROM_GEMINI")
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    resp = asyncio.run(
+        app._send_with_resilience(
+            "groq",
+            ProviderRequest(model="openai/gpt-oss-20b", message="hello"),
+            sleep_fn=fake_sleep,
+            now_fn=lambda: clock[0],
+        )
+    )
+    assert resp.provider == "gemini"
+    assert resp.content == "FROM_GEMINI"
+    assert any("provider cadangan: gemini" in line for line in logs)
+
+
+def test_openrouter_429_falls_back_cross_provider():
+    from cyhoedduss.errors import ProviderHTTPError
+
+    app, logs = _make_stub_app()
+    app.selected_provider = "openrouter"
+    app.selected_model = "openrouter/free"
+    app.vault = types.SimpleNamespace(
+        is_unlocked=True,
+        get=lambda prov: "fake-key" if prov == "gemini" else None,
+        get_cloudflare_credentials=lambda: None,
+    )
+    app._use_discovery_cache = False
+
+    async def fake_sleep(sec):
+        pass
+
+    async def fake_send(provider_id, req):
+        if provider_id == "openrouter":
+            raise ProviderHTTPError(
+                "Request to provider 'openrouter' failed (HTTP 429).",
+                429,
+                retry_after=0.0,
+            )
+        return ProviderResponse(provider=provider_id, model=req.model, content="FROM_GEMINI")
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    resp = asyncio.run(
+        app._send_with_resilience(
+            "openrouter",
+            ProviderRequest(model="openrouter/free", message="hello"),
+            retries=1,
+            sleep_fn=fake_sleep,
+        )
+    )
+    assert resp.provider == "gemini"
+    assert resp.content == "FROM_GEMINI"
+    assert any("provider cadangan: gemini" in line for line in logs)
+
+
+def test_sticky_agent_send_keeps_fallback_provider_within_turn():
+    from cyhoedduss.errors import ProviderHTTPError
+
+    app, _logs = _make_stub_app()
+    app.selected_provider = "groq"
+    app.selected_model = "qwen/qwen3.8-27b"
+    app.vault = types.SimpleNamespace(
+        is_unlocked=True,
+        get=lambda prov: "fake-key" if prov == "gemini" else None,
+        get_cloudflare_credentials=lambda: None,
+    )
+    app._use_discovery_cache = False
+    calls = []
+
+    async def fake_send(provider_id, req):
+        calls.append((provider_id, req.model))
+        if provider_id == "groq":
+            raise ProviderHTTPError("Groq HTTP 429.", 429, retry_after=0.0)
+        return ProviderResponse(
+            provider=provider_id,
+            model=req.model,
+            content="OK_FROM_GEMINI",
+        )
+
+    app.engine = types.SimpleNamespace(send=fake_send)
+    sticky_send = app._make_sticky_agent_send(app.selected_provider, app.selected_model)
+
+    req1 = ProviderRequest(model="qwen/qwen3.8-27b", message="step 1")
+    r1 = asyncio.run(sticky_send(req1))
+    assert r1.provider == "gemini"
+    assert r1.model == "gemini-3.5-flash-lite"
+
+    calls.clear()
+    req2 = ProviderRequest(model="qwen/qwen3.8-27b", message="step 2")
+    r2 = asyncio.run(sticky_send(req2))
+    assert r2.provider == "gemini"
+    assert r2.model == "gemini-3.5-flash-lite"
+    assert calls == [("gemini", "gemini-3.5-flash-lite")]
+    assert app.selected_provider == "groq"
+    assert app.selected_model == "qwen/qwen3.8-27b"
