@@ -13,14 +13,14 @@
 - **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
 - **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
-## Instalasi Cepat di Termux (`v2.8.3`)
+## Instalasi Cepat di Termux (`v2.8.4`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.8.3**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.8.4**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.8.3/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.8.4/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v2.8.3`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v2.8.4`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -67,6 +67,12 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file`, `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage`, `trash_storage_file` ke `.trash/` tanpa hapus permanen, serta `run_storage_python` dengan konfirmasi `ya`).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
+## Pembaruan Utama v2.8.4
+
+- **Resilience & Fallback Lintas Provider (`core.py`, `app.py`):** HTTP sementara (`429`/`502`/`503`/`504`) dan `retry_after` kini diteruskan untuk seluruh provider HTTP (`groq`, `openrouter`, `cloudflare`, `zai`) sambil tetap meredaksi error non-sementara seperti `403`. Jalur *safety-net* Groq setelah menunggu cooldown kini jatuh ke provider cadangan, dan mode chat biasa (`live_stream`) otomatis beralih ke `_send_with_resilience` jika gagal sebelum chunk pertama tampil.
+- **Sticky Agent Fallback (`app.py`):** Dalam satu giliran `AgentLoopRunner` (chat Agent & jadwal), perpindahan ke provider cadangan bertahan untuk langkah-langkah berikutnya tanpa mengubah pilihan permanen user.
+- **Web UI Scroll & Banner Retry (`web_chat/static/`):** Penambahan `overflow-anchor: none` pada `.messages`, pembatalan timer pin saat user scroll manual atau teks jawaban mulai mengalir, serta pembaruan satu banner `↻` *in-place* termasuk untuk pesan yang mengandung `HTTP 429`.
+
 ## Pembaruan Utama v2.8.3
 
 - **UI & Tampilan Lintas Antarmuka:** Badge model berwarna (`[terverifikasi]`, `[utama]`, `[promoted]`, `[chat-only]`, `[baru]`, `[gagal]`) kini tampil di `/status`, `/model list`, Plain UI, dan Web UI; model bawaan terverifikasi tidak lagi ditandai `[baru]`. Plain UI mendukung word-wrap penuh per kata utuh, input gold terang, dan spinner langsung muncul; Curses UI memakai warna gold input senada header, redraw penuh saat resize/pindah aplikasi, dan refresh status kanan atas.
@@ -105,8 +111,8 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 
 ## Status Verifikasi Terbaru (2026-12-22)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v2.8.3` (`pyproject.toml` `2.8.3`, commit `51c068f`, tag `v2.8.3`, di GitHub Releases).
-- **Suite pengujian lengkap:** **931 passed, 3 skipped** (`105.75s`, 3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v2.8.4` (`pyproject.toml` `2.8.4`, commit `7bb66dd`, tag `v2.8.4`, di GitHub Releases).
+- **Suite pengujian lengkap:** **936 passed, 3 skipped** (`113.73s`, 3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.

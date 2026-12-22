@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.8.4] - 2026-12-22
+
+### Fixed
+- **Resilience Lintas Provider (`core.py`):** Meneruskan status HTTP sementara (`429`, `502`, `503`, `504`) beserta `retry_after` untuk semua provider HTTP (`groq`, `openrouter`, `cloudflare`, `zai`) sambil tetap meredaksi detail sensitif pada error non-sementara (mis. `403`).
+- **Groq Safety-Net (`app.py`):** Membungkus percobaan ulang *safety-net* Groq setelah menunggu cooldown dengan `try...except` agar kegagalan sementara langsung lanjut ke fallback lintas provider.
+- **Fallback Mode Streaming (`app.py`):** Jalur `live_stream` kini otomatis beralih ke `_send_with_resilience()` apabila terjadi error sementara sebelum chunk pertama tampil.
+- **Sticky Agent Fallback (`app.py`):** Menambahkan `_make_sticky_agent_send()` agar perpindahan ke provider cadangan dalam satu giliran `AgentLoopRunner` tetap bertahan pada langkah-langkah berikutnya tanpa mengubah `selected_provider`/`selected_model` permanen user.
+- **Web UI Scroll & Banner Retry (`web_chat/static/style.css`, `app.js`):** Menambahkan `overflow-anchor: none` pada `.messages`, membatalkan `activePinTimer` saat user melakukan scroll manual atau teks mulai mengalir, serta menjaga banner `↻` (termasuk `HTTP 429`) tetap satu elemen *in-place*.
+
+### Tests
+- Menambahkan 5 tes regresi di `tests/test_provider_resilience.py` untuk propagasi HTTP sementara lintas provider, redaksi `403`, Groq safety-net fallback, OpenRouter `429` fallback, dan sticky Agent fallback (`936 passed, 3 skipped`).
+
 ## [2.8.3] - 2026-12-22
 
 ### Added
