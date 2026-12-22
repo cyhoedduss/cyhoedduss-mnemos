@@ -1840,7 +1840,7 @@ class NexusApplication:
 
                 for index, model in enumerate(menu_models, 1):
                     label = f"{model} {self._candidate_badge(provider_id, model)}" if model in new_candidate_set else model
-                    self.output(f"{index}. {label} — {statuses[model]}")
+                    self.output(f"{index}. {label} {self._status_dot_badge(statuses[model])}")
 
                 if new_candidates:
                     self.output("P. Probe kandidat baru (chat + tool calling)")
@@ -1952,7 +1952,7 @@ class NexusApplication:
 
                 for index, model in enumerate(menu_models, 1):
                     label = f"{model} {self._candidate_badge(provider_id, model)}" if model in new_candidate_set else model
-                    self.output(f"{index}. {label} — {statuses[model]}")
+                    self.output(f"{index}. {label} {self._status_dot_badge(statuses[model])}")
 
                 if new_candidates:
                     self.output("P. Probe kandidat baru (chat + tool calling)")
@@ -5077,6 +5077,23 @@ class NexusApplication:
         except Exception:
             return curated
 
+    def _status_dot_badge(self, status_text: str) -> str:
+        raw = str(status_text or "").strip()
+        upper = raw.upper()
+        if not getattr(self, "color", False):
+            return raw
+        soft_red = "\033[38;2;220;110;110m"
+        detail = ""
+        if "(" in raw and raw.endswith(")"):
+            detail = " " + raw[raw.index("("):]
+        if upper.startswith("TERSEDIA") or upper.startswith("PROMOTED") or upper.startswith("PREFERRED"):
+            return f"{self._paint('●', MINT)}{detail}"
+        if upper.startswith("BELUM DIUJI") or upper.startswith("UNTESTED"):
+            return f"{self._paint('●', AMBER_GOLD)}{detail}"
+        if upper.startswith("BELUM TERSEDIA") or upper.startswith("RATE LIMIT") or upper.startswith("RATE_LIMITED") or upper.startswith("FAILED"):
+            return f"{self._paint('●', soft_red)}{detail}"
+        return f"{self._paint('●', AMBER_GOLD)}{detail}"
+
     def _baru_badge(self) -> str:
         if getattr(self, "color", False):
             return self._paint("[baru]", AMBER_GOLD)
@@ -7628,27 +7645,34 @@ class NexusApplication:
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
-    if "--run-due-jobs" in args:
+    if args == ["--run-due-jobs"]:
         app = NexusApplication()
         app.run_due_schedules()
         return
 
-    setup = False
-    new_session = False
-    for arg in args:
-        lowered = arg.strip().lower()
-        if lowered in ("setup", "--setup", "menu", "--menu"):
-            setup = True
-        elif lowered in ("--new", "new"):
-            new_session = True
-        elif lowered in ("-h", "--help", "help"):
+    if not args:
+        NexusApplication().run_cli(setup=False, new_session=False)
+        return
+
+    if len(args) == 1:
+        lowered = args[0].strip().lower()
+        if lowered == "setup":
+            NexusApplication().run_cli(setup=True, new_session=False)
+            return
+        if lowered == "--new":
+            NexusApplication().run_cli(setup=False, new_session=True)
+            return
+        if lowered in ("-h", "--help"):
             print("Penggunaan: cyhoedduss [setup | --new | --help]")
             print("  cyhoedduss         Langsung masuk chat (lanjutkan sesi terakhir)")
             print("  cyhoedduss setup   Buka antarmuka pengaturan lengkap")
             print("  cyhoedduss --new   Langsung masuk chat dengan sesi baru")
             return
 
-    NexusApplication().run_cli(setup=setup, new_session=new_session)
+    unknown = " ".join(args)
+    print(f"Perintah tidak dikenal: {unknown}", file=sys.stderr)
+    print("Penggunaan: cyhoedduss [setup]", file=sys.stderr)
+    raise SystemExit(2)
 
 
 if __name__ == "__main__":
