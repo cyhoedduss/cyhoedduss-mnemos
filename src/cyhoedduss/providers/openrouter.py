@@ -183,3 +183,73 @@ class OpenRouterProviderAdapter(CompatibleProviderAdapter):
             payload,
             credential,
         )
+
+
+_OPENROUTER_KEY_INFO_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_OPENROUTER_KEY_INFO_TTL_SECONDS = 60.0
+
+
+def fetch_openrouter_rate_info(
+    api_key: str,
+    *,
+    timeout: float = 6.0,
+    force_refresh: bool = False,
+) -> dict[str, Any] | None:
+    """Ambil info limit/kuota API key resmi dari OpenRouter (GET /api/v1/key)."""
+    import hashlib
+    import time
+    import urllib.request
+
+    key = str(api_key or "").strip()
+    if not key:
+        return None
+
+    cache_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    now = time.monotonic()
+    cached = _OPENROUTER_KEY_INFO_CACHE.get(cache_key)
+    if not force_refresh and cached and (now - cached[0]) < _OPENROUTER_KEY_INFO_TTL_SECONDS:
+        return dict(cached[1])
+
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/v1/key",
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Accept": "application/json",
+            "User-Agent": "CYHOEDDUSS-MNEMOS",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(65536).decode("utf-8", errors="ignore")
+        payload = json.loads(raw)
+    except Exception:
+        return None
+
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    if not isinstance(data, Mapping):
+        return None
+
+    def _safe_num(val: Any) -> float | int | None:
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return None
+        return val
+
+    rl_raw = data.get("rate_limit")
+    rl_info: dict[str, Any] | None = None
+    if isinstance(rl_raw, Mapping):
+        reqs = _safe_num(rl_raw.get("requests"))
+        interval = str(rl_raw.get("interval") or "").strip()
+        if reqs is not None and interval:
+            rl_info = {"requests": int(reqs), "interval": interval}
+
+    result: dict[str, Any] = {
+        "limit": _safe_num(data.get("limit")),
+        "limit_remaining": _safe_num(data.get("limit_remaining")),
+        "usage": _safe_num(data.get("usage")),
+        "usage_daily": _safe_num(data.get("usage_daily")),
+        "is_free_tier": bool(data.get("is_free_tier", False)),
+        "rate_limit": rl_info,
+    }
+    _OPENROUTER_KEY_INFO_CACHE[cache_key] = (now, dict(result))
+    return result

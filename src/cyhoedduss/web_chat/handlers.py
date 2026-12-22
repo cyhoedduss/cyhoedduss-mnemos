@@ -468,6 +468,16 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                 self._post_exit()
                 return
 
+            if path == "/api/stop":
+                ui = getattr(self.server, "conversation_ui", None)
+                if ui is not None:
+                    if hasattr(ui, "stop_activity"):
+                        ui.stop_activity()
+                    if hasattr(ui, "finish_stream"):
+                        ui.finish_stream()
+                self._reply_json(200, {"ok": True, "stopped": True})
+                return
+
             if path == "/api/action":
                 self._post_action()
                 return

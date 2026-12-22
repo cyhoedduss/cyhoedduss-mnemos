@@ -174,6 +174,14 @@ class CursesConversationUI:
     def set_status(self, status):
         with self._lock:
             self.status = str(status)
+            if self.status in ("ONLINE", "OFFLINE"):
+                self._activity_label = ""
+                self._stream_active = False
+            if self.screen is not None and hasattr(self.screen, "touchline"):
+                try:
+                    self.screen.touchline(0, 1)
+                except curses.error:
+                    pass
             self._draw()
 
     def set_vault_status(self, status):
@@ -850,10 +858,13 @@ class CursesConversationUI:
                 curses.update_lines_cols()
             except curses.error:
                 pass
+        self._last_draw_meta = None
         if self.screen is not None:
             try:
                 if hasattr(self.screen, "clearok"):
                     self.screen.clearok(True)
+                if hasattr(self.screen, "redrawwin"):
+                    self.screen.redrawwin()
                 self.screen.clear()
             except curses.error:
                 pass
@@ -1114,17 +1125,16 @@ class CursesConversationUI:
                 bx = max(0, width - 1 - len(badge))
                 self._safe_add(separator_y, bx, badge, width - 1 - bx, curses.A_BOLD | gold_bright_attr)
 
-            prompt_attr = (
-                curses.A_BOLD | gold_bright_attr
+            header_gold_attr = curses.A_BOLD | (
+                gold_bright_attr or gold_warm_attr or self._neutral_attr()
             )
-            neutral_attr = self._neutral_attr()
             for index, line in enumerate(visible_input):
                 y = prompt_top + index
                 self._safe_add(
-                    y, 0, line, width - 1, gold_bright_attr
+                    y, 0, line.ljust(max(0, width - 1)), width - 1, header_gold_attr
                 )
                 if index == 0:
-                    self._safe_add(y, 0, "❯ ", 2, prompt_attr)
+                    self._safe_add(y, 0, "❯ ", 2, header_gold_attr)
 
             self.cursor_pos = max(0, min(self.cursor_pos, len(self.input_buffer)))
             if self.cursor_pos == len(self.input_buffer):
@@ -1507,7 +1517,13 @@ class CursesConversationUI:
                     break
 
                 if line.strip():
-                    on_line(line)
+                    try:
+                        on_line(line)
+                    except KeyboardInterrupt:
+                        self.stop_activity()
+                        if getattr(self, "_stream_active", False):
+                            self.finish_stream()
+                        self.write("[Dihentikan] Proses menjawab dibatalkan.", compact=True)
 
                 self._draw()
 

@@ -53,7 +53,11 @@ class PlainTerminalConversationUI:
         self._activity_thread = None
 
     def set_status(self, status):
-        self.status = str(status)
+        new_status = str(status)
+        changed = new_status != self.status
+        self.status = new_status
+        if changed and new_status in ("ONLINE", "OFFLINE") and getattr(self, "_header_shown", False):
+            self.render_header()
 
     def set_vault_status(self, status):
         self.vault_status = str(status)
@@ -104,12 +108,18 @@ class PlainTerminalConversationUI:
             sys.stdout.write("\r\033[K")
             sys.stdout.flush()
 
-    def begin_activity(self, label="Memikirkan..."):
+    def begin_activity(self, label="Agent berpikir..."):
         if not self.color:
             return
         with self._lock:
-            self._activity_label = str(label or "Memproses...")
+            self._activity_label = str(label or "Agent berpikir...")
             self._activity_frame = 0
+            first_frame = self.SPINNER_FRAMES[0]
+            sys.stdout.write(
+                f"\r\033[K{BOLD}{GOLD}{first_frame} {self._activity_label}{RESET}"
+            )
+            sys.stdout.flush()
+            self._activity_frame = 1
             if self._activity_thread is None or not self._activity_thread.is_alive():
                 stop_ev = threading.Event()
                 self._activity_stop = stop_ev
@@ -126,7 +136,7 @@ class PlainTerminalConversationUI:
                                 self.SPINNER_FRAMES
                             )
                             sys.stdout.write(
-                                f"\r\033[K{MUTED}{frame} {self._activity_label}{RESET}"
+                                f"\r\033[K{BOLD}{GOLD}{frame} {self._activity_label}{RESET}"
                             )
                             sys.stdout.flush()
 
@@ -162,6 +172,7 @@ class PlainTerminalConversationUI:
             sys.stdout.flush()
 
     def render_header(self):
+        self._header_shown = True
         width = self._term_width()
         title = self.title
         status_text = f"● {self.status}"
@@ -240,18 +251,36 @@ class PlainTerminalConversationUI:
             elif val_upper in ("CHECKING", "DIPERLUKAN"):
                 val_styled = f"{BOLD}{GOLD}{val}{RESET}"
             else:
-                val_styled = f"{IVORY}{val}{RESET}"
+                val_styled = f"{IVORY}{self._colorize_badges(val)}{RESET}"
             return f"{lead}{GOLD}{key}{RESET}{MUTED}{sep}{RESET}{val_styled}"
         m_bracket = re.match(r"^(\s*)(\[\d+\])(\s+)(.*)$", plain)
         if m_bracket:
             lead, num, sp, rest = m_bracket.groups()
             rest = rest.replace("[bawaan]", f"{BRONZE}[bawaan]{IVORY}")
+            rest = self._colorize_badges(rest)
             return f"{lead}{BOLD}{GOLD}{num}{RESET}{sp}{IVORY}{rest}{RESET}"
         m_num = re.match(r"^(\s*)(\d+\.)(\s+)(.*)$", plain)
         if m_num:
             lead, num, sp, rest = m_num.groups()
-            return f"{lead}{BOLD}{GOLD}{num}{RESET}{sp}{IVORY}{rest}{RESET}"
-        return f"{IVORY}{plain}{RESET}"
+            return f"{lead}{BOLD}{GOLD}{num}{RESET}{sp}{IVORY}{self._colorize_badges(rest)}{RESET}"
+        return f"{IVORY}{self._colorize_badges(plain)}{RESET}"
+
+    def _colorize_badges(self, text: str) -> str:
+        if not self.color or not text:
+            return text
+        badge_colors = {
+            "[terverifikasi]": f"{BOLD}{SAGE}",
+            "[utama]": f"{BOLD}{SAGE}",
+            "[promoted]": f"{BOLD}{SAGE}",
+            "[baru]": f"{BOLD}{GOLD}",
+            "[chat-only]": f"{BOLD}{BRONZE}",
+            "[gagal]": f"{BOLD}{RED}",
+        }
+        out = text
+        for token, color in badge_colors.items():
+            if token in out:
+                out = out.replace(token, f"{color}{token}{RESET}{IVORY}")
+        return out
 
     @staticmethod
     def _wrap_hanging_plain(plain: str, width: int) -> list[str]:
@@ -286,7 +315,12 @@ class PlainTerminalConversationUI:
                     break_long_words=True,
                     break_on_hyphens=False,
                 ) or [plain]
-        return [plain]
+        return textwrap.wrap(
+            plain,
+            width=max(20, width),
+            break_long_words=False,
+            break_on_hyphens=False,
+        ) or [plain]
 
     def write(self, value="", compact=False):
         if value is None:
@@ -294,8 +328,8 @@ class PlainTerminalConversationUI:
         raw = str(value)
         if not raw:
             return
+        self.stop_activity()
         with self._lock:
-            self._clear_spinner_line()
             parts = raw.split("\n")
             term_w = max(32, shutil.get_terminal_size(fallback=(64, 24)).columns - 1)
             for idx, part in enumerate(parts):
@@ -526,6 +560,24 @@ class PlainTerminalConversationUI:
         """Stream completed text line-by-line (105ms) with pure forward-append styling."""
         del delay_sec
         raw = str(text or "")
+        if raw:
+            term_w = max(24, shutil.get_terminal_size(fallback=(64, 24)).columns - 1)
+            wrapped_lines = []
+            for ln in raw.split("\n"):
+                stripped = ln.strip()
+                if not ln or stripped.startswith(("```", "http://", "https://")):
+                    wrapped_lines.append(ln)
+                else:
+                    wrapped_lines.extend(
+                        textwrap.wrap(
+                            ln,
+                            width=term_w,
+                            break_long_words=False,
+                            break_on_hyphens=False,
+                            replace_whitespace=False,
+                        ) or [ln]
+                    )
+            raw = "\n".join(wrapped_lines)
         self.begin_stream(prefix)
         try:
             if raw:
@@ -615,7 +667,7 @@ class PlainTerminalConversationUI:
             readline.set_completer_delims(previous_delimiters)
 
     def run(self, on_line, should_continue=lambda: True):
-        prompt = f"\001{BOLD}{GOLD}\002❯ \001{RESET}\002" if self.color else "❯ "
+        prompt = f"\001{BOLD}{GOLD}\002❯ " if self.color else "❯ "
 
         try:
             while should_continue():
@@ -625,6 +677,10 @@ class PlainTerminalConversationUI:
                     line = self._input_with_completion(prompt)
                 except (EOFError, KeyboardInterrupt):
                     break
+                finally:
+                    if self.color:
+                        sys.stdout.write(RESET)
+                        sys.stdout.flush()
                 stripped = line.strip().lower()
 
                 if stripped in ("/back", "/menu"):
@@ -638,6 +694,10 @@ class PlainTerminalConversationUI:
                     continue
 
                 if line.strip():
-                    on_line(line)
+                    try:
+                        on_line(line)
+                    except KeyboardInterrupt:
+                        self.stop_activity()
+                        self.write("[Dihentikan] Proses menjawab dibatalkan.", compact=True)
         finally:
             self.stop_activity()

@@ -7,6 +7,8 @@
     const form = document.getElementById("message-form");
     const input = document.getElementById("message-input");
     const sendButton = document.getElementById("send-button");
+    const stopButton = document.getElementById("stop-button");
+    let currentAbortController = null;
     const backButton = document.getElementById("back-button");
     const fullscreenButton = document.getElementById("fullscreen-button");
     const suggestions = document.getElementById("suggestions");
@@ -149,7 +151,37 @@
     function updateThinking() {
         if (!thinkingIndicator) return;
         const show = busy && !ending && !activeStream;
-        thinkingIndicator.hidden = !show;
+        if (show) {
+            ensureTurnSpacerAtEnd();
+            if (thinkingIndicator.nextSibling !== turnSpacer) {
+                messages.insertBefore(thinkingIndicator, turnSpacer);
+            }
+            thinkingIndicator.hidden = false;
+            updateTurnBottomSpace();
+        } else {
+            thinkingIndicator.hidden = true;
+            updateTurnBottomSpace();
+        }
+    }
+
+    function appendStatusBanner(text, isError = false) {
+        if (!text) return;
+        removeWelcome();
+        const banner = document.createElement("div");
+        banner.className = "status-banner" + (isError ? " is-error" : "");
+        banner.textContent = text.trim();
+        insertBeforeSpacer(banner);
+        updateTurnBottomSpace();
+        scrollToBottom(false);
+    }
+
+    function finalizeActiveToolChips() {
+        messages.querySelectorAll(".tool-chip.tool-chip-active").forEach((el) => {
+            el.className = "tool-chip";
+        });
+        messages.querySelectorAll(".status-banner.is-retry-live").forEach((el) => {
+            el.classList.remove("is-retry-live");
+        });
     }
 
     function isNearBottom() {
@@ -169,6 +201,25 @@
         if (!scrollBottomButton) return;
         scrollBottomButton.hidden = isNearBottom();
     });
+
+    if (stopButton) {
+        stopButton.addEventListener("click", async () => {
+            if (!busy) return;
+            stopButton.disabled = true;
+            if (currentAbortController) {
+                currentAbortController.abort();
+            }
+            try {
+                await fetch(endpoint("/api/stop"), {
+                    method: "POST",
+                    credentials: "same-origin",
+                    cache: "no-store"
+                });
+            } catch (_) {}
+            finalizeActiveToolChips();
+            finishStream();
+        });
+    }
 
     if (scrollBottomButton) {
         scrollBottomButton.addEventListener("click", () => {
@@ -462,6 +513,11 @@
         }
     }
 
+    function insertBeforeSpacer(el) {
+        ensureTurnSpacerAtEnd();
+        messages.insertBefore(el, turnSpacer);
+    }
+
     function updateTurnBottomSpace(assistantEl = null) {
         if (assistantEl) {
             lastAssistantEl = assistantEl;
@@ -473,10 +529,14 @@
         }
         ensureTurnSpacerAtEnd();
         const viewH = messages.clientHeight;
-        const activeAssistant = assistantEl || (lastAssistantEl && messages.contains(lastAssistantEl) ? lastAssistantEl : null);
-        const usedH = lastUserEl.offsetHeight + (activeAssistant ? activeAssistant.offsetHeight + 12 : 0) + 32;
+        const userTop = lastUserEl.offsetTop;
+        const spacerTop = turnSpacer.offsetTop;
+        const usedH = Math.max(lastUserEl.offsetHeight, spacerTop - userTop) + 24;
         const needed = Math.max(0, Math.floor(viewH - usedH));
-        turnSpacer.style.height = `${needed}px`;
+        const prev = parseInt(turnSpacer.style.height || "0", 10) || 0;
+        if (Math.abs(needed - prev) >= 8) {
+            turnSpacer.style.height = `${needed}px`;
+        }
     }
     syncTurnSpace = () => updateTurnBottomSpace();
 
@@ -492,7 +552,7 @@
         const el = document.createElement("div");
         el.className = "user-message";
         el.textContent = text;
-        messages.appendChild(el);
+        insertBeforeSpacer(el);
         lastUserEl = el;
         lastAssistantEl = null;
         if (activePinTimer) {
@@ -557,23 +617,70 @@
             card.appendChild(actions);
         }
 
-        messages.appendChild(card);
-        scrollToBottom(false);
+        insertBeforeSpacer(card);
+        updateTurnBottomSpace(card);
         return { card, body, rawText: text || "", compact };
     }
 
     function appendAssistant(text, compact = false) {
         if (!text) return;
 
-        if (text.trimStart().startsWith("⚙ ")) {
+        const trimmedStart = text.trimStart();
+        if (trimmedStart.startsWith("⚙ ")) {
             removeWelcome();
             const chip = document.createElement("div");
-            chip.className = "tool-chip";
-            chip.textContent = text.trim();
-            messages.appendChild(chip);
-            scrollToBottom(false);
+            chip.className = "tool-chip tool-chip-active";
+            const gear = document.createElement("span");
+            gear.className = "tool-gear";
+            gear.textContent = "⚙";
+            const label = document.createElement("span");
+            label.textContent = trimmedStart.slice(2).trim();
+            chip.appendChild(gear);
+            chip.appendChild(label);
+            ensureTurnSpacerAtEnd();
+            if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
+                messages.insertBefore(chip, thinkingIndicator);
+            } else {
+                messages.insertBefore(chip, turnSpacer);
+            }
+            updateTurnBottomSpace();
             return;
         }
+
+        if (trimmedStart.startsWith("↻ ") ||
+            /^\[(?:Retry|Fallback|Dihentikan|Error|Rate Limit)/i.test(trimmedStart) ||
+            /^(?:Mencoba model|Beralih ke model|Rate limit|Gagal menghubungi|HTTP\s*(?:429|500|502|503|504)|Error\b|503\b)/i.test(trimmedStart) ||
+            /\b(?:503|service unavailable|unavailable|overloaded)\b/i.test(trimmedStart)) {
+            const isErr = /error|gagal|rate limit|429|500|502|503|504|unavailable|overloaded|timeout|dihentikan/i.test(trimmedStart);
+            const isSwitch = trimmedStart.startsWith("↻ ") || /melanjutkan dengan|beralih ke|mencoba ulang dengan/i.test(trimmedStart);
+            if (isSwitch && !isErr) {
+                const existing = messages.querySelector(".status-banner.is-retry-live");
+                ensureTurnSpacerAtEnd();
+                if (existing) {
+                    existing.textContent = text.trim();
+                    if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
+                        messages.insertBefore(existing, thinkingIndicator);
+                    }
+                    updateTurnBottomSpace();
+                    return;
+                }
+                removeWelcome();
+                const banner = document.createElement("div");
+                banner.className = "status-banner is-retry-live";
+                banner.textContent = text.trim();
+                if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
+                    messages.insertBefore(banner, thinkingIndicator);
+                } else {
+                    messages.insertBefore(banner, turnSpacer);
+                }
+                updateTurnBottomSpace();
+                return;
+            }
+            appendStatusBanner(text, isErr);
+            return;
+        }
+
+        finalizeActiveToolChips();
 
         if (activeStream) {
             activeStream.rawText += text;
@@ -581,7 +688,46 @@
             return;
         }
 
-        createAssistantCard(text, compact, false, true);
+        const created = createAssistantCard(text, compact, false, true);
+        if (created && created.body) highlightModelBadges(created.body);
+    }
+
+    function highlightModelBadges(rootEl) {
+        if (!rootEl || typeof rootEl.nodeType !== "number") return;
+        const badgeClassMap = {
+            "[terverifikasi]": "badge-ok",
+            "[utama]": "badge-ok",
+            "[promoted]": "badge-ok",
+            "[baru]": "badge-new",
+            "[chat-only]": "badge-chat",
+            "[gagal]": "badge-fail",
+        };
+        const badgeRegex = /(\[(?:terverifikasi|utama|promoted|baru|chat-only|gagal)\])/g;
+        const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeValue && badgeRegex.test(node.nodeValue)) {
+                nodes.push(node);
+            }
+            badgeRegex.lastIndex = 0;
+        }
+        nodes.forEach((node) => {
+            const frag = document.createDocumentFragment();
+            const parts = node.nodeValue.split(badgeRegex);
+            parts.forEach((part) => {
+                const cls = badgeClassMap[part];
+                if (cls) {
+                    const span = document.createElement("span");
+                    span.className = "model-badge " + cls;
+                    span.textContent = part;
+                    frag.appendChild(span);
+                } else if (part) {
+                    frag.appendChild(document.createTextNode(part));
+                }
+            });
+            node.replaceWith(frag);
+        });
     }
 
     function applyCascadeWave(container) {
@@ -704,7 +850,7 @@
                     appendLiveMarkdownLine(stream.body, lineText);
                 }
                 stream.flushedLiveLines = true;
-                updateTurnBottomSpace(stream.card);
+                scrollToBottom(false);
 
             }
             if (target.indexOf("\n", stream.shownLen) !== -1) {
@@ -746,6 +892,10 @@
 
     function clearMessagesView() {
         finishStream(true);
+        if (thinkingIndicator && thinkingIndicator.parentElement === messages && chatPanelContainer) {
+            thinkingIndicator.hidden = true;
+            chatPanelContainer.appendChild(thinkingIndicator);
+        }
         lastUserEl = null;
         lastAssistantEl = null;
         messages.style.paddingBottom = "";
@@ -767,7 +917,18 @@
                 );
                 break;
 
+            case "activity_start":
+            case "activity_update":
+                updateThinking();
+                break;
+
+            case "activity_end":
+                finalizeActiveToolChips();
+                updateThinking();
+                break;
+
             case "stream_start":
+                finalizeActiveToolChips();
                 finishStream();
                 startStream(typeof event.text === "string" ? event.text : "");
                 break;
@@ -1242,6 +1403,11 @@
         busy = value;
         input.disabled = value || ending;
         sendButton.disabled = value || ending;
+        sendButton.hidden = Boolean(value && !ending);
+        if (stopButton) {
+            stopButton.hidden = !(value && !ending);
+            stopButton.disabled = false;
+        }
         backButton.disabled = value || ending;
         if (value) hideSuggestions();
         updateThinking();
@@ -1256,13 +1422,15 @@
         resizeInput();
         setBusy(true);
 
+        currentAbortController = new AbortController();
         try {
             const response = await fetch(endpoint("/api/message"), {
                 method: "POST",
                 credentials: "same-origin",
                 cache: "no-store",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ message })
+                body: JSON.stringify({ message }),
+                signal: currentAbortController.signal
             });
 
             if (!response.ok) {
@@ -1282,10 +1450,16 @@
             } else {
                 loadState();
             }
-        } catch (_) {
-            appendAssistant("Koneksi ke server percakapan terputus.", true);
-            setStatus("Koneksi terputus");
+        } catch (err) {
+            if (err && err.name === "AbortError") {
+                appendStatusBanner("[Dihentikan] Proses menjawab dibatalkan.", true);
+            } else {
+                appendStatusBanner("Koneksi ke server percakapan terputus.", true);
+                setStatus("Koneksi terputus");
+            }
         } finally {
+            currentAbortController = null;
+            finalizeActiveToolChips();
             setBusy(false);
         }
     }

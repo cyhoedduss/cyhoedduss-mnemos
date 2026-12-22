@@ -191,6 +191,27 @@ class WebChatConversationUI:
                 "text": " · ".join(parts),
             })
 
+    def begin_activity(self, label="Agent berpikir..."):
+        with self._lock:
+            self._publish_locked({
+                "type": "activity_start",
+                "text": self._clean(label or "Agent berpikir..."),
+            })
+
+    def update_activity(self, label):
+        with self._lock:
+            self._publish_locked({
+                "type": "activity_update",
+                "text": self._clean(label or ""),
+            })
+
+    def stop_activity(self):
+        with self._lock:
+            self._publish_locked({
+                "type": "activity_end",
+                "text": "",
+            })
+
     def clear_messages(self):
         with self._lock:
             self._streaming = False

@@ -1584,24 +1584,31 @@ class NexusApplication:
             self._pause_menu_result()
 
     def _menu_provider(self):
-        self._refresh_menu_screen()
-        providers = self.engine.list_providers()
-        self.output("Pilih provider:")
-        for index, provider in enumerate(providers, 1):
-            self.output(f"{index}. {provider}")
-        self.output("0. Kembali")
-        choice = self.input_fn("Provider > ").strip()
-        if choice == "0":
-            return
-        if not choice.isdigit() or not 1 <= int(choice) <= len(providers):
-            raise ValidationError("Nomor provider tidak valid.")
-        self._refresh_menu_screen()
-        self._select_provider(providers[int(choice) - 1])
+        while self.running:
+            self._refresh_menu_screen()
+            providers = self.engine.list_providers()
+            self.output("Pilih provider:")
+            for index, provider in enumerate(providers, 1):
+                self.output(f"{index}. {provider}")
+            self.output("0. Kembali")
+            try:
+                choice = self.input_fn("Provider > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                return
+            if choice == "0":
+                return
+            if not choice.isdigit() or not 1 <= int(choice) <= len(providers):
+                raise ValidationError("Nomor provider tidak valid.")
+            self._refresh_menu_screen()
+            self._select_provider(providers[int(choice) - 1])
 
-        if self.selected_provider == "aihorde":
-            self._menu_aihorde()
-        else:
-            self._menu_model()
+            result = (
+                self._menu_aihorde()
+                if self.selected_provider == "aihorde"
+                else self._menu_model()
+            )
+            if result != "back":
+                return
 
     def _menu_aihorde(self):
         while self.running:
@@ -1641,7 +1648,7 @@ class NexusApplication:
                 return
 
             if choice == "0":
-                return
+                return "back"
             elif choice == "4":
                 self._menu_model()
                 continue
@@ -1792,7 +1799,7 @@ class NexusApplication:
                 choice = self.input_fn("Model > ").strip()
 
                 if choice == "0":
-                    return
+                    return "back"
                 if choice == "1":
                     self._select_model("gpt-5")
                     self._pause_menu_result()
@@ -1849,7 +1856,7 @@ class NexusApplication:
                 choice = self.input_fn("Model > ").strip()
 
                 if choice == "0":
-                    return
+                    return "back"
 
                 if choice.lower() == "p" and new_candidates:
                     target = None
@@ -1961,7 +1968,7 @@ class NexusApplication:
                 choice = self.input_fn("Model > ").strip()
 
                 if choice == "0":
-                    return
+                    return "back"
 
                 if choice.lower() == "p" and new_candidates:
                     target = None
@@ -2033,7 +2040,7 @@ class NexusApplication:
             self.output("0. Kembali")
             choice = self.input_fn("Model > ").strip()
             if choice == "0":
-                return
+                return "back"
             if choice.isdigit() and 1 <= int(choice) <= len(models):
                 choice = models[int(choice) - 1]
             self._refresh_menu_screen()
@@ -2046,7 +2053,9 @@ class NexusApplication:
             "Katalog model belum diverifikasi oleh NEXUS."
         )
         model = self.input_fn("ID model (0 untuk kembali) > ").strip()
-        if model and model != "0":
+        if model == "0":
+            return "back"
+        if model:
             self._refresh_menu_screen()
             self._select_model(model)
             self._pause_menu_result()
@@ -2355,6 +2364,7 @@ class NexusApplication:
                     self._provider_memory_command("off")
                 elif choice == "4":
                     self._menu_memory_management()
+                    continue
                 elif choice == "5":
                     self._memory_backup()
                 elif choice == "6":
@@ -4267,15 +4277,26 @@ class NexusApplication:
         self.output("Status MNEMOS:")
         self.output(f"  Koneksi            : {self._connection_label()}")
         self.output(f"  Detail koneksi     : {self.connection_detail}")
+        _badge_providers = ("gemini", "openrouter", "groq", "zai", "cloudflare")
         if self.connection_status == "ONLINE":
             self.output(f"  Provider aktif     : {self.connected_provider}")
-            self.output(f"  Model aktif        : {self.connected_model}")
+            active_badge = (
+                f" {self._candidate_badge(self.connected_provider, self.connected_model)}"
+                if self.connected_provider in _badge_providers and self.connected_model
+                else ""
+            )
+            self.output(f"  Model aktif        : {self.connected_model}{active_badge}")
         self.output(f"  Provider terdaftar : {', '.join(providers) or 'Tidak ada'}")
         self.output(
             f"  Provider dipilih   : {self.selected_provider or 'Belum dipilih'}"
         )
+        selected_badge = (
+            f" {self._candidate_badge(self.selected_provider, self.selected_model)}"
+            if self.selected_provider in _badge_providers and self.selected_model
+            else ""
+        )
         self.output(
-            f"  Model dipilih      : {self.selected_model or 'Belum dipilih'}"
+            f"  Model dipilih      : {(self.selected_model or 'Belum dipilih')}{selected_badge}"
         )
         self.output(
             f"  Antarmuka          : {self._conversation_ui_label()}"
@@ -4317,6 +4338,34 @@ class NexusApplication:
                     "  Mode autentikasi  : "
                     + ("API key" if auth_mode == "api_key" else "Anonim")
                 )
+            elif self.selected_provider == "openrouter" and vault_unlocked:
+                try:
+                    from .providers.openrouter import fetch_openrouter_rate_info
+
+                    or_key = self.vault.get("openrouter")
+                    info = fetch_openrouter_rate_info(or_key) if or_key else None
+                    if isinstance(info, dict):
+                        rem = info.get("limit_remaining")
+                        lim = info.get("limit")
+                        daily = info.get("usage_daily")
+                        rl = info.get("rate_limit")
+                        tier = "Free tier" if info.get("is_free_tier") else "Paid tier"
+                        if rem is not None and lim is not None:
+                            self.output(
+                                f"  Limit OpenRouter   : sisa {rem:g} / {lim:g} ({tier})"
+                            )
+                        elif daily is not None:
+                            self.output(
+                                f"  Pemakaian Harian   : {daily:g} ({tier})"
+                            )
+                        else:
+                            self.output(f"  Tier OpenRouter    : {tier}")
+                        if isinstance(rl, dict) and rl.get("requests") and rl.get("interval"):
+                            self.output(
+                                f"  Rate Limit OR      : {rl['requests']} req / {rl['interval']}"
+                            )
+                except Exception:
+                    pass
             self.output(
                 "  Autentikasi        : "
                 + ("Diperlukan" if needs_key else "Tidak diperlukan")
@@ -4565,8 +4614,16 @@ class NexusApplication:
             if self.selected_provider == "zai"
             else f"Model {self.selected_provider.upper()} terverifikasi:"
         )
+        show_badges = self.selected_provider in (
+            "gemini", "openrouter", "groq", "zai", "cloudflare"
+        )
         for model_id in models:
-            self.output(f"  {model_id}")
+            badge = (
+                f" {self._candidate_badge(self.selected_provider, model_id)}"
+                if show_badges
+                else ""
+            )
+            self.output(f"  {model_id}{badge}")
 
             if self.selected_provider == "aihorde":
                 info = self.aihorde_model_metadata.get(model_id, {})
@@ -5111,6 +5168,17 @@ class NexusApplication:
         except Exception:
             entry = None
         if not entry:
+            _verified_map = {
+                "gemini": self.VERIFIED_GEMINI_MODELS,
+                "groq": self.VERIFIED_GROQ_MODELS,
+                "openrouter": self.VERIFIED_OPENROUTER_MODELS,
+                "zai": self.VERIFIED_ZAI_MODELS,
+                "cloudflare": self.VERIFIED_CLOUDFLARE_MODELS,
+            }
+            if model_id in _verified_map.get(str(provider_id or "").lower(), ()):
+                if getattr(self, "color", False):
+                    return self._paint("[terverifikasi]", MINT)
+                return "[terverifikasi]"
             return self._baru_badge()
         status = str(entry.get("status") or "")
         mapping = {
@@ -6203,7 +6271,7 @@ class NexusApplication:
                     },
                 )
                 if ui is not None and hasattr(ui, "begin_activity"):
-                    ui.begin_activity("Agent berpikir...")
+                    ui.begin_activity("Agent berpikir... (Ctrl+C: stop)")
                 try:
                     response = asyncio.run(runner.run(request))
                 finally:
@@ -6219,7 +6287,7 @@ class NexusApplication:
                     client_search_sources = tuple(deduped)
             else:
                 if ui is not None and hasattr(ui, "begin_activity"):
-                    ui.begin_activity("Menunggu respons...")
+                    ui.begin_activity("Menunggu respons... (Ctrl+C: stop)")
                 try:
                     response = asyncio.run(
                         self._send_with_resilience(self.selected_provider, request)
@@ -6227,6 +6295,20 @@ class NexusApplication:
                 finally:
                     if ui is not None and hasattr(ui, "stop_activity"):
                         ui.stop_activity()
+        except KeyboardInterrupt:
+            if stream_started:
+                if ui is not None:
+                    ui.finish_stream()
+                else:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+            if ui is not None and hasattr(ui, "stop_activity"):
+                ui.stop_activity()
+            if created_session:
+                self.session_manager.delete(session_id)
+            self.connection_detail = "Proses dihentikan oleh pengguna"
+            self.output("[Dihentikan] Proses menjawab provider dibatalkan.")
+            return
         except Exception:
             if stream_started:
                 if ui is not None:
@@ -6373,6 +6455,7 @@ class NexusApplication:
                 self.output(f"Sumber{eng_suffix}:")
                 for index, (title, uri) in enumerate(sources, 1):
                     self.output(f"  {index}. {title} — {uri}")
+        self._render_connection_status()
         if history_warning:
             self.output(history_warning)
         if smart_memory_warning:
