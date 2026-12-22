@@ -502,6 +502,16 @@
     let lastUserEl = null;
     let lastAssistantEl = null;
     let activePinTimer = null;
+    let userInterruptedPin = false;
+    function cancelActivePin() {
+        userInterruptedPin = true;
+        if (activePinTimer) {
+            window.clearTimeout(activePinTimer);
+            activePinTimer = null;
+        }
+    }
+    messages.addEventListener("touchstart", cancelActivePin, { passive: true });
+    messages.addEventListener("wheel", cancelActivePin, { passive: true });
     const turnSpacer = document.createElement("div");
     turnSpacer.id = "turn-spacer";
     turnSpacer.setAttribute("aria-hidden", "true");
@@ -555,17 +565,20 @@
         insertBeforeSpacer(el);
         lastUserEl = el;
         lastAssistantEl = null;
+        userInterruptedPin = false;
         if (activePinTimer) {
             window.clearTimeout(activePinTimer);
             activePinTimer = null;
         }
         window.requestAnimationFrame(() => {
+            if (userInterruptedPin) return;
             try {
                 pinUserBubbleToTop(el, activeStream ? activeStream.card : null);
             } catch (_) {}
         });
         activePinTimer = window.setTimeout(() => {
             activePinTimer = null;
+            if (userInterruptedPin || (activeStream && activeStream.flushedLiveLines)) return;
             try {
                 pinUserBubbleToTop(el, activeStream ? activeStream.card : null);
             } catch (_) {}
@@ -653,10 +666,11 @@
             /\b(?:503|service unavailable|unavailable|overloaded)\b/i.test(trimmedStart)) {
             const isErr = /error|gagal|rate limit|429|500|502|503|504|unavailable|overloaded|timeout|dihentikan/i.test(trimmedStart);
             const isSwitch = trimmedStart.startsWith("↻ ") || /melanjutkan dengan|beralih ke|mencoba ulang dengan/i.test(trimmedStart);
-            if (isSwitch && !isErr) {
+            if (isSwitch) {
                 const existing = messages.querySelector(".status-banner.is-retry-live");
                 ensureTurnSpacerAtEnd();
                 if (existing) {
+                    existing.className = "status-banner is-retry-live" + (isErr ? " is-error" : "");
                     existing.textContent = text.trim();
                     if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
                         messages.insertBefore(existing, thinkingIndicator);
@@ -666,7 +680,7 @@
                 }
                 removeWelcome();
                 const banner = document.createElement("div");
-                banner.className = "status-banner is-retry-live";
+                banner.className = "status-banner is-retry-live" + (isErr ? " is-error" : "");
                 banner.textContent = text.trim();
                 if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
                     messages.insertBefore(banner, thinkingIndicator);
