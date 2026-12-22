@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.8.1] - 2026-12-22
+
+### Fixed
+- **Strict CLI Validation & Compact Status Dots (`77211ac`):** Menolak argumen CLI tak dikenal/typo (mis. `cyhoedduss setip`) dengan exit code `2` tanpa membuka aplikasi, serta meringkas label status model di menu menjadi simbol `●` berwarna (`MINT` tersedia, merah tidak tersedia/limit, `AMBER_GOLD` belum diuji).
+- **OpenRouter Alias Filtering:** Menyaring ID alias internal berawalan `~` (mis. `~z-ai/glm-latest:free`, `~recursive/flint-latest:free`) di `model_discovery.py` agar tidak muncul sebagai kandidat yang pasti gagal validasi.
+- **Real-Time Web Search Guidance & `search_storage` Cap:** Menambahkan arahan di `native_hint` `agent_loop.py` agar pertanyaan dinamis/terkini memprioritaskan `web_search` / `read_url`, serta membatasi `search_storage` maksimal 2x per giliran (`[STORAGE_SEARCH_LIMIT]`).
+
 ## [2.8.0] - 2026-12-22
 
 ### Added

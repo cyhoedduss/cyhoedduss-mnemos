@@ -43,6 +43,8 @@ def test_get_cached_new_candidates_filters_verified_and_missing(tmp_path):
                     {"id": "openrouter/free"},
                     {"id": "vendor/brand-new-model:free"},
                     {"id": "vendor/paid-model"},
+                    {"id": "~z-ai/glm-latest:free"},
+                    {"id": "~recursive/flint-latest:free"},
                 ],
             }
         },

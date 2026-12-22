@@ -475,9 +475,12 @@ class AgentLoopRunner:
         last_call_sig = None
         repeat_count = 0
         seen_calls: dict[str, int] = {}
+        storage_search_count = 0
         native_hint = (
             "[CYHOEDDUSS AGENT]\n"
             "Gunakan tool yang tersedia melalui function calling bila diperlukan untuk menjawab akurat. "
+            "Untuk informasi dinamis/terkini (cuaca, berita, harga, jadwal, hari ini atau beberapa hari ke depan), "
+            "prioritaskan web_search atau read_url lebih dulu sebelum mengandalkan file lama di storage. "
             "Jangan menulis JSON tool_call, tag <tool_call>, atau menyalin blok [TOOL_CALL: ...] / [TOOL_RESULT ...] secara manual sebagai teks."
         )
         system_native = self._append_system(request.system_instruction, native_hint)
@@ -618,7 +621,14 @@ class AgentLoopRunner:
                             f"[LOOP_BREAKER] Tool '{tool_name}' dipanggil berulang dengan argumen identik. "
                             "Gunakan hasil sebelumnya untuk melanjutkan langkah lain atau berikan jawaban final."
                         )
+                    elif tool_name == "search_storage" and storage_search_count >= 2:
+                        tool_output = (
+                            "[STORAGE_SEARCH_LIMIT] Batas search_storage (2x) pada giliran ini tercapai. "
+                            "Gunakan hasil yang sudah terkumpul, web_search untuk data terbaru, atau berikan jawaban final."
+                        )
                     else:
+                        if tool_name == "search_storage":
+                            storage_search_count += 1
                         if self.on_tool_call is not None:
                             try:
                                 self.on_tool_call(tool_name, arguments)

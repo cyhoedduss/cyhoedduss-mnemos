@@ -116,6 +116,8 @@ def is_compatible_model(
     low = mid.lower()
 
     if prov == "openrouter":
+        if mid.startswith("~"):
+            return False
         if low != "openrouter/free" and not low.endswith(":free"):
             return False
 
