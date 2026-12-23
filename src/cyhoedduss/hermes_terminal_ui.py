@@ -193,8 +193,9 @@ class HermesTerminalUI:
         self._stream_has_output = False
         self._stream_buffer = ""
         self._stream_para_buf: list[str] = []
-        self._stream_line_delay = 0.025
-        self._stream_para_delay = 0.055
+        self._stream_line_delay = 0.0
+        self._stream_para_delay = 0.0
+        self._stream_prev_blank = True
         self._header_printed = False
 
         self._app: Application | None = None
@@ -304,11 +305,12 @@ class HermesTerminalUI:
     # Thread-safe coalescing scrollback emitter (reduces prompt flicker)
     # ------------------------------------------------------------------
     def _write_scrollback_now(self, text: str) -> None:
-        """Print ANSI text through prompt_toolkit's patch_stdout proxy.
+        """Print ANSI text using Hermes Agent's exact ``_cprint`` pattern.
 
-        Avoids wrapping every streamed line in ``run_in_terminal()``, which
-        tears down and redraws the entire bottom chrome on every call and
-        makes the Termux screen visibly shake/vibrate during streaming.
+        Routes cross-thread emissions through ``run_in_terminal`` via
+        ``loop.call_soon_threadsafe`` + ``asyncio.ensure_future`` (fire-and-forget)
+        so lines print cleanly above the prompt without racing redraws or
+        waiting on ``patch_stdout``'s 200ms ``StdoutProxy`` buffer.
         """
         app = self._app
         if app is None or not getattr(app, "is_running", False):
@@ -318,12 +320,46 @@ class HermesTerminalUI:
             except Exception:
                 pass
             return
+
+        loop = getattr(app, "loop", None)
+        if loop is None:
+            try:
+                print_formatted_text(ANSI(text))
+            except Exception:
+                try:
+                    self.out.write(text + "\n")
+                    self.out.flush()
+                except Exception:
+                    pass
+            return
+
         try:
-            print_formatted_text(ANSI(text))
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        except Exception:
+            current_loop = None
+
+        if current_loop is loop and loop.is_running():
+            try:
+                print_formatted_text(ANSI(text))
+            except Exception:
+                pass
+            return
+
+        def _schedule() -> None:
+            try:
+                coro = run_in_terminal(lambda: print_formatted_text(ANSI(text)))
+                if coro is not None and (inspect.isawaitable(coro) or inspect.iscoroutine(coro)):
+                    asyncio.ensure_future(coro)
+            except Exception:
+                pass
+
+        try:
+            loop.call_soon_threadsafe(_schedule)
         except Exception:
             try:
-                self.out.write(text + "\n")
-                self.out.flush()
+                print_formatted_text(ANSI(text))
             except Exception:
                 pass
 
@@ -480,16 +516,6 @@ class HermesTerminalUI:
 
     def render_header(self) -> None:
         with self._lock:
-            w = self._box_width()
-            status_text = f"● {self.status}"
-            gap = max(1, w - len(self.title) - len(status_text))
-            s_col = (
-                _EMERALD
-                if self.status.upper() == "ONLINE"
-                else _GOLD
-                if self.status.upper() == "CHECKING"
-                else _ERROR
-            )
             v_col = _EMERALD if self.vault_status.upper() == "TERBUKA" else _ERROR
             m_col = _EMERALD if self.memory_status.upper() == "ON" else _ERROR
             a_col = _EMERALD if self.agent_status.upper() == "ON" else _ERROR
@@ -504,7 +530,7 @@ class HermesTerminalUI:
                 f"{_BRONZE} | Agent: {_RST}{a_col}{self.agent_status}{_RST}"
             )
             block = (
-                f"{_BOLD}{_GOLD}{self.title}{_RST}{' ' * gap}{_BOLD}{s_col}{status_text}{_RST}\n"
+                f"{_BOLD}{_GOLD}{self.title}{_RST}\n"
                 f"{model_line}\n"
                 f"{meta_line}\n"
                 f"{self._centered_divider('✦ ◈ ✦')}\n"
@@ -631,7 +657,7 @@ class HermesTerminalUI:
             if width < 48:
                 frags = [
                     ("class:status-bar", " "),
-                    ("bg:#121212 #D78700 bold", model),
+                    (st_style, model),
                 ]
                 if show_state:
                     frags.extend([
@@ -644,7 +670,7 @@ class HermesTerminalUI:
                 return frags
             frags = [
                 ("class:status-bar", " "),
-                ("bg:#121212 #D78700 bold", model),
+                (st_style, model),
             ]
             if show_state:
                 frags.extend([
@@ -782,20 +808,21 @@ class HermesTerminalUI:
 
     def _emit_stream_line_locked(self, raw_line: str) -> tuple[str, float]:
         if not raw_line.strip():
-            return self._flush_para_buf(add_blank=True)
+            was_blank = self._stream_prev_blank
+            self._stream_prev_blank = True
+            payload, delay = self._flush_para_buf(add_blank=True)
+            return payload, (0.0 if was_blank else delay)
+        self._stream_prev_blank = False
         styled = self._style_line(raw_line)
         self._stream_para_buf.append(styled)
-        # Emit cleanly per completed line with no tearing or artificial stall
         payload, _ = self._flush_para_buf(add_blank=False)
-        return payload, 0.0
+        return payload, self._stream_line_delay
 
     def _emit_stream_line(self, raw_line: str) -> None:
         with self._lock:
-            payload, delay = self._emit_stream_line_locked(raw_line)
+            payload, _ = self._emit_stream_line_locked(raw_line)
         if payload:
             self._emit_scrollback(payload)
-            if delay > 0:
-                time.sleep(delay)
 
     def begin_stream(self, prefix: str = "") -> None:
         self.stop_activity()
@@ -804,6 +831,7 @@ class HermesTerminalUI:
             self._stream_has_output = False
             self._stream_box_opened = True
             self._stream_buffer = ""
+            self._stream_prev_blank = True
             header_label = (
                 str(prefix).strip()
                 if prefix and str(prefix).strip()
@@ -832,10 +860,8 @@ class HermesTerminalUI:
                 payload, delay = self._emit_stream_line_locked(line)
                 if payload:
                     emits.append((payload, delay))
-        for payload, delay in emits:
+        for payload, _ in emits:
             self._emit_scrollback(payload)
-            if delay > 0:
-                time.sleep(delay)
 
     def finish_stream(self) -> None:
         emits: list[tuple[str, float]] = []
@@ -854,7 +880,7 @@ class HermesTerminalUI:
                     emits.append((payload, delay))
             self._streaming = False
             self._stream_has_output = False
-        for payload, delay in emits:
+        for payload, _ in emits:
             self._emit_scrollback(payload)
 
     def stream_text_smooth(
@@ -1027,7 +1053,7 @@ class HermesTerminalUI:
             height=1,
             style="class:input-rule",
         )
-        completions_menu = CompletionsMenu(max_height=10, scroll_offset=1)
+        completions_menu = CompletionsMenu(max_height=6, scroll_offset=1)
 
         layout = Layout(
             HSplit(
@@ -1191,11 +1217,46 @@ class HermesTerminalUI:
                 _pt_renderer._cyhoedduss_osd_patched = True
         except Exception:
             pass
+        _orig_on_resize = getattr(app, "_on_resize", None)
+        _resize_timer: list[threading.Timer | None] = [None]
+
+        if callable(_orig_on_resize):
+            def _debounced_on_resize() -> None:
+                prev = _resize_timer[0]
+                if prev is not None:
+                    try:
+                        prev.cancel()
+                    except Exception:
+                        pass
+
+                def _fire() -> None:
+                    try:
+                        if self._app is app and getattr(app, "is_running", False):
+                            loop = getattr(app, "loop", None)
+                            if loop is not None and loop.is_running():
+                                loop.call_soon_threadsafe(_orig_on_resize)
+                            else:
+                                _orig_on_resize()
+                    except Exception:
+                        pass
+
+                t = threading.Timer(0.10, _fire)
+                t.daemon = True
+                _resize_timer[0] = t
+                t.start()
+
+            app._on_resize = _debounced_on_resize
+
         try:
             with patch_stdout():
                 app.run()
         except (EOFError, KeyboardInterrupt, BrokenPipeError):
             pass
         finally:
+            if _resize_timer[0] is not None:
+                try:
+                    _resize_timer[0].cancel()
+                except Exception:
+                    pass
             self.stop_activity()
             self._app = None
