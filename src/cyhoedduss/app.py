@@ -5519,7 +5519,7 @@ class NexusApplication:
                     candidates.append((prov, active[0]))
         return tuple(candidates)
 
-    def _make_sticky_agent_send(self, initial_provider: str, initial_model: str):
+    def _make_sticky_agent_send(self, initial_provider: str, initial_model: str, on_provider_change=None):
         from dataclasses import replace as dc_replace
 
         state = {"provider": initial_provider, "model": initial_model}
@@ -5539,6 +5539,8 @@ class NexusApplication:
                 state["provider"] = resp_prov
                 if isinstance(resp_model, str) and resp_model:
                     state["model"] = resp_model
+                if on_provider_change is not None:
+                    on_provider_change(state["provider"], state["model"])
             elif isinstance(resp_model, str) and resp_model and active_prov != initial_provider:
                 state["model"] = resp_model
             return resp
@@ -5738,6 +5740,8 @@ class NexusApplication:
                             and retry_after > 0
                         ):
                             wait_s = min(float(retry_after), float(max_retry_after))
+                            if getattr(exc, "status_code", None) == 429 or "resource_exhausted" in str(exc).lower():
+                                cooldowns[(provider_id, model_name)] = now_fn() + float(retry_after)
                             reason = self._format_transient_reason(exc)
                             self.output(
                                 f"↻ {model_name} ({reason}), menunggu {wait_s:.1f}s lalu mencoba ulang ({try_idx + 1}/{retries})..."
@@ -5940,6 +5944,8 @@ class NexusApplication:
 
         from .agent_loop import AgentLoopRunner
 
+        from .providers.profiles import get_provider_profile as _get_provider_profile
+        sched_profile = _get_provider_profile(self.selected_provider, self.selected_model)
         runner = AgentLoopRunner(
             send_fn=self._make_sticky_agent_send(self.selected_provider, self.selected_model),
             registry=self._build_agent_registry(allow_python_exec=False, user_prompt=prompt_text),
@@ -5950,13 +5956,13 @@ class NexusApplication:
             supports_native_tools=self.selected_provider in {
                 "gemini", "groq", "openrouter", "zai", "cloudflare"
             },
-            max_tool_output_chars=(4_000 if self.selected_provider == "groq" else 6_000),
-            max_working_chars=(8_000 if self.selected_provider == "groq" else 24_000),
-            tool_output_limits=({"web_search": 1_800, "read_url": 1_800} if self.selected_provider == "groq" else None),
-            max_calls_per_step=(4 if self.selected_provider == "groq" else 8),
-            history_compact_threshold=(10_000 if self.selected_provider == "groq" else 20_000),
-            history_compact_item_chars=(500 if self.selected_provider == "groq" else 1_200),
-            preflight_token_limit=({"groq": 4_500, "cloudflare": 6_000}.get(self.selected_provider)),
+            max_tool_output_chars=sched_profile.max_tool_output_chars,
+            max_working_chars=sched_profile.max_working_chars,
+            tool_output_limits=(dict(sched_profile.tool_output_limits) if sched_profile.tool_output_limits else None),
+            max_calls_per_step=sched_profile.max_calls_per_step,
+            history_compact_threshold=sched_profile.history_compact_threshold,
+            history_compact_item_chars=sched_profile.history_compact_item_chars,
+            preflight_token_limit=sched_profile.preflight_token_limit,
         )
         req = ProviderRequest(
             message=(
@@ -6420,7 +6426,10 @@ class NexusApplication:
                 agent_stream_emitted = False
                 if not hasattr(self, '_generated_images_buffer'):
                     self._generated_images_buffer = []
-                agent_sticky_send = self._make_sticky_agent_send(self.selected_provider, self.selected_model)
+                from .providers.profiles import get_provider_profile as _get_provider_profile
+                agent_profile = _get_provider_profile(self.selected_provider, self.selected_model)
+                _active_runner = {"obj": None}
+                agent_sticky_send = self._make_sticky_agent_send(self.selected_provider, self.selected_model, on_provider_change=lambda p, m: _active_runner["obj"].apply_provider_profile(p, m) if _active_runner["obj"] is not None else None)
 
                 async def _stream_agent_final(final_req):
                     nonlocal stream_started, agent_stream_emitted
@@ -6467,17 +6476,18 @@ class NexusApplication:
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
                     confirm_fn=self._confirm_agent_tool_call,
-                    max_tool_output_chars=(4_000 if self.selected_provider == "groq" else 6_000),
-                    max_working_chars=(8_000 if self.selected_provider == "groq" else 24_000),
-                    tool_output_limits=({"web_search": 1_800, "read_url": 1_800} if self.selected_provider == "groq" else None),
-                    max_calls_per_step=(4 if self.selected_provider == "groq" else 8),
-                    history_compact_threshold=(10_000 if self.selected_provider == "groq" else 20_000),
-                    history_compact_item_chars=(500 if self.selected_provider == "groq" else 1_200),
-                    preflight_token_limit=({"groq": 4_500, "cloudflare": 6_000}.get(self.selected_provider)),
+                    max_tool_output_chars=agent_profile.max_tool_output_chars,
+                    max_working_chars=agent_profile.max_working_chars,
+                    tool_output_limits=(dict(agent_profile.tool_output_limits) if agent_profile.tool_output_limits else None),
+                    max_calls_per_step=agent_profile.max_calls_per_step,
+                    history_compact_threshold=agent_profile.history_compact_threshold,
+                    history_compact_item_chars=agent_profile.history_compact_item_chars,
+                    preflight_token_limit=agent_profile.preflight_token_limit,
                     supports_native_tools=self.selected_provider in {
                         "gemini", "groq", "openrouter", "zai", "cloudflare"
                     },
                 )
+                _active_runner["obj"] = runner
                 self._turn_tool_log = []
                 if ui is not None and hasattr(ui, "begin_activity"):
                     ui.begin_activity("Agent berpikir... (Ctrl+C: stop)")

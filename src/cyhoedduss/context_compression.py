@@ -164,10 +164,34 @@ def compact_tool_working_message(
     if len(candidate) <= max_chars:
         return candidate
 
-    header = f"{original_message}\n\n"
     footer = "\n\nGunakan hasil tool di atas untuk menjawab pengguna atau panggil tool lain jika masih diperlukan."
-    older_text = "\n\n".join(compacted[:-1])
-    available_for_latest = max(1_000, max_chars - len(header) - len(footer) - len(older_text) - 4)
-    latest_trimmed = compacted[-1][:available_for_latest]
+    marker = "\n...[dipangkas]...\n"
+    safe_orig = original_message
+    max_orig = max(200, int(max_chars * 0.45)) if max_chars >= 600 else max(80, max_chars // 3)
+    if len(safe_orig) > max_orig:
+        if max_orig > len(marker) + 40:
+            head_len = int((max_orig - len(marker)) * 0.40)
+            tail_len = max_orig - len(marker) - head_len
+            safe_orig = safe_orig[:head_len].rstrip() + marker + safe_orig[-tail_len:].lstrip()
+        else:
+            safe_orig = safe_orig[-max_orig:]
+    header = f"{safe_orig}\n\n"
+    older_items = list(compacted[:-1])
+    latest_full = compacted[-1]
+    older_budget = max(0, int(max_chars * 0.20))
+    while older_items and len("\n\n".join(older_items)) > older_budget:
+        older_items.pop(0)
+    older_text = "\n\n".join(older_items)
+    sep = 2 if older_text else 0
+    available_for_latest = max_chars - len(header) - len(footer) - len(older_text) - sep
+    if available_for_latest < 800 and older_items:
+        older_items, older_text, sep = [], "", 0
+        available_for_latest = max_chars - len(header) - len(footer)
+    if available_for_latest < 200:
+        hdr_cap = max(80, max_chars - len(footer) - min(len(latest_full), 200) - 4)
+        header = f"{safe_orig[-hdr_cap:]}\n\n"
+        available_for_latest = max(0, max_chars - len(header) - len(footer))
+    latest_trimmed = latest_full[:available_for_latest]
     parts = [p for p in (older_text, latest_trimmed) if p]
-    return header + "\n\n".join(parts) + footer
+    result = header + "\n\n".join(parts) + footer
+    return result[:max_chars] if (max_chars >= 200 and len(result) > max_chars) else result

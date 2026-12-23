@@ -146,6 +146,7 @@ class GeminiHTTPTransport:
                 ) as response:
                     if not 200 <= response.status_code < 300:
                         diagnostic = ""
+                        body_retry_delay = None
                         error_chunks = []
                         total = 0
 
@@ -166,6 +167,7 @@ class GeminiHTTPTransport:
                                 if isinstance(decoded_error, Mapping)
                                 else None
                             )
+                            body_retry_delay = _parse_gemini_retry_delay(error_data)
                             provider_status = (
                                 error_data.get("status")
                                 if isinstance(error_data, Mapping)
@@ -181,11 +183,13 @@ class GeminiHTTPTransport:
                                 diagnostic = f" ({provider_status})"
                         except Exception:
                             diagnostic = ""
+                            body_retry_delay = None
 
+                        hdr_retry_after = _parse_retry_after(response.headers)
                         raise ProviderHTTPError(
                             f"Gemini HTTP {response.status_code}{diagnostic}.",
                             response.status_code,
-                            retry_after=_parse_retry_after(response.headers),
+                            retry_after=(hdr_retry_after if hdr_retry_after is not None else body_retry_delay),
                         )
 
                     chunks = []
@@ -270,6 +274,7 @@ class GeminiHTTPTransport:
                 ) as response:
                     if not 200 <= response.status_code < 300:
                         diagnostic = ""
+                        body_retry_delay = None
                         error_chunks = []
                         total = 0
                         try:
@@ -288,6 +293,7 @@ class GeminiHTTPTransport:
                                 if isinstance(decoded_error, Mapping)
                                 else None
                             )
+                            body_retry_delay = _parse_gemini_retry_delay(error_data)
                             provider_status = (
                                 error_data.get("status")
                                 if isinstance(error_data, Mapping)
@@ -303,10 +309,12 @@ class GeminiHTTPTransport:
                                 diagnostic = f" ({provider_status})"
                         except Exception:
                             diagnostic = ""
+                            body_retry_delay = None
+                        hdr_retry_after = _parse_retry_after(response.headers)
                         raise ProviderHTTPError(
                             f"Gemini HTTP {response.status_code}{diagnostic}.",
                             response.status_code,
-                            retry_after=_parse_retry_after(response.headers),
+                            retry_after=(hdr_retry_after if hdr_retry_after is not None else body_retry_delay),
                         )
 
                     async for event_data in _iter_sse_data(
@@ -563,6 +571,32 @@ def _finalize_sse_tool_calls(acc: dict[int, dict[str, Any]]) -> list[dict[str, A
         if acc[idx]["function"]["name"].strip()
     ]
 
+
+
+def _parse_gemini_retry_delay(error_data: Mapping[str, Any] | None) -> float | None:
+    if not isinstance(error_data, Mapping):
+        return None
+    details = error_data.get("details")
+    if not isinstance(details, list):
+        return None
+    for item in details:
+        if not isinstance(item, Mapping):
+            continue
+        raw = item.get("retryDelay")
+        if isinstance(raw, str):
+            m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)s\s*", raw)
+            if m:
+                val = float(m.group(1))
+                if 0 < val <= 86_400.0:
+                    return val
+        elif isinstance(raw, Mapping):
+            secs = raw.get("seconds")
+            nanos = raw.get("nanos", 0)
+            if isinstance(secs, (int, float)) and not isinstance(secs, bool):
+                val = float(secs) + (float(nanos) / 1e9 if isinstance(nanos, (int, float)) else 0.0)
+                if 0 < val <= 86_400.0:
+                    return val
+    return None
 
 
 def _parse_retry_after(headers: Mapping[str, Any] | None) -> float | None:

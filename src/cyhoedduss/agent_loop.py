@@ -382,6 +382,17 @@ class AgentLoopRunner:
         self.stream_final_fn = stream_final_fn
         self.todo_status_fn = todo_status_fn
 
+    def apply_provider_profile(self, provider_id: str | None, model: str | None = None) -> None:
+        from .providers.profiles import get_provider_profile
+        prof = get_provider_profile(provider_id, model)
+        self.max_tool_output_chars = prof.max_tool_output_chars
+        self.max_working_chars = prof.max_working_chars
+        self.tool_output_limits = dict(prof.tool_output_limits) if prof.tool_output_limits else None
+        self.max_calls_per_step = prof.max_calls_per_step
+        self.history_compact_threshold = prof.history_compact_threshold
+        self.history_compact_item_chars = prof.history_compact_item_chars
+        self.preflight_token_limit = prof.preflight_token_limit
+
     @staticmethod
     def _estimate_request_tokens(
         message: str,
@@ -554,6 +565,15 @@ class AgentLoopRunner:
                         threshold=1,
                         item_chars=250,
                     )
+            elif self.preflight_token_limit is not None and not use_structured_replay:
+                active_schemas = tool_schemas if use_native_tools else ()
+                if self._estimate_request_tokens(step_msg, step_system, active_schemas, ()) > self.preflight_token_limit:
+                    overhead = self._estimate_request_tokens("", step_system, active_schemas, ())
+                    budget = max(1_000, min(self.max_working_chars, int(max(300, self.preflight_token_limit - overhead) * 3.2)))
+                    if tool_steps:
+                        step_msg = compact_tool_working_message(request.message, tool_steps, max_chars=budget)
+                    elif len(step_msg) > budget:
+                        step_msg = step_msg[-budget:]
             step_req = replace(
                 request,
                 message=request.message if use_structured_replay else step_msg,
