@@ -5782,7 +5782,7 @@ class NexusApplication:
                     last_exc = fb_exc
         raise last_exc
 
-    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None, todo_state=None):
+    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None, todo_state=None, provider_id=None, tool_cache=None):
         from .agent_tools import build_readonly_agent_registry
 
         return build_readonly_agent_registry(
@@ -5804,6 +5804,8 @@ class NexusApplication:
             on_tool_call=self._record_agent_tool_call,
             user_prompt=user_prompt,
             todo_state=todo_state,
+            provider_id=provider_id or self.selected_provider,
+            tool_cache=tool_cache,
             deep_agent=bool(getattr(self, "_deep_agent_enabled", False)),
             delegate_send_fn=(
                 (lambda req: self._send_with_resilience(self.selected_provider, req))
@@ -6423,6 +6425,7 @@ class NexusApplication:
                     marks = {"done": "[x]", "in_progress": "[/]", "pending": "[ ]"}
                     return "\n".join(f"{marks.get(it.get('status'), '[ ]')} {it.get('id')}. {it.get('title')}" for it in items)
                 agent_sources = []
+                agent_tool_cache = {}
                 agent_stream_emitted = False
                 if not hasattr(self, '_generated_images_buffer'):
                     self._generated_images_buffer = []
@@ -6472,7 +6475,11 @@ class NexusApplication:
                         search_engine_out=agent_search_engines,
                         user_prompt=tool_filter_prompt,
                         todo_state=self._agent_todos,
+                        provider_id=self.selected_provider,
+                        tool_cache=agent_tool_cache,
                     ),
+                    tool_cache=agent_tool_cache,
+                    task_token_budget=({"groq": 16_000, "cloudflare": 28_000}.get(self.selected_provider)),
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
                     confirm_fn=self._confirm_agent_tool_call,

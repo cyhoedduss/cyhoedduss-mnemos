@@ -180,6 +180,8 @@ def build_readonly_agent_registry(
     search_engine_out: list[str] | None = None,
     require_history_permission: bool = False,
     todo_state: list[dict[str, Any]] | None = None,
+    provider_id: str | None = None,
+    tool_cache: dict[str, str] | None = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -509,7 +511,9 @@ def build_readonly_agent_registry(
                 send_fn=delegate_send_fn,
                 registry=child_registry,
                 max_steps=3,
+                tool_cache=tool_cache,
             )
+            child_runner.apply_provider_profile(provider_id, selected_model)
             child_req = ProviderRequest(
                 message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
                 model=selected_model,
@@ -606,7 +610,9 @@ def build_readonly_agent_registry(
                     registry=child_registry,
                     max_steps=3,
                     on_tool_call=child_hook,
+                    tool_cache=tool_cache,
                 )
+                child_runner.apply_provider_profile(provider_id, selected_model)
                 child_req = ProviderRequest(
                     message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
                     model=selected_model,
@@ -635,27 +641,19 @@ def build_readonly_agent_registry(
             stage1 = [(i, t) for i, t in indexed if not _is_writer_task(t)]
             stage2 = [(i, t) for i, t in indexed if _is_writer_task(t)]
 
+            from .providers.profiles import get_provider_profile as _get_provider_profile
+            _sem = asyncio.Semaphore(max(1, _get_provider_profile(provider_id, selected_model).max_parallel_subagents))
+            async def _run_limited(idx: int, item: Any, extra_context: str = "") -> dict[str, Any]:
+                async with _sem:
+                    return await _run_one(idx, item, extra_context=extra_context)
             if stage1 and stage2:
-                stage1_results = await asyncio.gather(
-                    *(_run_one(i, t) for i, t in stage1),
-                    return_exceptions=False,
-                )
-                shared_chunks = [
-                    f"[{r.get('role', 'riset')}]:\n{r.get('result', '')}"
-                    for r in stage1_results
-                    if r.get("ok") and r.get("result")
-                ]
+                stage1_results = await asyncio.gather(*(_run_limited(i, t) for i, t in stage1), return_exceptions=False)
+                shared_chunks = [f"[{r.get('role', 'riset')}]:\n{r.get('result', '')}" for r in stage1_results if r.get("ok") and r.get("result")]
                 shared_ctx = "\n\n".join(shared_chunks)[:4000]
-                stage2_results = await asyncio.gather(
-                    *(_run_one(i, t, extra_context=shared_ctx) for i, t in stage2),
-                    return_exceptions=False,
-                )
+                stage2_results = await asyncio.gather(*(_run_limited(i, t, extra_context=shared_ctx) for i, t in stage2), return_exceptions=False)
                 results = sorted([*stage1_results, *stage2_results], key=lambda r: r.get("index", 0))
             else:
-                results = await asyncio.gather(
-                    *(_run_one(i, t) for i, t in indexed),
-                    return_exceptions=False,
-                )
+                results = await asyncio.gather(*(_run_limited(i, t) for i, t in indexed), return_exceptions=False)
             return {"count": len(results), "results": results}
 
         registry.register(ToolSpec(

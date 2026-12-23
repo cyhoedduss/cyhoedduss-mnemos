@@ -124,6 +124,41 @@ def compress_history_context(
     )
 
 
+def _summarize_research_result(text: str, max_len: int = 320) -> str:
+    """Extract high-signal sentences (numbers/dates/URLs) for older web tool results."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    if len(raw) <= max_len:
+        return re.sub(r"\s+", " ", raw)
+    urls = []
+    for u in re.findall(r"https?://[^\s\)\]>\"']+", raw):
+        u_clean = u.rstrip(".,;:")
+        if u_clean not in urls:
+            urls.append(u_clean)
+        if len(urls) >= 3:
+            break
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", raw) if len(p.strip()) >= 12]
+    scored = []
+    for idx, part in enumerate(parts):
+        score = (2 if re.search(r"\d", part) else 0) + (2 if re.search(r"(%|rp\s*\d|\$\d|usd|idr|202\d|versi|v\d+\.\d+)", part, re.I) else 0) + (1 if idx == 0 else 0)
+        scored.append((score, idx, re.sub(r"\s+", " ", part)))
+    picked, used = [], 0
+    budget = max(120, max_len - (sum(len(u) + 1 for u in urls) + 10 if urls else 0))
+    for _score, idx, txt in sorted(scored, key=lambda x: (-x[0], x[1])):
+        short = txt[:140].rstrip() + ("..." if len(txt) > 140 else "")
+        cost = len(short) + (3 if picked else 0)
+        if used + cost > budget:
+            continue
+        picked.append((idx, short))
+        used += cost
+        if len(picked) >= 3:
+            break
+    picked.sort(key=lambda x: x[0])
+    body = " | ".join(t for _, t in picked) if picked else _summarize_turn_text(raw, max_len=budget)
+    return f"{body} | URL: {', '.join(urls)}" if urls else body
+
+
 def compact_tool_working_message(
     original_message: str,
     tool_steps: Sequence[tuple[str, str, str]],
@@ -136,7 +171,7 @@ def compact_tool_working_message(
 
     def _render_step(name: str, args_json: str, result: str, compact: bool) -> str:
         if compact:
-            gist = _summarize_turn_text(result, max_len=240)
+            gist = _summarize_research_result(result, max_len=320) if name in ("web_search", "read_url") else _summarize_turn_text(result, max_len=240)
             return f"[Ringkasan tool sebelumnya: {name}({args_json}) -> {gist}]"
         return (
             f"[TOOL_CALL: {name}({args_json})]\n"
