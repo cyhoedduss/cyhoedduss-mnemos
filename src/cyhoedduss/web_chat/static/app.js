@@ -1,5 +1,37 @@
 "use strict";
 
+// Pelapor error: berdiri sendiri agar tetap jalan saat UI utama gagal.
+(() => {
+    const src = document.currentScript ? document.currentScript.src : "";
+    const token = src ? new URL(src).searchParams.get("token") : null;
+    if (!token) return;
+    const seen = new Set();
+    const report = (kind, error, message, file, line) => {
+        try {
+            if (error && error.name === "AbortError") return;
+            const data = {
+                kind: (error && error.name) || kind,
+                message: String(message || (error && error.message) || error).slice(0, 500),
+                file: String(file || ""),
+                line: line || 0,
+                stack: String((error && error.stack) || "").slice(0, 2000)
+            };
+            const key = data.kind + data.message + data.file + data.line;
+            if (seen.has(key) || seen.size >= 10) return;
+            seen.add(key);
+            fetch("/api/client-error?token=" + encodeURIComponent(token), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(data),
+                credentials: "same-origin",
+                cache: "no-store"
+            }).catch(() => {});
+        } catch (_) {}
+    };
+    window.addEventListener("error", (e) => report("Error", e.error, e.message, e.filename, e.lineno));
+    window.addEventListener("unhandledrejection", (e) => report("UnhandledRejection", e.reason));
+})();
+
 (() => {
     const status = document.getElementById("connection-status");
     const providerLabel = document.getElementById("provider-label");

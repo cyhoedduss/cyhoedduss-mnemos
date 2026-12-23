@@ -50,15 +50,15 @@ class ErrorLog:
         line = json.dumps(entry, ensure_ascii=False)
         self._handler.emit(logging.makeLogRecord({"msg": line}))
 
-    def capture(self, exc, source="app", message=None):
+    def capture(self, exc, source="app", message=None, *, kind=None, where=None, trace=None):
         """Catat error; kembalikan ID (mis. E-3fa91c) atau None."""
         try:
             frames = traceback.extract_tb(getattr(exc, "__traceback__", None))
-            trace = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in frames][-8:]
+            trace = trace or [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in frames][-8:]
             own = [f for f in frames if "cyhoedduss" in f.filename]
             last = (own or frames or [None])[-1]
-            where = f"{Path(last.filename).name}:{last.name}" if last else "?"
-            kind = type(exc).__name__ if exc is not None else "LogError"
+            where = where or (f"{Path(last.filename).name}:{last.name}" if last else "?")
+            kind = kind or (type(exc).__name__ if exc is not None else "LogError")
             key = f"{source}|{kind}|{where}"
             error_id = "E-" + hashlib.sha256(key.encode()).hexdigest()[:6]
             with self._lock:
@@ -77,6 +77,23 @@ class ErrorLog:
             return error_id
         except Exception:
             return None
+
+
+def capture_client(payload):
+    """Catat error dari browser. Semua isinya dianggap tidak tepercaya."""
+    def clean(key, limit):
+        value = payload.get(key)
+        if not isinstance(value, (str, int)):
+            return ""
+        # Buang query string agar token sesi tidak ikut tercatat.
+        return sanitize(re.sub(r"\?[^\s:)]*", "", str(value)[:4000]), limit)
+
+    stack = payload.get("stack")
+    lines = str(stack)[:4000].splitlines() if isinstance(stack, str) else []
+    trace = [sanitize(re.sub(r"\?[^\s:)]*", "", line), 160) for line in lines[:8]]
+    where = f"{clean('file', 80).rsplit('/', 1)[-1] or '?'}:{clean('line', 8) or '?'}"
+    return _log.capture(None, "web.js", clean("message", 300) or "tanpa pesan",
+                        kind=clean("kind", 40) or "Error", where=where, trace=trace)
 
 
 def _files(path):

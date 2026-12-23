@@ -1,5 +1,6 @@
 """Authenticated, loopback-only HTTP handlers for CYHOEDDUSS Web Chat."""
 
+import time
 import html
 import json
 import secrets
@@ -198,6 +199,21 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                 return None, "invalid_json"
 
             return payload, None
+
+        def _post_client_error(self):
+            # Batas laju: maksimal 20 laporan per menit per server.
+            now = time.monotonic()
+            recent = [t for t in getattr(self.server, "client_errors", []) if now - t < 60]
+            if len(recent) >= 20:
+                self._reply_json(429, {"error": "rate_limited"})
+                return
+            self.server.client_errors = recent + [now]
+            payload, error = self._read_body()
+            if error or not isinstance(payload, dict):
+                self._reply_json(400, {"error": error or "invalid_payload"})
+                return
+            error_log.capture_client(payload)
+            self._reply_json(200, {"ok": True})
 
         def _post_message(self):
             if ui is None or session is None:
@@ -469,6 +485,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             if path == "/api/message":
                 self._post_message()
+                return
+
+            if path == "/api/client-error":
+                self._post_client_error()
                 return
 
             if path == "/api/exit":
