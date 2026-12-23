@@ -24,7 +24,6 @@ fi
 echo "[2/4] Menyiapkan repositori di $INSTALL_DIR..."
 if [ -d "$INSTALL_DIR/.git" ]; then
     git -C "$INSTALL_DIR" fetch --tags origin
-    git -C "$INSTALL_DIR" fetch --depth 1 origin tag "$REF_TAG" 2>/dev/null || true
     git -C "$INSTALL_DIR" checkout "$REF_TAG" 2>/dev/null || git -C "$INSTALL_DIR" pull --ff-only
 else
     git clone --branch "$REF_TAG" --depth 1 "$REPO_URL" "$INSTALL_DIR" 2>/dev/null \

@@ -8,7 +8,7 @@
 - **Perintah:** `/logs`, `/logs ID`, dan `/logs clear`.
 
 ### Fixed
-- **Installer (`installer.sh`):** memasang tag rilis terbaru (sebelumnya masih `v2.8.2`) dan mengambil tag baru saat memperbarui instalasi lama.
+- **Installer (`installer.sh`):** memasang tag rilis terbaru (sebelumnya masih `v2.8.2`).
 
 ### Tests
 - Menambahkan 11 tes di `tests/test_error_log*.py`.
