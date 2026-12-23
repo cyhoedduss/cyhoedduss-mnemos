@@ -20,6 +20,10 @@ RED = "\033[38;5;167m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
 RESET = "\033[0m"
+HIDE_CURSOR = "\033[?25l"
+SHOW_CURSOR = "\033[?25h"
+SYNC_START = "\033[?2026h"
+SYNC_END = "\033[?2026l"
 
 
 class PlainTerminalConversationUI:
@@ -56,12 +60,45 @@ class PlainTerminalConversationUI:
         self._tool_calls_last = []
         self._activity_tool_text = ""
 
+    def _status_divider_label(self):
+        model = self._active_model_short()
+        st = str(self.status or "").strip().lower()
+        if model and st in ("online", "offline"):
+            return f"{model} · {st}"
+        return model or st
+
+    def _render_status_divider(self):
+        model = self._active_model_short()
+        st = str(self.status or "").strip().lower()
+        plain_label = self._status_divider_label() or "✦ ◈ ✦"
+        if not self.color or st not in ("online", "offline"):
+            return self._centered_divider(plain_label, dim=True)
+        width = self._term_width()
+        tag = f" {plain_label} "
+        if width <= len(tag) + 2:
+            st_col = SAGE if st == "online" else RED
+            if model:
+                return f"{DIM}{BRONZE}{model} · {RESET}{st_col}{st}{RESET}"
+            return f"{st_col}{st}{RESET}"
+        left = (width - len(tag)) // 2
+        right = width - len(tag) - left
+        st_col = SAGE if st == "online" else RED
+        if model:
+            inner = f" {DIM}{BRONZE}{model} · {RESET}{st_col}{st}{RESET} "
+        else:
+            inner = f" {st_col}{st}{RESET} "
+        return f"{DIM}{BRONZE}{'─' * left}{RESET}{inner}{DIM}{BRONZE}{'─' * right}{RESET}"
+
     def set_status(self, status):
         new_status = str(status)
         changed = new_status != self.status
         self.status = new_status
         if changed and new_status in ("ONLINE", "OFFLINE") and getattr(self, "_header_shown", False):
-            self.render_header()
+            with self._lock:
+                if self._activity_label and self.color:
+                    sys.stdout.write("\r\033[K")
+                sys.stdout.write(f"{self._render_status_divider()}\n")
+                sys.stdout.flush()
 
     def set_vault_status(self, status):
         self.vault_status = str(status)
@@ -225,20 +262,11 @@ class PlainTerminalConversationUI:
 
     def render_header(self):
         self._header_shown = True
-        width = self._term_width()
         title = self.title
-        status_text = f"● {self.status}"
-        gap = max(1, width - len(title) - len(status_text))
+        divider = self._render_status_divider()
 
         if self.color:
-            status_color = (
-                SAGE if self.status == "ONLINE"
-                else GOLD if self.status == "CHECKING"
-                else RED
-            )
-            header_line = (
-                f"{BOLD}{GOLD}{title}{RESET}{' ' * gap}{BOLD}{status_color}{status_text}{RESET}"
-            )
+            header_line = f"{BOLD}{GOLD}{title}{RESET}"
             model_line = (
                 f"{BRONZE}Model: {self.model_label}{RESET}"
                 if self.model_label
@@ -252,15 +280,13 @@ class PlainTerminalConversationUI:
                 f"{BRONZE} | Mem: {RESET}{m_col}{self.memory_status}{RESET}"
                 f"{BRONZE} | Agent: {RESET}{a_col}{self.agent_status}{RESET}"
             )
-            divider = self._centered_divider("✦ ◈ ✦", dim=False)
             hint = f"{MUTED}Tab: perintah · /clear · /back{RESET}"
         else:
-            header_line = f"{title}{' ' * gap}{status_text}"
+            header_line = title
             model_line = f"Model: {self.model_label}" if self.model_label else ""
             meta_line = (
                 f"Vault: {self.vault_status} | Mem: {self.memory_status} | Agent: {self.agent_status}"
             )
-            divider = self._centered_divider("✦ ◈ ✦", dim=False)
             hint = "Tab: perintah · /clear · /back"
 
         print(header_line, flush=True)
@@ -583,14 +609,30 @@ class PlainTerminalConversationUI:
             if not getattr(sys.stdout, "isatty", lambda: False)():
                 self._write_stream_raw_locked(text)
                 return
+            if self.color and not getattr(self, "_stream_cursor_hidden", False):
+                sys.stdout.write(HIDE_CURSOR)
+                self._stream_cursor_hidden = True
             pending = getattr(self, "_stream_pending_line", "") + text
+            prev_blank = getattr(self, "_stream_prev_blank", True)
             while "\n" in pending:
                 line_part, pending = pending.split("\n", 1)
+                t0 = time.monotonic()
+                if self.color:
+                    sys.stdout.write(SYNC_START)
                 self._write_stream_raw_locked(line_part + "\n")
-                if line_part.strip():
-                    time.sleep(0.045)
+                if self.color:
+                    sys.stdout.write(SYNC_END)
+                sys.stdout.flush()
+                is_blank = not line_part.strip()
+                if is_blank:
+                    delay = 0.0 if prev_blank else 0.15
                 else:
-                    time.sleep(0.025)
+                    delay = 0.028
+                prev_blank = is_blank
+                rem = delay - (time.monotonic() - t0)
+                if rem > 0:
+                    time.sleep(rem)
+            self._stream_prev_blank = prev_blank
             self._stream_pending_line = pending
 
     def finish_stream(self):
@@ -598,13 +640,21 @@ class PlainTerminalConversationUI:
             pending = getattr(self, "_stream_pending_line", "")
             if pending:
                 self._stream_pending_line = ""
+                if self.color:
+                    sys.stdout.write(SYNC_START)
                 self._write_stream_raw_locked(pending)
+                if self.color:
+                    sys.stdout.write(SYNC_END)
+            self._stream_prev_blank = True
             self._clear_stream_cursor_locked()
             if getattr(self, "_pending_star", False):
                 self._pending_star = False
                 sys.stdout.write(f"{IVORY}*{RESET}" if self.color else "*")
             self._reset_stream_style_state_locked()
             self._stream_active = False
+            if getattr(self, "_stream_cursor_hidden", False):
+                sys.stdout.write(SHOW_CURSOR)
+                self._stream_cursor_hidden = False
             sys.stdout.write(f"{RESET}\n" if self.color else "\n")
             sys.stdout.flush()
 

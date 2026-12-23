@@ -13,10 +13,10 @@ def test_plain_ui_header_and_ornament_divider(capsys) -> None:
     ui.render_header()
     out = capsys.readouterr().out
     assert "CYHOEDDUSS-MNEMOS" in out
-    assert "ONLINE" in out
+    assert "● ONLINE" not in out
+    assert "gemini-3.1-flash-lite · online" in out
     assert "Vault: TERBUKA" in out
     assert "Agent: ON" in out
-    assert "✦ ◈ ✦" in out
 
 
 def test_plain_ui_model_only_divider_and_stream(capsys) -> None:

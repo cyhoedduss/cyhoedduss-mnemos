@@ -13,7 +13,7 @@ from cyhoedduss.providers.groq import (
 from cyhoedduss.providers.transport import GroqHTTPTransport
 
 
-def test_groq_maps_system_and_persona_as_separate_system_messages():
+def test_groq_merges_system_and_persona_into_single_system_message():
     request = ProviderRequest(
         message="Hello",
         model="test-model",
@@ -26,11 +26,10 @@ def test_groq_maps_system_and_persona_as_separate_system_messages():
     assert messages == [
         {
             "role": "system",
-            "content": "[CYHOEDDUSS SYSTEM INSTRUCTION]\nSystem context",
-        },
-        {
-            "role": "system",
-            "content": "[CYHOEDDUSS PERSONA INSTRUCTION]\nPersona context",
+            "content": (
+                "[CYHOEDDUSS SYSTEM INSTRUCTION]\nSystem context\n\n"
+                "[CYHOEDDUSS PERSONA INSTRUCTION]\nPersona context"
+            ),
         },
         {"role": "user", "content": "Hello"},
     ]

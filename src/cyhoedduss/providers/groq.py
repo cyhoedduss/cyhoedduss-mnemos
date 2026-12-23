@@ -55,22 +55,21 @@ class GroqCompatibility(ProviderCompatibility):
     ) -> Mapping[str, Any]:
         messages = []
 
+        system_parts = []
         if request.system_instruction:
-            messages.append({
-                "role": "system",
-                "content": (
-                    "[CYHOEDDUSS SYSTEM INSTRUCTION]\n"
-                    + request.system_instruction
-                ),
-            })
-
+            system_parts.append(
+                "[CYHOEDDUSS SYSTEM INSTRUCTION]\n"
+                + request.system_instruction
+            )
         if request.persona_instruction:
+            system_parts.append(
+                "[CYHOEDDUSS PERSONA INSTRUCTION]\n"
+                + request.persona_instruction
+            )
+        if system_parts:
             messages.append({
                 "role": "system",
-                "content": (
-                    "[CYHOEDDUSS PERSONA INSTRUCTION]\n"
-                    + request.persona_instruction
-                ),
+                "content": "\n\n".join(system_parts),
             })
 
         if request.images:
