@@ -15,6 +15,7 @@ DEFAULT_TELEGRAM_COMMANDS = (
     ("start", "Menu utama & status bot"),
     ("new", "Mulai sesi percakapan baru"),
     ("status", "Status koneksi, provider & model"),
+    ("logs", "Ringkasan log error terbaru"),
     ("history_list", "Daftar & kelola riwayat sesi"),
     ("storage", "Daftar & kirim file storage"),
     ("ingat_daftar", "Lihat kandidat ingatan tertunda"),

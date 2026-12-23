@@ -19,7 +19,7 @@ Tiga prinsip utama yang menopang CYHOEDDUSS-MNEMOS hari ini:
 
 ### Instalasi Cepat di Termux (Android Non-Root)
 ```bash
-termux-setup-storage && pkg install -y curl && curl -fsSL [https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.1.0/installer.sh](https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.1.0/installer.sh) -o installer.sh && bash installer.sh
+termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.9.0/installer.sh -o installer.sh && bash installer.sh
 ```
 
 ### Pembaruan dari GitHub
@@ -52,7 +52,7 @@ Di **Web UI**, dropdown **Provider** dan **Model** di sidebar saling tersinkroni
 
 ## 4. Panduan Antarmuka Web UI
 
-Web UI berjalan lokal di `[http://127.0.0.1](http://127.0.0.1):<port>` dengan token sesi acak yang aman. Ketuk ikon **`☰`** di pojok kiri atas untuk membuka sidebar:
+Web UI berjalan lokal di `http://127.0.0.1:<port>` dengan token sesi acak yang aman. Ketuk ikon **`☰`** di pojok kiri atas untuk membuka sidebar:
 
 ### A. Manajemen Sesi
 - **`+ Sesi Baru`**: Memulai percakapan baru tanpa menghapus riwayat lama.
@@ -95,6 +95,9 @@ Jika menggunakan mode Terminal (atau mengetik perintah slash di Web UI), berikut
 | `/storage list\|info\|read\|write` | Melihat, membaca, atau menulis file di `cyhoedduss-storage` |
 | `/storage access on\|off\|status` | Mengatur izin agen terhadap folder storage |
 | `/brankas list\|encrypt\|decrypt` | Mengunci atau membuka file terenkripsi `.cyenc` |
+| `/logs` | Menampilkan 10 error terbaru (terbaru di atas) |
+| `/logs <ID>` | Melihat detail satu error beserta jejaknya (`E-xxxxxx`) |
+| `/logs clear` | Menghapus semua log error (tidak bisa dibatalkan) |
 | `/compact` | Meringkas konteks percakapan panjang agar hemat token |
 | `/schedule` | Mengatur tugas terjadwal otomatis (terhubung ke Telegram) |
 | `/back` / `/menu` | Kembali ke menu utama (Terminal) |
@@ -131,3 +134,15 @@ CYHOEDDUSS-MNEMOS memisahkan secara tegas **2 lokasi akses agen**:
 
 - Melalui menu setup Telegram, kamu dapat menghubungkan bot Telegram pribadimu (dikunci hanya untuk `telegram_allowed_user_id` milikmu).
 - Tugas yang dijadwalkan lewat `/schedule` dapat dijalankan otomatis di latar belakang melalui `--run-due-jobs` dan mengirimkan hasilnya langsung ke Telegram-mu.
+
+---
+
+## 9. Log Error & Melacak Bug
+
+- **Lokasi file:** `~/.local/state/cyhoedduss/logs/errors.jsonl` (format JSON Lines, satu baris = satu entri; baru muncul setelah ada error).
+- **Rotasi otomatis:** Maksimal 1 MB per file, arsip `.1` sampai `.3`.
+- **Perintah cepat:**
+  - `/logs` untuk melihat 10 error terbaru.
+  - `/logs E-xxxxxx` untuk melihat detail `where` dan `trace`.
+  - `/logs clear` untuk mengosongkan log.
+- **Catatan:** Error berulang dicatat pada kejadian ke-1, 10, 100, dst. (ditandai `10+`), dan error provider tetap tercatat meski berhasil diselamatkan fallback. Sensor rahasia berbasis pola, jadi periksa isi pesan sebelum membagikannya.

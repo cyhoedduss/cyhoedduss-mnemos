@@ -42,6 +42,7 @@ def test_default_telegram_commands_covers_core_features():
         "start",
         "new",
         "status",
+        "logs",
         "history_list",
         "storage",
         "ingat_daftar",

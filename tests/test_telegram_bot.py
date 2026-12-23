@@ -296,7 +296,7 @@ def test_default_telegram_commands_are_valid_and_include_modern_features():
         assert re.fullmatch(r"[a-z0-9_]{1,32}", cmd)
         assert 3 <= len(desc) <= 256
     assert names == {
-        "start", "new", "status", "history_list",
+        "start", "new", "status", "logs", "history_list",
         "storage", "ingat_daftar", "search_engine", "help",
     }
     assert translate_telegram_command("/agent_on") == ("/agent on", None)
