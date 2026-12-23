@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.9.0] - 2026-12-23
+
+### Added
+- **Log error terpusat (`error_log.py`):** JSON Lines privat di `~/.local/state/cyhoedduss/logs/errors.jsonl` dengan rotasi 1 MB, sensor rahasia berbasis pola, dan penggabungan error berulang.
+- **Sumber yang ditangkap:** crash, thread, asyncio, provider, tool agent, server Web UI, dan error JavaScript yang tidak tertangani (`POST /api/client-error`, dibatasi 20 per menit).
+- **Perintah:** `/logs`, `/logs ID`, dan `/logs clear`.
+
+### Fixed
+- **Installer (`installer.sh`):** memasang tag rilis terbaru (sebelumnya masih `v2.8.2`) dan mengambil tag baru saat memperbarui instalasi lama.
+
+### Tests
+- Menambahkan 11 tes di `tests/test_error_log*.py`.
+
 ## [2.8.4] - 2026-12-22
 
 ### Fixed
