@@ -88,7 +88,7 @@ select {
 .brand {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 0;
     min-width: 0;
 }
 
@@ -114,11 +114,10 @@ select {
 
 .brand h1 {
     margin: 0;
-    font-size: 13px;
-    letter-spacing: 0.7px;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(11px, 3.2vw, 13px);
+    letter-spacing: 0.6px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .brand p {
@@ -1526,4 +1525,10 @@ html, body {
     color: var(--muted, #b5ae9e);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     word-break: break-word;
+}
+
+.md-hr {
+    border: 0;
+    border-top: 1px solid #2D2518;
+    margin: 12px 0;
 }

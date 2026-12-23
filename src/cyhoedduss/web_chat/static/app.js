@@ -535,6 +535,14 @@
                 continue;
             }
 
+            if (/^\s*(?:[-*_]\s*){3,}$/.test(line)) {
+                const hr = document.createElement("hr");
+                hr.className = "md-hr";
+                container.appendChild(hr);
+                i += 1;
+                continue;
+            }
+
             const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
             if (headingMatch) {
                 const level = headingMatch[1].length;
@@ -584,6 +592,7 @@
                 i < lines.length &&
                 lines[i].trim() &&
                 !lines[i].trimStart().startsWith("```") &&
+                !/^\s*(?:[-*_]\s*){3,}$/.test(lines[i]) &&
                 !/^(#{1,3})\s+/.test(lines[i]) &&
                 !/^\s*[-*]\s+/.test(lines[i]) &&
                 !/^\s*\d+\.\s+/.test(lines[i])
