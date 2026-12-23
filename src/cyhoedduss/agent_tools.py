@@ -77,6 +77,7 @@ _WORKSPACE_SYSTEM_TOOLS = frozenset({
     "list_workspace_files",
     "read_workspace_file",
 })
+_TODO_TOOLS = frozenset({"manage_todo"})
 _SKILL_DELEGATE_TOOLS = frozenset({
     "skill_view",
     "skill_propose",
@@ -146,6 +147,9 @@ def select_tools_for_prompt(
         allowed.update(_SKILL_DELEGATE_TOOLS)
     if any(k in text for k in image_kw):
         allowed.add("generate_image")
+    todo_kw = ("rencana", "todo", "langkah", "bertahap", "checklist", "lanjutkan", "proyek")
+    if deep_agent or any(k in text for k in todo_kw):
+        allowed.update(_TODO_TOOLS)
 
     return allowed
 
@@ -175,6 +179,7 @@ def build_readonly_agent_registry(
     generated_images_out: list[str] | None = None,
     search_engine_out: list[str] | None = None,
     require_history_permission: bool = False,
+    todo_state: list[dict[str, Any]] | None = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -882,6 +887,7 @@ def build_readonly_agent_registry(
                 "required": ["source", "destination"],
             },
             handler=_move_storage_file,
+            requires_confirmation=True,
         ))
         registry.register(ToolSpec(
             name="copy_storage_file",
@@ -919,6 +925,7 @@ def build_readonly_agent_registry(
                 "required": ["name"],
             },
             handler=_trash_storage_file,
+            requires_confirmation=True,
         ))
 
 
@@ -1002,6 +1009,45 @@ def build_readonly_agent_registry(
                 "required": ["prompt"],
             },
             handler=_generate_image_tool,
+        ))
+
+    if todo_state is not None:
+        valid_statuses = {"pending", "in_progress", "done"}
+        def _fmt_todo():
+            done = sum(1 for i in todo_state if i.get("status") == "done")
+            pend = sum(1 for i in todo_state if i.get("status") in ("pending", "in_progress"))
+            return {"done": done, "pending": pend, "total": len(todo_state), "items": list(todo_state)}
+        def _manage_todo(args):
+            act = str(args.get("action") or "list").strip().lower()
+            if act == "set":
+                raw = args.get("items")
+                if not isinstance(raw, list):
+                    return {"error": "Parameter 'items' harus berupa list."}
+                nl = []
+                for idx, e in enumerate(raw, 1):
+                    t, st = (e.strip(), "pending") if isinstance(e, str) else ((str(e.get("title") or "").strip(), str(e.get("status") or "pending").strip().lower()) if isinstance(e, dict) else ("", "pending"))
+                    if not t: continue
+                    nl.append({"id": idx, "title": t[:160], "status": st if st in valid_statuses else "pending"})
+                todo_state[:] = nl
+                return _fmt_todo()
+            if act == "update":
+                try: tid = int(args.get("id"))
+                except Exception: return {"error": "Parameter 'id' harus bilangan bulat."}
+                st = str(args.get("status") or "").strip().lower()
+                if st and st not in valid_statuses: return {"error": "Status harus pending, in_progress, atau done."}
+                for it in todo_state:
+                    if it.get("id") == tid:
+                        if st: it["status"] = st
+                        nt = str(args.get("title") or "").strip()
+                        if nt: it["title"] = nt[:160]
+                        return _fmt_todo()
+                return {"error": f"Langkah id={tid} tidak ditemukan."}
+            return _fmt_todo()
+        registry.register(ToolSpec(
+            name="manage_todo",
+            description="Catat dan perbarui rencana kerja (checklist langkah) untuk tugas panjang/bertahap. action: set, update, list.",
+            parameters={"type": "object", "properties": {"action": {"type": "string", "enum": ["set", "update", "list"]}, "items": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done"]}}, "required": ["title"]}}, "id": {"type": "integer"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done"]}, "title": {"type": "string"}}, "required": ["action"]},
+            handler=_manage_todo,
         ))
 
     allowed_tools = select_tools_for_prompt(user_prompt, deep_agent=deep_agent)

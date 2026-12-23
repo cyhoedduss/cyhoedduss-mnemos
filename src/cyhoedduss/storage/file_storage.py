@@ -123,6 +123,26 @@ class FileStorageManager:
 
     TRASH_DIR_NAME = ".trash"
 
+    @staticmethod
+    def _check_python_syntax(path: Path) -> dict:
+        if path.suffix.lower() != ".py":
+            return {}
+        try:
+            ast.parse(path.read_text(encoding="utf-8"), filename=path.name)
+            return {"syntax_ok": True}
+        except SyntaxError as exc:
+            return {"syntax_ok": False, "syntax_error": f"baris {exc.lineno or '?'}, kolom {exc.offset or '?'}: {exc.msg}"}
+        except Exception:
+            return {}
+
+    def _backup_to_trash(self, target: Path, root: Path) -> str:
+        rel = target.relative_to(root)
+        trash_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}"
+        dst = root / self.TRASH_DIR_NAME / trash_id / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(target), str(dst))
+        return trash_id
+
     def sanitize_relative_path(
         self,
         rel_path: str,
@@ -602,6 +622,7 @@ class FileStorageManager:
         if dest.exists() and not dest.is_file():
             raise ValidationError(f"Target '{clean_name}' bukan file.")
 
+        backup_trash_id: str | None = None
         payload = content.encode("utf-8")
         if norm_mode == "append" and dest.exists():
             existing_bytes = dest.stat().st_size
@@ -617,17 +638,23 @@ class FileStorageManager:
                     f"Ukuran file ({format_size(len(payload))}) melebihi batas maksimal "
                     f"{format_size(self.max_file_bytes)}."
                 )
+            if norm_mode == "overwrite" and dest.exists():
+                backup_trash_id = self._backup_to_trash(dest, root)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(payload)
 
         final_size = dest.stat().st_size
-        return {
+        result = {
             "name": clean_name,
             "mode": norm_mode,
             "size_bytes": final_size,
             "size_human": format_size(final_size),
             "path": str(dest),
         }
+        if backup_trash_id is not None:
+            result["backup_trash_id"] = backup_trash_id
+        result.update(self._check_python_syntax(dest))
+        return result
 
     def edit_for_agent(
         self,
@@ -677,12 +704,16 @@ class FileStorageManager:
                 f"Ukuran file hasil edit melebihi batas maksimal {format_size(self.max_file_bytes)}."
             )
 
+        root = self.ensure_ready().resolve()
+        backup_trash_id = self._backup_to_trash(target, root)
         target.write_bytes(payload)
         return {
             "name": target.name,
             "replacements": replacements,
             "size_bytes": len(payload),
             "size_human": format_size(len(payload)),
+            "backup_trash_id": backup_trash_id,
+            **self._check_python_syntax(target),
         }
 
     def create_dir(self, rel_dir: str) -> dict:

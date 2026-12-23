@@ -318,6 +318,16 @@ class AgentLoopRunner:
     """Executes multi-turn tool calling on top of a single-turn send_fn."""
 
     MAX_TOOL_OUTPUT_CHARS = 6_000
+    DEFAULT_WEB_READ_TOOLS = frozenset({"web_search", "read_url"})
+    DEFAULT_MUTATING_TOOLS = frozenset({
+        "write_storage_file",
+        "edit_storage_file",
+        "move_storage_file",
+        "copy_storage_file",
+        "trash_storage_file",
+        "create_storage_dir",
+        "run_storage_python",
+    })
 
     def __init__(
         self,
@@ -335,6 +345,9 @@ class AgentLoopRunner:
         history_compact_threshold: int = 20_000,
         history_compact_item_chars: int = 1_200,
         preflight_token_limit: int | None = None,
+        mutating_tools: set[str] | frozenset[str] | tuple[str, ...] | None = None,
+        stream_final_fn: Callable[[ProviderRequest], Awaitable[ProviderResponse]] | None = None,
+        todo_status_fn: Callable[[], str] | None = None,
     ):
         if not callable(send_fn):
             raise ValidationError("send_fn must be callable.")
@@ -361,6 +374,13 @@ class AgentLoopRunner:
             if preflight_token_limit is not None and int(preflight_token_limit) > 0
             else None
         )
+        self.mutating_tools = (
+            frozenset(mutating_tools)
+            if mutating_tools is not None
+            else self.DEFAULT_MUTATING_TOOLS
+        )
+        self.stream_final_fn = stream_final_fn
+        self.todo_status_fn = todo_status_fn
 
     @staticmethod
     def _estimate_request_tokens(
@@ -424,13 +444,14 @@ class AgentLoopRunner:
             })
         return compacted
 
-    async def _execute_tool(self, name: str, arguments: dict[str, Any]) -> str:
+    async def _execute_tool(self, name: str, arguments: dict[str, Any], *, force_confirm: bool = False, confirm_reason: str = "") -> str:
         spec = self.registry.get(name)
         if spec is None:
             return f"[TOOL_ERROR] Tool '{name}' tidak ditemukan."
-        if spec.requires_confirmation:
+        if spec.requires_confirmation or force_confirm:
             if self.confirm_fn is None or not self.confirm_fn(spec, arguments):
-                return f"[TOOL_DENIED] Pengguna menolak eksekusi tool '{name}'."
+                reason = f" ({confirm_reason})" if confirm_reason else ""
+                return f"[TOOL_DENIED] Pengguna menolak eksekusi tool '{name}'{reason}."
         if spec.handler is None:
             return f"[TOOL_ERROR] Tool '{name}' tidak memiliki handler."
         try:
@@ -478,11 +499,14 @@ class AgentLoopRunner:
         repeat_count = 0
         seen_calls: dict[str, int] = {}
         storage_search_count = 0
+        web_tainted = False
         native_hint = (
             "[CYHOEDDUSS AGENT]\n"
             "Gunakan tool yang tersedia melalui function calling bila diperlukan untuk menjawab akurat. "
             "Untuk informasi dinamis/terkini (cuaca, berita, harga, jadwal, hari ini atau beberapa hari ke depan), "
             "prioritaskan web_search atau read_url lebih dulu sebelum mengandalkan file lama di storage. "
+            "Setelah menulis atau mengedit skrip .py, periksa syntax_error bila ada (langsung perbaiki dulu dengan edit_storage_file); "
+            "jika sudah valid dan perlu diuji, ajukan run_storage_python lalu perbaiki bila muncul error runtime. "
             "Jangan menulis JSON tool_call, tag <tool_call>, atau menyalin blok [TOOL_CALL: ...] / [TOOL_RESULT ...] secara manual sebagai teks."
         )
         system_native = self._append_system(request.system_instruction, native_hint)
@@ -636,7 +660,18 @@ class AgentLoopRunner:
                                 self.on_tool_call(tool_name, arguments)
                             except Exception:
                                 pass
-                        tool_output = await self._execute_tool(tool_name, arguments)
+                        is_web_mut = web_tainted and (tool_name in self.mutating_tools)
+                        confirm_reason = "peringatan: aksi mutasi setelah membaca konten web (risiko prompt injection)" if is_web_mut else ""
+                        tool_output = await self._execute_tool(tool_name, arguments, force_confirm=is_web_mut, confirm_reason=confirm_reason)
+                        if tool_name in self.DEFAULT_WEB_READ_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
+                            web_tainted = True
+                        if (
+                            tool_name in self.mutating_tools
+                            and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]"))
+                        ):
+                            seen_calls.clear()
+                            last_call_sig = None
+                            repeat_count = 0
                 tool_steps.append((
                     tool_name,
                     json.dumps(arguments, ensure_ascii=False),
@@ -666,14 +701,18 @@ class AgentLoopRunner:
                 max_chars=self.max_working_chars,
             )
 
-        final_msg = (
-            f"{working_message}\n\n"
-            "Batas langkah tool tercapai. Berikan jawaban final terbaik untuk pengguna sekarang tanpa memanggil tool lagi."
-        )
+        todo_note = ""
+        if self.todo_status_fn is not None:
+            try: todo_note = (self.todo_status_fn() or "").strip()
+            except Exception: todo_note = ""
+        if todo_note:
+            final_msg = f"{working_message}\n\n[SISA RENCANA KERJA]\n{todo_note}\n\nBatas langkah tool tercapai padahal masih ada langkah rencana kerja yang belum selesai. Rangkum progres yang sudah tercapai, tampilkan daftar sisa langkah, dan tawarkan pengguna mengetik 'lanjutkan' untuk meneruskan proses tanpa memanggil tool lagi."
+        else:
+            final_msg = f"{working_message}\n\nBatas langkah tool tercapai. Berikan jawaban final terbaik untuk pengguna sekarang tanpa memanggil tool lagi."
         if len(final_msg) > ProviderRequest.MAX_MESSAGE_LENGTH:
             final_msg = final_msg[-ProviderRequest.MAX_MESSAGE_LENGTH:]
         final_req = replace(request, message=final_msg)
-        final_resp = await self.send_fn(final_req)
+        final_resp = await (self.stream_final_fn(final_req) if self.stream_final_fn is not None else self.send_fn(final_req))
         cleaned = sanitize_tool_leak(final_resp.content)
         if cleaned != final_resp.content:
             return replace(final_resp, content=cleaned)

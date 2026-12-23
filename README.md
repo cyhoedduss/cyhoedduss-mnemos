@@ -13,14 +13,14 @@
 - **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
 - **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
-## Instalasi Cepat di Termux (`v2.9.1`)
+## Instalasi Cepat di Termux (`v2.9.2`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.9.1**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.9.2**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.9.1/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.9.2/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v2.9.1`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v2.9.2`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -67,7 +67,17 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file`, `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage`, `trash_storage_file` ke `.trash/` tanpa hapus permanen, serta `run_storage_python` dengan konfirmasi `ya`).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
-## Pembaruan Utama v2.9.1
+## Pembaruan Utama v2.9.2
+
+- **Perbaikan `LOOP_BREAKER`:** mereset cache panggilan setelah tool mutasi berhasil agar alur baca → edit → verifikasi berjalan lancar (tetap memblokir saat gagal/ditolak).
+- **Filter Tool Lebih Ramping:** `select_tools_for_prompt` hanya membaca pesan terbaru + 1 pesan pengguna sebelumnya agar hemat token dan lebih akurat.
+- **Cadangan `.trash` & Konfirmasi Aman:** `overwrite`/`edit` otomatis mencadangkan versi lama ke `.trash`; `move`/`trash` selalu meminta konfirmasi, dan aksi mutasi setelah membaca web ikut meminta konfirmasi (mitigasi *prompt injection*).
+- **Streaming Mode Agent:** live streaming pada sintesis akhir saat `max_steps` tercapai (dengan fallback otomatis) serta streaming halus untuk jawaban akhir.
+- **Rencana Kerja (`manage_todo`):** checklist langkah di memori sesi aktif (aktif di tugas bertahap/`deep_agent`) dengan tawaran `lanjutkan` saat batas langkah habis.
+- **Verifikasi Sintaks `.py`:** cek `ast.parse()` non-blocking saat simpan/edit skrip Python beserta arahan alur uji & perbaikan.
+- **Scheduler Termux:** perintah `cyhoedduss --install-scheduler [MENIT]` dan `--uninstall-scheduler` untuk memasang `--run-due-jobs` ke `termux-job-scheduler`.
+
+### Sebelumnya (`v2.9.1`)
 - **Compact Tool Display & `/details`:** tampilan eksekusi tool ringkas lintas Web UI (banner akordeon inline), Hermes/Curses UI (status bar + panel `TAB`), dan Plain UI (side-by-side + `/details`).
 - **Plain UI & Groq:** hapus indikator `● ONLINE/OFFLINE` pojok kanan atas, divider status satu baris (`<model> · online/offline`), streaming halus Mode #2 (`28 ms`/baris, `150 ms`/paragraf, DEC Mode 2026), serta penggabungan pesan `system` + `persona` untuk Groq.
 - **Hermes/Curses UI:** streaming native mengikuti pola `_cprint` asli Hermes Agent (`call_soon_threadsafe` + `run_in_terminal`), warna model di status bar mengikuti `ONLINE`/`OFFLINE`, hapus indikator pojok kanan atas, `CompletionsMenu(max_height=6)`, dan debounce `100 ms` pada resize keyboard.
@@ -120,7 +130,7 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 
 ## Status Verifikasi Terbaru (2026-12-22)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v2.9.1` (`pyproject.toml` `2.9.1`, tag `v2.9.1`, di GitHub Releases).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v2.9.2` (`pyproject.toml` `2.9.2`, tag `v2.9.2`, di GitHub Releases).
 - **Suite pengujian lengkap:** **936 passed, 3 skipped** (`113.73s`, 3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).

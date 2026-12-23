@@ -5059,6 +5059,31 @@ class NexusApplication:
             ui.update_activity(f"Tool: {name}")
         self.output(f"⚙ Menjalankan tool: {name}")
 
+    def _confirm_agent_tool_call(self, spec, arguments) -> bool:
+        if not getattr(self, "interactive_terminal", False):
+            return False
+        import json as _json
+        try:
+            args_preview = _json.dumps(arguments or {}, ensure_ascii=False)
+        except Exception:
+            args_preview = str(arguments or {})
+        if len(args_preview) > 240:
+            args_preview = args_preview[:237] + "..."
+        ui = getattr(self, "_conversation_ui", None)
+        if ui is not None and hasattr(ui, "stop_activity"):
+            try: ui.stop_activity()
+            except Exception: pass
+        try:
+            self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
+            answer = self.input_fn("Izinkan aksi ini? [y/N] > ").strip().lower()
+            return answer in {"y", "ya", "yes"}
+        except Exception:
+            return False
+        finally:
+            if ui is not None and hasattr(ui, "begin_activity"):
+                try: ui.begin_activity("Agent berpikir... (Ctrl+C: stop)")
+                except Exception: pass
+
     def _format_tool_details(self):
         turn_log = getattr(self, "_turn_tool_log", None) or []
         all_log = getattr(self, "_agent_activity_log", None) or []
@@ -5753,7 +5778,7 @@ class NexusApplication:
                     last_exc = fb_exc
         raise last_exc
 
-    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None):
+    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None, todo_state=None):
         from .agent_tools import build_readonly_agent_registry
 
         return build_readonly_agent_registry(
@@ -5774,6 +5799,7 @@ class NexusApplication:
             search_client_factory=self._build_web_search_client,
             on_tool_call=self._record_agent_tool_call,
             user_prompt=user_prompt,
+            todo_state=todo_state,
             deep_agent=bool(getattr(self, "_deep_agent_enabled", False)),
             delegate_send_fn=(
                 (lambda req: self._send_with_resilience(self.selected_provider, req))
@@ -6146,6 +6172,7 @@ class NexusApplication:
             self._active_conversation_provider = None
             session_id = None
 
+        tool_filter_prompt = message
         if history_enabled:
 
             if session_id is None:
@@ -6162,6 +6189,18 @@ class NexusApplication:
                 context = self.history_manager.get_context(
                     session_id, limit=30
                 )
+                prev_user_msg = next(
+                    (
+                        str(item.get("content", "")).strip()
+                        for item in reversed(context)
+                        if isinstance(item, dict)
+                        and item.get("role") == "user"
+                        and str(item.get("content", "")).strip()
+                    ),
+                    "",
+                )
+                if prev_user_msg:
+                    tool_filter_prompt = f"{prev_user_msg}\n{message}"
                 compressed = compress_history_context(
                     context,
                     max_chars=12_000,
@@ -6369,19 +6408,65 @@ class NexusApplication:
             elif self._agent_enabled:
                 from .agent_loop import AgentLoopRunner
 
+                if not isinstance(getattr(self, "_agent_todos", None), list):
+                    self._agent_todos = []
+                def _todo_status_text():
+                    items = getattr(self, "_agent_todos", None) or []
+                    if not [it for it in items if it.get("status") in ("pending", "in_progress")]:
+                        return ""
+                    marks = {"done": "[x]", "in_progress": "[/]", "pending": "[ ]"}
+                    return "\n".join(f"{marks.get(it.get('status'), '[ ]')} {it.get('id')}. {it.get('title')}" for it in items)
                 agent_sources = []
+                agent_stream_emitted = False
                 if not hasattr(self, '_generated_images_buffer'):
                     self._generated_images_buffer = []
+                agent_sticky_send = self._make_sticky_agent_send(self.selected_provider, self.selected_model)
+
+                async def _stream_agent_final(final_req):
+                    nonlocal stream_started, agent_stream_emitted
+                    if ui is not None and hasattr(ui, "stop_activity"):
+                        try: ui.stop_activity()
+                        except Exception: pass
+                    emitted_any = False
+                    stream_active = False
+                    try:
+                        ui.begin_stream(self._paint(f"▎ {self.selected_provider}", CYAN))
+                        stream_started = True
+                        stream_active = True
+                        def _on_chunk(chunk):
+                            nonlocal emitted_any
+                            if chunk: emitted_any = True
+                            ui.write_stream(chunk)
+                        resp = await self.engine.send_stream(self.selected_provider, final_req, _on_chunk)
+                        if emitted_any: agent_stream_emitted = True
+                        return resp
+                    except Exception:
+                        if emitted_any: raise
+                        if stream_active:
+                            try: ui.finish_stream()
+                            except Exception: pass
+                            stream_active = False
+                            stream_started = False
+                        return await agent_sticky_send(final_req)
+                    finally:
+                        if stream_active:
+                            try: ui.finish_stream()
+                            except Exception: pass
+
                 runner = AgentLoopRunner(
-                    send_fn=self._make_sticky_agent_send(self.selected_provider, self.selected_model),
+                    send_fn=agent_sticky_send,
+                    stream_final_fn=(_stream_agent_final if (self.interactive_terminal and ui is not None) else None),
+                    todo_status_fn=_todo_status_text,
                     registry=self._build_agent_registry(
                         sources_out=agent_sources,
                         generated_images_out=self._generated_images_buffer,
                         search_engine_out=agent_search_engines,
-                        user_prompt=request.message,
+                        user_prompt=tool_filter_prompt,
+                        todo_state=self._agent_todos,
                     ),
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
+                    confirm_fn=self._confirm_agent_tool_call,
                     max_tool_output_chars=(4_000 if self.selected_provider == "groq" else 6_000),
                     max_working_chars=(8_000 if self.selected_provider == "groq" else 24_000),
                     tool_output_limits=({"web_search": 1_800, "read_url": 1_800} if self.selected_provider == "groq" else None),
@@ -6401,6 +6486,11 @@ class NexusApplication:
                 finally:
                     if ui is not None and hasattr(ui, "stop_activity"):
                         ui.stop_activity()
+                if self.interactive_terminal and ui is not None and not agent_stream_emitted and response.content:
+                    ui.begin_stream(self._paint(f"▎ {response.provider}", CYAN))
+                    stream_started = True
+                    try: ui.write_stream(response.content)
+                    finally: ui.finish_stream()
                 if agent_sources and not client_search_sources:
                     deduped = []
                     seen_urls = set()
@@ -6558,7 +6648,7 @@ class NexusApplication:
         self._render_connection_status()
         elapsed = time.perf_counter() - started
 
-        if not live_stream:
+        if not live_stream and not stream_started:
             if ui is not None and hasattr(ui, "stream_text_smooth"):
                 ui.stream_text_smooth(
                     response.content,
@@ -7870,6 +7960,50 @@ class NexusApplication:
             finally:
                 self.vault.close()
 
+_TERMUX_SCHEDULER_JOB_ID = 9127
+
+
+def _scheduler_wrapper_path():
+    from pathlib import Path as _Path
+    return _Path.home() / ".local" / "state" / "cyhoedduss" / "run_due_jobs.sh"
+
+
+def install_termux_scheduler(interval_minutes: int = 15) -> int:
+    import subprocess as _subprocess
+    from pathlib import Path as _Path
+    scheduler_bin = shutil.which("termux-job-scheduler")
+    if not scheduler_bin:
+        print("Perintah 'termux-job-scheduler' tidak ditemukan. Pasang dulu: pkg install termux-api (beserta aplikasi Termux:API dari F-Droid/GitHub).", file=sys.stderr)
+        return 1
+    minutes = max(15, int(interval_minutes))
+    wrapper = _scheduler_wrapper_path()
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
+    log_file = wrapper.parent / "logs" / "scheduler.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    sh_bin = "/data/data/com.termux/files/usr/bin/sh" if _Path("/data/data/com.termux/files/usr/bin/sh").exists() else "/bin/sh"
+    src_dir = str(_Path(__file__).resolve().parents[1])
+    wrapper.write_text(f"#!{sh_bin}\nexport PYTHONPATH=\"{src_dir}${{PYTHONPATH:+:$PYTHONPATH}}\"\nexec \"{sys.executable}\" -m cyhoedduss --run-due-jobs >> \"{log_file}\" 2>&1\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    proc = _subprocess.run([scheduler_bin, "--script", str(wrapper), "--job-id", str(_TERMUX_SCHEDULER_JOB_ID), "--period-ms", str(minutes * 60 * 1000), "--network", "any", "--persisted", "true"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(f"Gagal memasang termux-job-scheduler: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
+        return proc.returncode or 1
+    print(f"Jadwal otomatis terpasang (job-id {_TERMUX_SCHEDULER_JOB_ID}, tiap {minutes} menit).\nWrapper: {wrapper}\nLog: {log_file}")
+    return 0
+
+
+def uninstall_termux_scheduler() -> int:
+    import subprocess as _subprocess
+    scheduler_bin = shutil.which("termux-job-scheduler")
+    if scheduler_bin:
+        _subprocess.run([scheduler_bin, "--cancel", "--job-id", str(_TERMUX_SCHEDULER_JOB_ID)], capture_output=True, text=True)
+    wrapper = _scheduler_wrapper_path()
+    if wrapper.exists():
+        wrapper.unlink()
+    print(f"Jadwal otomatis dicabut (job-id {_TERMUX_SCHEDULER_JOB_ID}).")
+    return 0
+
+
 def main(argv=None):
     error_log.install_hooks()
     args = sys.argv[1:] if argv is None else list(argv)
@@ -7877,6 +8011,19 @@ def main(argv=None):
         app = NexusApplication()
         app.run_due_schedules()
         return
+    if args and args[0] == "--install-scheduler":
+        if len(args) > 2:
+            print("Penggunaan: cyhoedduss --install-scheduler [MENIT>=15]", file=sys.stderr)
+            raise SystemExit(2)
+        minutes = 15
+        if len(args) == 2:
+            try: minutes = int(args[1])
+            except ValueError:
+                print("Interval menit harus berupa bilangan bulat (minimal 15).", file=sys.stderr)
+                raise SystemExit(2)
+        raise SystemExit(install_termux_scheduler(minutes))
+    if args == ["--uninstall-scheduler"]:
+        raise SystemExit(uninstall_termux_scheduler())
 
     if not args:
         NexusApplication().run_cli(setup=False, new_session=False)
@@ -7891,10 +8038,13 @@ def main(argv=None):
             NexusApplication().run_cli(setup=False, new_session=True)
             return
         if lowered in ("-h", "--help"):
-            print("Penggunaan: cyhoedduss [setup | --new | --help]")
-            print("  cyhoedduss         Langsung masuk chat (lanjutkan sesi terakhir)")
-            print("  cyhoedduss setup   Buka antarmuka pengaturan lengkap")
-            print("  cyhoedduss --new   Langsung masuk chat dengan sesi baru")
+            print("Penggunaan: cyhoedduss [setup | --new | --run-due-jobs | --install-scheduler [MENIT] | --uninstall-scheduler | --help]")
+            print("  cyhoedduss                       Langsung masuk chat (lanjutkan sesi terakhir)")
+            print("  cyhoedduss setup                 Buka antarmuka pengaturan lengkap")
+            print("  cyhoedduss --new                 Langsung masuk chat dengan sesi baru")
+            print("  cyhoedduss --run-due-jobs        Jalankan jadwal jatuh tempo sekali")
+            print("  cyhoedduss --install-scheduler   Pasang ke termux-job-scheduler (min 15 menit)")
+            print("  cyhoedduss --uninstall-scheduler Cabut dari termux-job-scheduler")
             return
 
     unknown = " ".join(args)
