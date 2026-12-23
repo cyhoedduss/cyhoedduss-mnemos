@@ -179,6 +179,9 @@ class HermesTerminalUI:
         self._activity_start = 0.0
         self._activity_active = False
         self._activity_step = 0
+        self._tool_calls_turn: list[dict[str, str]] = []
+        self._tool_calls_last: list[dict[str, str]] = []
+        self._tool_details_open = False
 
         self._busy = False
         self._turn_count = 0
@@ -550,7 +553,7 @@ class HermesTerminalUI:
         frags: list[tuple[str, str]] = []
         frags.extend(self._shimmer_thinking_fragments(lbl, step))
         frags.append(("class:spinner-dim", f"  ({_format_elapsed(elapsed)})"))
-        if tool_lbl:
+        if tool_lbl and not self._tool_calls_turn:
             gear_frames = ("⚙", "⟳")
             gear = gear_frames[(step // 2) % len(gear_frames)]
             clean_tool = tool_lbl.lstrip("⚙").strip().lower()
@@ -565,6 +568,34 @@ class HermesTerminalUI:
                 frags.append(("#6C6C6C", f"{gear} {clean_tool}"))
         return frags
 
+    def _get_tool_detail_fragments(self) -> list[tuple[str, str]]:
+        with self._lock:
+            items = list(self._tool_calls_turn or self._tool_calls_last)
+            width = max(24, self._term_width())
+        if not items:
+            return [("class:status-bar-dim", " [Detail Tool] Belum ada tool yang dijalankan. (TAB untuk tutup)")]
+        shown = items[-6:]
+        start_idx = len(items) - len(shown) + 1
+        lines: list[tuple[str, str]] = [
+            ("#5FAFAF bold", f" ── Detail Eksekusi Tool ({len(items)}) [TAB: tutup] "),
+            ("class:status-bar-dim", "─" * max(0, width - 48)),
+            ("", "\n"),
+        ]
+        for offset, item in enumerate(shown):
+            idx = start_idx + offset
+            ts = item.get("time") or "--:--:--"
+            tool = item.get("tool") or "-"
+            detail = (item.get("detail") or "").strip()
+            line_txt = f"  {idx}. [{ts}] {tool}"
+            if detail:
+                line_txt += f" — {detail}"
+            if len(line_txt) > width - 1:
+                line_txt = line_txt[: width - 4] + "..."
+            lines.append(("#5FAFAF", line_txt))
+            if offset < len(shown) - 1:
+                lines.append(("", "\n"))
+        return lines
+
     def _get_status_bar_fragments(self) -> list[tuple[str, str]]:
         with self._lock:
             width = self._term_width()
@@ -578,6 +609,25 @@ class HermesTerminalUI:
             )
             turn_txt = f"turn {self._turn_count}"
             show_state = st_upper in ("ONLINE", "OFFLINE")
+            active_tools = len(self._tool_calls_turn)
+            last_tools = len(self._tool_calls_last)
+            is_active = self._activity_active
+            last_name = (
+                self._tool_calls_turn[-1].get("tool", "")
+                if self._tool_calls_turn
+                else ""
+            )
+            if is_active and active_tools > 0:
+                short_name = last_name if len(last_name) <= 18 else last_name[:15] + "..."
+                if width < 48:
+                    return [
+                        ("#5FAFAF", f" ⚙ [{active_tools}] {short_name} "),
+                        ("class:status-bar-dim", "[TAB] "),
+                    ]
+                return [
+                    ("#5FAFAF", f" ⚙ [STATUS] Tool #{active_tools}: {short_name} "),
+                    ("class:status-bar-dim", "[TAB: detail] "),
+                ]
             if width < 48:
                 frags = [
                     ("class:status-bar", " "),
@@ -588,6 +638,8 @@ class HermesTerminalUI:
                         ("class:status-bar-dim", " · "),
                         (st_style, st_label),
                     ])
+                if last_tools > 0:
+                    frags.append(("#5F875F", f" · ✅{last_tools}"))
                 frags.append(("class:status-bar", " "))
                 return frags
             frags = [
@@ -599,7 +651,11 @@ class HermesTerminalUI:
                     ("class:status-bar-dim", " · "),
                     (st_style, st_label),
                 ])
-            frags.append(("class:status-bar-dim", f" · {turn_txt} "))
+            if last_tools > 0:
+                frags.append(("#5F875F", f" · ✅ {last_tools} tool [TAB]"))
+            else:
+                frags.append(("class:status-bar-dim", f" · {turn_txt}"))
+            frags.append(("class:status-bar", " "))
             return frags
 
     def begin_activity(self, label: str = "thinking") -> None:
@@ -608,6 +664,8 @@ class HermesTerminalUI:
             self._activity_label = self._clean_activity_label(label)
             self._activity_start = time.monotonic()
             self._activity_tool_label = ""
+            self._tool_calls_turn = []
+            self._tool_details_open = False
             self._activity_active = True
             self._activity_step = 0
             self._activity_stop.clear()
@@ -626,6 +684,21 @@ class HermesTerminalUI:
         thread.start()
         self._invalidate(min_interval=0.0)
 
+    def record_tool_call(self, name: str, detail: str = "", ts: str = "") -> None:
+        tool_name = str(name or "").strip()
+        if not tool_name:
+            return
+        with self._lock:
+            self._tool_calls_turn.append({
+                "time": str(ts or ""),
+                "tool": tool_name,
+                "detail": str(detail or ""),
+            })
+            self._activity_tool_label = f"Tool #{len(self._tool_calls_turn)}: {tool_name}"
+            if not self._activity_active:
+                self.begin_activity(self._activity_label or "thinking")
+        self._invalidate(min_interval=0.05)
+
     def update_activity(self, label: str) -> None:
         cleaned = self._clean_activity_label(label)
         with self._lock:
@@ -643,11 +716,16 @@ class HermesTerminalUI:
 
     def stop_activity(self) -> None:
         thread: threading.Thread | None = None
+        completed_tools = 0
         with self._lock:
             if not self._activity_active and self._activity_thread is None:
                 return
             self._activity_active = False
             self._activity_tool_label = ""
+            if self._tool_calls_turn:
+                completed_tools = len(self._tool_calls_turn)
+                self._tool_calls_last = list(self._tool_calls_turn)
+                self._tool_calls_turn = []
             self._activity_stop.set()
             thread = self._activity_thread
             self._activity_thread = None
@@ -657,6 +735,11 @@ class HermesTerminalUI:
                     self._last_elapsed = elapsed
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=0.3)
+        if completed_tools > 0:
+            self._emit_scrollback(
+                f"{_DIM}{_EMERALD}✅ Selesai: {completed_tools} tool berhasil "
+                f"dieksekusi (Tekan TAB untuk detail){_RST}"
+            )
         self._invalidate(min_interval=0.0)
 
     # ------------------------------------------------------------------
@@ -670,8 +753,11 @@ class HermesTerminalUI:
             or stripped.startswith("Tool:")
             or stripped.startswith("⚙")
         )
-        if not is_tool_line:
-            self.stop_activity()
+        if is_tool_line:
+            tool_name = stripped.split(":", 1)[1].strip() if ":" in stripped else stripped.lstrip("⚙").strip()
+            self.record_tool_call(tool_name)
+            return
+        self.stop_activity()
         if not text:
             self._emit_scrollback("")
             return
@@ -897,7 +983,7 @@ class HermesTerminalUI:
         def _spinner_height() -> int:
             if not self._activity_active:
                 return 0
-            return 2 if self._activity_tool_label else 1
+            return 2 if (self._activity_tool_label and not self._tool_calls_turn) else 1
 
         spinner_widget = ConditionalContainer(
             Window(
@@ -906,6 +992,23 @@ class HermesTerminalUI:
                 wrap_lines=False,
             ),
             filter=Condition(lambda: bool(self._activity_active)),
+        )
+
+        def _detail_panel_height() -> int:
+            if not self._tool_details_open:
+                return 0
+            items = self._tool_calls_turn or self._tool_calls_last
+            if not items:
+                return 1
+            return min(len(items), 6) + 1
+
+        tool_detail_panel = ConditionalContainer(
+            Window(
+                content=FormattedTextControl(self._get_tool_detail_fragments),
+                height=_detail_panel_height,
+                wrap_lines=False,
+            ),
+            filter=Condition(lambda: bool(self._tool_details_open)),
         )
 
         status_bar = Window(
@@ -931,6 +1034,7 @@ class HermesTerminalUI:
                 [
                     Window(height=0),
                     spinner_widget,
+                    tool_detail_panel,
                     status_bar,
                     input_rule_top,
                     input_area,
@@ -1007,6 +1111,24 @@ class HermesTerminalUI:
             t = threading.Thread(target=_submit_worker, args=(cleaned,), daemon=True)
             self._worker_thread = t
             t.start()
+
+        @kb.add("tab", eager=True)
+        def _handle_tab(event) -> None:
+            buf = input_area.buffer
+            if buf.complete_state:
+                buf.complete_next()
+                return
+            if buf.text.lstrip().startswith("/"):
+                buf.start_completion(select_first=True)
+                return
+            with self._lock:
+                has_items = bool(self._tool_calls_turn or self._tool_calls_last or self._activity_active)
+                if has_items or self._tool_details_open:
+                    self._tool_details_open = not self._tool_details_open
+            try:
+                event.app.invalidate()
+            except Exception:
+                self._invalidate(min_interval=0.0)
 
         @kb.add("c-c")
         def _handle_ctrl_c(event) -> None:

@@ -1388,3 +1388,142 @@ html, body {
     color: #ff7b72;
     background: rgba(255, 123, 114, 0.14);
 }
+
+
+/* --- Single Dynamic Tool Status Banner (v2.9.1) --- */
+.tool-status-banner {
+    flex: 0 0 auto;
+    align-self: flex-start;
+    width: min(100%, 540px);
+    max-width: 96%;
+    min-height: 34px;
+    margin: 4px 0 8px 0;
+    box-sizing: border-box;
+    border-radius: 10px;
+    border: 1px solid rgba(229, 192, 123, 0.28);
+    background: rgba(229, 192, 123, 0.08);
+    overflow: visible;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.tool-status-banner.is-active {
+    border-color: rgba(229, 192, 123, 0.52);
+    background: rgba(229, 192, 123, 0.10);
+}
+
+.tool-status-banner.is-done {
+    border-color: rgba(126, 200, 146, 0.34);
+    background: rgba(126, 200, 146, 0.07);
+}
+
+.tool-banner-toggle {
+    width: 100%;
+    min-height: 34px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 11px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text, #e8e2d5);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+}
+
+.tool-banner-toggle:focus-visible {
+    outline: 1px solid var(--gold, #e5c07b);
+    outline-offset: -2px;
+}
+
+.tool-banner-icon {
+    flex: 0 0 auto;
+    font-size: 13px;
+    line-height: 1;
+}
+
+.tool-status-banner.is-active .tool-banner-icon.tool-gear {
+    animation: toolGearSpin 1.1s linear infinite;
+}
+
+.tool-banner-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 500;
+    color: var(--gold, #e5c07b);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tool-status-banner.is-done .tool-banner-summary {
+    color: #9dd4ab;
+}
+
+.tool-banner-action {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--muted, #a9a295);
+    white-space: nowrap;
+    text-decoration: underline;
+    text-decoration-color: rgba(229, 192, 123, 0.35);
+    text-underline-offset: 2px;
+}
+
+.tool-banner-list {
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 6px 11px 8px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+    background: rgba(0, 0, 0, 0.16);
+}
+
+.tool-banner-list[hidden] {
+    display: none;
+}
+
+.tool-banner-item {
+    font-size: 11.5px;
+    line-height: 1.35;
+}
+
+.tool-banner-item-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.tool-banner-idx {
+    color: var(--muted, #a9a295);
+    flex: 0 0 auto;
+}
+
+.tool-banner-name {
+    color: #7cc9c9;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-weight: 500;
+    word-break: break-word;
+}
+
+.tool-banner-ts {
+    margin-left: auto;
+    font-size: 10.5px;
+    color: var(--muted, #a9a295);
+    flex: 0 0 auto;
+}
+
+.tool-banner-detail {
+    margin-top: 1px;
+    padding-left: 16px;
+    font-size: 11px;
+    color: var(--muted, #b5ae9e);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-word;
+}

@@ -205,6 +205,15 @@ class WebChatConversationUI:
                 "text": self._clean(label or ""),
             })
 
+    def record_tool_call(self, name, detail="", ts=""):
+        with self._lock:
+            self._publish_locked({
+                "type": "tool_call",
+                "name": self._clean(name or ""),
+                "detail": self._clean(detail or ""),
+                "ts": self._clean(ts or ""),
+            })
+
     def stop_activity(self):
         with self._lock:
             self._publish_locked({

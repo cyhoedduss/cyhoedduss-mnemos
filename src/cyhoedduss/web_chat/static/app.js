@@ -207,7 +207,155 @@
         scrollToBottom(false);
     }
 
+    let activeToolBanner = null;
+
+    function categorizeToolName(name) {
+        const low = String(name || "").toLowerCase();
+        if (/web_search|read_url|search|browse|http/.test(low)) return "riset web";
+        if (/storage|file|read_|write_|list_|upload|trash|download/.test(low)) return "storage";
+        if (/memory|mem_/.test(low)) return "memori";
+        if (/history|conversation/.test(low)) return "riwayat";
+        if (/image|img|generate_image/.test(low)) return "gambar";
+        if (/schedule|cron|reminder/.test(low)) return "jadwal";
+        if (/system|status|time|python|exec/.test(low)) return "sistem";
+        return "tool";
+    }
+
+    function summarizeToolCategories(tools) {
+        const seen = [];
+        tools.forEach((t) => {
+            const cat = categorizeToolName(t.name);
+            if (!seen.includes(cat)) seen.push(cat);
+        });
+        if (seen.length === 0) return "";
+        if (seen.length === 1) return seen[0];
+        if (seen.length === 2) return `${seen[0]} & ${seen[1]}`;
+        return `${seen[0]}, ${seen[1]} +${seen.length - 2}`;
+    }
+
+    function renderToolBanner(banner, done = false) {
+        if (!banner || !banner.el) return;
+        const count = banner.tools.length;
+        const cats = summarizeToolCategories(banner.tools);
+        const catSuffix = cats && cats !== "tool" ? ` (${cats})` : "";
+        banner.el.classList.toggle("is-done", done);
+        banner.el.classList.toggle("is-active", !done);
+        banner.iconEl.textContent = done ? "✅" : "⚙";
+        banner.iconEl.classList.toggle("tool-gear", !done);
+        if (done) {
+            banner.summaryEl.textContent = `${count} tool berhasil dieksekusi`;
+            banner.actionEl.textContent = banner.expanded ? "Tutup ringkasan" : "Ketuk untuk ringkasan";
+        } else {
+            banner.summaryEl.textContent = `Menjalankan ${count} tool${catSuffix}...`;
+            banner.actionEl.textContent = banner.expanded ? "Tutup Detail" : "Lihat Detail";
+        }
+        banner.headerBtn.setAttribute("aria-expanded", banner.expanded ? "true" : "false");
+        banner.listEl.hidden = !banner.expanded;
+        banner.listEl.replaceChildren();
+        banner.tools.forEach((item, idx) => {
+            const row = document.createElement("div");
+            row.className = "tool-banner-item";
+            const head = document.createElement("div");
+            head.className = "tool-banner-item-head";
+            const num = document.createElement("span");
+            num.className = "tool-banner-idx";
+            num.textContent = `${idx + 1}.`;
+            const nameEl = document.createElement("span");
+            nameEl.className = "tool-banner-name";
+            nameEl.textContent = item.name || "tool";
+            head.appendChild(num);
+            head.appendChild(nameEl);
+            if (item.ts) {
+                const tsEl = document.createElement("span");
+                tsEl.className = "tool-banner-ts";
+                tsEl.textContent = item.ts;
+                head.appendChild(tsEl);
+            }
+            row.appendChild(head);
+            if (item.detail) {
+                const detEl = document.createElement("div");
+                detEl.className = "tool-banner-detail";
+                detEl.textContent = item.detail;
+                row.appendChild(detEl);
+            }
+            banner.listEl.appendChild(row);
+        });
+    }
+
+    function recordToolInBanner(name, detail = "", ts = "") {
+        removeWelcome();
+        const cleanName = String(name || "").trim() || "tool";
+        if (!activeToolBanner || !activeToolBanner.el || !activeToolBanner.el.isConnected) {
+            const el = document.createElement("div");
+            el.className = "tool-status-banner is-active";
+
+            const headerBtn = document.createElement("button");
+            headerBtn.type = "button";
+            headerBtn.className = "tool-banner-toggle";
+            headerBtn.setAttribute("aria-expanded", "false");
+
+            const iconEl = document.createElement("span");
+            iconEl.className = "tool-banner-icon tool-gear";
+            iconEl.textContent = "⚙";
+
+            const summaryEl = document.createElement("span");
+            summaryEl.className = "tool-banner-summary";
+
+            const actionEl = document.createElement("span");
+            actionEl.className = "tool-banner-action";
+
+            headerBtn.appendChild(iconEl);
+            headerBtn.appendChild(summaryEl);
+            headerBtn.appendChild(actionEl);
+
+            const listEl = document.createElement("div");
+            listEl.className = "tool-banner-list";
+            listEl.hidden = true;
+
+            el.appendChild(headerBtn);
+            el.appendChild(listEl);
+
+            const banner = {
+                el,
+                headerBtn,
+                iconEl,
+                summaryEl,
+                actionEl,
+                listEl,
+                tools: [],
+                expanded: false,
+                done: false,
+            };
+
+            headerBtn.addEventListener("click", () => {
+                banner.expanded = !banner.expanded;
+                renderToolBanner(banner, banner.done);
+                updateTurnBottomSpace();
+            });
+
+            ensureTurnSpacerAtEnd();
+            if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
+                messages.insertBefore(el, thinkingIndicator);
+            } else {
+                messages.insertBefore(el, turnSpacer);
+            }
+            activeToolBanner = banner;
+        }
+        activeToolBanner.tools.push({
+            name: cleanName,
+            detail: String(detail || "").trim(),
+            ts: String(ts || "").trim(),
+        });
+        renderToolBanner(activeToolBanner, false);
+        updateTurnBottomSpace();
+    }
+
     function finalizeActiveToolChips() {
+        if (activeToolBanner && activeToolBanner.el && activeToolBanner.el.isConnected) {
+            activeToolBanner.done = true;
+            renderToolBanner(activeToolBanner, true);
+        }
+        activeToolBanner = null;
         messages.querySelectorAll(".tool-chip.tool-chip-active").forEach((el) => {
             el.className = "tool-chip";
         });
@@ -672,23 +820,10 @@
 
         const trimmedStart = text.trimStart();
         if (trimmedStart.startsWith("⚙ ")) {
-            removeWelcome();
-            const chip = document.createElement("div");
-            chip.className = "tool-chip tool-chip-active";
-            const gear = document.createElement("span");
-            gear.className = "tool-gear";
-            gear.textContent = "⚙";
-            const label = document.createElement("span");
-            label.textContent = trimmedStart.slice(2).trim();
-            chip.appendChild(gear);
-            chip.appendChild(label);
-            ensureTurnSpacerAtEnd();
-            if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
-                messages.insertBefore(chip, thinkingIndicator);
-            } else {
-                messages.insertBefore(chip, turnSpacer);
-            }
-            updateTurnBottomSpace();
+            const rawTool = trimmedStart.slice(2).trim();
+            const colonIdx = rawTool.indexOf(":");
+            const toolName = colonIdx >= 0 ? rawTool.slice(colonIdx + 1).trim() : rawTool;
+            recordToolInBanner(toolName);
             return;
         }
 
@@ -964,7 +1099,20 @@
                 break;
 
             case "activity_start":
+                activeToolBanner = null;
+                updateThinking();
+                break;
+
             case "activity_update":
+                updateThinking();
+                break;
+
+            case "tool_call":
+                recordToolInBanner(
+                    typeof event.name === "string" ? event.name : "tool",
+                    typeof event.detail === "string" ? event.detail : "",
+                    typeof event.ts === "string" ? event.ts : ""
+                );
                 updateThinking();
                 break;
 

@@ -13,6 +13,7 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 GOLD = "\033[38;5;220m"
 BRONZE = "\033[38;5;172m"
 SAGE = "\033[38;5;108m"
+TEAL = "\033[38;5;73m"
 IVORY = "\033[38;5;252m"
 MUTED = "\033[38;5;244m"
 RED = "\033[38;5;167m"
@@ -51,6 +52,9 @@ class PlainTerminalConversationUI:
         self._activity_frame = 0
         self._activity_stop = None
         self._activity_thread = None
+        self._tool_calls_turn = []
+        self._tool_calls_last = []
+        self._activity_tool_text = ""
 
     def set_status(self, status):
         new_status = str(status)
@@ -108,16 +112,23 @@ class PlainTerminalConversationUI:
             sys.stdout.write("\r\033[K")
             sys.stdout.flush()
 
+    def _format_activity_line_locked(self, frame):
+        base = f"{BRONZE}{frame} {self._activity_label}{RESET}"
+        if self._activity_tool_text:
+            return f"{base} {DIM}{MUTED}│{RESET} {TEAL}{self._activity_tool_text}{RESET}"
+        return base
+
     def begin_activity(self, label="Agent berpikir..."):
+        with self._lock:
+            self._tool_calls_turn = []
+            self._activity_tool_text = ""
         if not self.color:
             return
         with self._lock:
             self._activity_label = str(label or "Agent berpikir...")
             self._activity_frame = 0
             first_frame = self.SPINNER_FRAMES[0]
-            sys.stdout.write(
-                f"\r\033[K{BOLD}{GOLD}{first_frame} {self._activity_label}{RESET}"
-            )
+            sys.stdout.write(f"\r\033[K{self._format_activity_line_locked(first_frame)}")
             sys.stdout.flush()
             self._activity_frame = 1
             if self._activity_thread is None or not self._activity_thread.is_alive():
@@ -136,7 +147,7 @@ class PlainTerminalConversationUI:
                                 self.SPINNER_FRAMES
                             )
                             sys.stdout.write(
-                                f"\r\033[K{BOLD}{GOLD}{frame} {self._activity_label}{RESET}"
+                                f"\r\033[K{self._format_activity_line_locked(frame)}"
                             )
                             sys.stdout.flush()
 
@@ -145,6 +156,31 @@ class PlainTerminalConversationUI:
                 )
                 self._activity_thread = t
                 t.start()
+
+    def record_tool_call(self, name, detail="", ts=""):
+        tool_name = str(name or "").strip()
+        if not tool_name:
+            return
+        with self._lock:
+            self._tool_calls_turn.append({
+                "time": str(ts or ""),
+                "tool": tool_name,
+                "detail": str(detail or ""),
+            })
+            count = len(self._tool_calls_turn)
+            short_name = tool_name if len(tool_name) <= 28 else tool_name[:25] + "..."
+        tool_badge = f"⚙ tool #{count}: {short_name}"
+        if self.color:
+            with self._lock:
+                self._activity_tool_text = tool_badge
+                if not self._activity_label:
+                    self.begin_activity("Agent berpikir...")
+                    self._activity_tool_text = tool_badge
+                frame = self.SPINNER_FRAMES[
+                    self._activity_frame % len(self.SPINNER_FRAMES)
+                ]
+                sys.stdout.write(f"\r\033[K{self._format_activity_line_locked(frame)}")
+                sys.stdout.flush()
 
     def update_activity(self, label):
         if not self.color:
@@ -157,9 +193,15 @@ class PlainTerminalConversationUI:
 
     def stop_activity(self):
         thread = None
+        completed_tools = 0
         with self._lock:
             had_label = bool(self._activity_label)
             self._activity_label = ""
+            self._activity_tool_text = ""
+            if self._tool_calls_turn:
+                completed_tools = len(self._tool_calls_turn)
+                self._tool_calls_last = list(self._tool_calls_turn)
+                self._tool_calls_turn = []
             if self._activity_stop is not None:
                 self._activity_stop.set()
             thread = self._activity_thread
@@ -169,6 +211,16 @@ class PlainTerminalConversationUI:
             thread.join(timeout=0.2)
         if had_label and self.color:
             sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+        if completed_tools > 0:
+            summary = (
+                f"[CYHOEDDUSS] ── Selesai: {completed_tools} tool berhasil "
+                "dieksekusi (Ketik /details untuk melihat riwayat) ──"
+            )
+            if self.color:
+                sys.stdout.write(f"{DIM}{SAGE}{summary}{RESET}\n")
+            else:
+                sys.stdout.write(f"{summary}\n")
             sys.stdout.flush()
 
     def render_header(self):

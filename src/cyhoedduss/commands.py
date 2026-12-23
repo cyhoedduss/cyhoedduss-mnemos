@@ -44,6 +44,7 @@ class CommandProcessor:
         },
         "status": None,
         "logs": {"": 0, "clear": 0},
+        "details": None,
         "providers": None,
         "exit": None,
         "ui": {"plain": 0, "curses": 0, "web": 0, "telegram": 0},

@@ -5046,10 +5046,40 @@ class NexusApplication:
         log.append({"time": ts, "tool": name, "detail": preview})
         if len(log) > 40:
             self._agent_activity_log = log[-40:]
+        turn_log = getattr(self, "_turn_tool_log", None)
+        if not isinstance(turn_log, list):
+            turn_log = []
+            self._turn_tool_log = turn_log
+        turn_log.append({"time": ts, "tool": name, "detail": preview})
         ui = getattr(self, "_conversation_ui", None)
+        if ui is not None and hasattr(ui, "record_tool_call"):
+            ui.record_tool_call(name, detail=preview, ts=ts)
+            return
         if ui is not None and hasattr(ui, "update_activity"):
             ui.update_activity(f"Tool: {name}")
         self.output(f"⚙ Menjalankan tool: {name}")
+
+    def _format_tool_details(self):
+        turn_log = getattr(self, "_turn_tool_log", None) or []
+        all_log = getattr(self, "_agent_activity_log", None) or []
+        items = turn_log if turn_log else all_log
+        if not items:
+            return "Belum ada riwayat eksekusi tool."
+        title = (
+            f"Detail Eksekusi Tool ({len(items)} panggilan terakhir):"
+            if turn_log
+            else f"Riwayat Eksekusi Tool ({len(items)} entri terakhir):"
+        )
+        lines = [title]
+        for idx, item in enumerate(items, 1):
+            ts = item.get("time") or "--:--:--"
+            tool = item.get("tool") or "-"
+            detail = (item.get("detail") or "").strip()
+            if detail:
+                lines.append(f"  {idx}. [{ts}] {tool} — {detail}")
+            else:
+                lines.append(f"  {idx}. [{ts}] {tool}")
+        return "\n".join(lines)
 
     @staticmethod
     def _is_transient_provider_error(exc):
@@ -6363,6 +6393,7 @@ class NexusApplication:
                         "gemini", "groq", "openrouter", "zai", "cloudflare"
                     },
                 )
+                self._turn_tool_log = []
                 if ui is not None and hasattr(ui, "begin_activity"):
                     ui.begin_activity("Agent berpikir... (Ctrl+C: stop)")
                 try:
@@ -7486,6 +7517,8 @@ class NexusApplication:
                 self.output("Log error dihapus.")
             else:
                 self.output(error_log.format_logs(*command.args))
+        elif command.name == "details":
+            self.output(self._format_tool_details())
         elif command.name == "status":
             self._status()
         elif command.name == "providers":
