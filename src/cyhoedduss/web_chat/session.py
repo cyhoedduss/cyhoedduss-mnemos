@@ -1,5 +1,6 @@
 """Sequential conversation worker for CYHOEDDUSS Web Chat."""
 
+from .. import error_log
 import queue
 import threading
 
@@ -112,6 +113,7 @@ class WebChatSession:
             try:
                 self._on_message(job["message"])
             except Exception as exc:
+                error_log.capture_error(exc, "web.session")
                 job["error"] = exc
             finally:
                 with self._lock:

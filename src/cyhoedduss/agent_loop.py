@@ -8,6 +8,7 @@ import json
 import re
 from typing import Any, Awaitable, Callable
 
+from . import error_log
 from .errors import ValidationError
 from .models import ProviderRequest, ProviderResponse
 
@@ -441,6 +442,7 @@ class AgentLoopRunner:
             else:
                 rendered = str(result)
         except Exception as exc:
+            error_log.capture_error(exc, f"tool.{name}")
             return f"[TOOL_ERROR] Gagal menjalankan '{name}': {exc}"
 
         limit = self.tool_output_limits.get(name, self.max_tool_output_chars)

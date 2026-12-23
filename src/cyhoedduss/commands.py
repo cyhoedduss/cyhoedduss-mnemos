@@ -43,6 +43,7 @@ class CommandProcessor:
             "create": 1,
         },
         "status": None,
+        "logs": {"": 0, "clear": 0},
         "providers": None,
         "exit": None,
         "ui": {"plain": 0, "curses": 0, "web": 0, "telegram": 0},
@@ -203,6 +204,12 @@ class CommandProcessor:
                         )
 
                     return Command(name, ("address", address))
+
+        if name == "logs":
+            rest = tuple(parts[1:])
+            if len(rest) > 1:
+                raise ValidationError("Gunakan /logs, /logs ID, atau /logs clear.")
+            return Command(name, rest)
 
         if name == "history":
             raw = text[len(command_token):].strip()

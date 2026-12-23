@@ -1,6 +1,7 @@
 from dataclasses import replace
 from collections.abc import Mapping
 
+from . import error_log
 from .errors import (
     ProviderError,
     ProviderHTTPError,
@@ -70,7 +71,7 @@ class CoreEngine:
         provider_id: str | None,
         request: ProviderRequest,
     ) -> ProviderResponse:
-        return await self._send(provider_id, request, None)
+        return await self._send_logged(provider_id, request, None)
 
     async def send_stream(
         self,
@@ -80,7 +81,16 @@ class CoreEngine:
     ) -> ProviderResponse:
         if not callable(on_chunk):
             raise ValidationError("Invalid streaming callback.")
-        return await self._send(provider_id, request, on_chunk)
+        return await self._send_logged(provider_id, request, on_chunk)
+
+    async def _send_logged(self, provider_id, request, on_chunk):
+        try:
+            return await self._send(provider_id, request, on_chunk)
+        except Exception as exc:
+            model = getattr(request, "model", None)
+            error_log.capture_error(
+                exc, f"provider.{provider_id or 'default'}", f"{model}: {exc}")
+            raise
 
     async def _send(
         self,

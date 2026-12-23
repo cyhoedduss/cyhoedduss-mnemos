@@ -4051,6 +4051,8 @@ class NexusApplication:
             ("/image status", "Periksa gambar aktif"),
             ("/image clear", "Batalkan gambar aktif"),
             ("/status", "Periksa status aktual"),
+            ("/logs", "Ringkasan log error"),
+            ("/logs clear", "Hapus log error"),
             ("/provider list", "Daftar provider tersedia"),
             ("/provider select ID", "Pilih provider"),
             ("/provider memory status", "Periksa izin Recall"),
@@ -7478,6 +7480,12 @@ class NexusApplication:
             self._handle_brankas_command(args)
         elif command.name == "help":
             self._help()
+        elif command.name == "logs":
+            if command.args == ("clear",):
+                error_log.clear_logs()
+                self.output("Log error dihapus.")
+            else:
+                self.output(error_log.format_logs(*command.args))
         elif command.name == "status":
             self._status()
         elif command.name == "providers":

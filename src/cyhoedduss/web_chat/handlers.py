@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from http.server import BaseHTTPRequestHandler
 
+from .. import error_log
 from ..commands import CommandProcessor
 
 
@@ -225,7 +226,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             try:
                 accepted = session.submit(message, timeout=None)
-            except Exception:
+            except Exception as exc:
+                error_log.capture_error(exc, "web.message_processing_failed")
                 self._reply_json(500, {"error": "message_processing_failed"})
                 return
 
@@ -245,7 +247,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             try:
                 events = ui.drain(limit=100)
-            except Exception:
+            except Exception as exc:
+                error_log.capture_error(exc, "web.event_read_failed")
                 self._reply_json(500, {"error": "event_read_failed"})
                 return
 
@@ -258,7 +261,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                     if suggestions is not None
                     else CommandProcessor.completion_commands()
                 )
-            except Exception:
+            except Exception as exc:
+                error_log.capture_error(exc, "web.commands_unavailable")
                 self._reply_json(500, {"error": "commands_unavailable"})
                 return
 
@@ -271,7 +275,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             try:
                 state = get_state()
-            except Exception:
+            except Exception as exc:
+                error_log.capture_error(exc, "web.state_read_failed")
                 self._reply_json(500, {"error": "state_read_failed"})
                 return
 
@@ -296,7 +301,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
             except ValueError as exc:
                 self._reply_json(400, {"error": str(exc) or "invalid_action"})
                 return
-            except Exception:
+            except Exception as exc:
+                error_log.capture_error(exc, "web.action_failed")
                 self._reply_json(500, {"error": "action_failed"})
                 return
 
@@ -416,7 +422,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
             except ValueError as exc:
                 self._reply_json(400, {"error": str(exc)})
                 return
-            except Exception:
+            except Exception as exc:
+                error_log.capture_error(exc, "web.upload_failed")
                 self._reply_json(500, {"error": "upload_failed"})
                 return
             self._reply_json(200, result)

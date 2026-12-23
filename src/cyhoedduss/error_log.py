@@ -2,7 +2,9 @@
 import hashlib
 import json
 import logging
+import os
 import re
+import time
 import sys
 import threading
 import traceback
@@ -26,7 +28,8 @@ def sanitize(text, limit=300):
     text = _SECRETS[1].sub(r"\1\2[REDACTED]", text)
     for pattern in _SECRETS[2:]:
         text = pattern.sub("[REDACTED]", text)
-    return " ".join(text.replace(str(Path.home()), "~").split())[:limit]
+    text = " ".join(text.replace(str(Path.home()), "~").split())
+    return "".join(c for c in text if c.isprintable())[:limit]
 
 
 class ErrorLog:
@@ -35,11 +38,11 @@ class ErrorLog:
             Path.home() / ".local" / "state" / "cyhoedduss" / "logs" / "errors.jsonl")
         self._handler = None
         self._counts = {}
+        self._run = f"{os.getpid()}-{time.time_ns()}"
         self._lock = threading.RLock()
 
     def _write(self, entry):
         if self._handler is None:
-            import os
             os.close(_open_audit_directory(self.path.parent, create=True))
             self._handler = SecureRotatingFileHandler(
                 self.path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
@@ -69,14 +72,78 @@ class ErrorLog:
                     "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "source": source, "type": kind, "where": where,
                     "msg": sanitize(message if message is not None else exc),
-                    "count": count, "trace": trace,
+                    "count": count, "run": self._run, "trace": trace,
                 })
             return error_id
         except Exception:
             return None
 
 
+def _files(path):
+    return [path.with_name(f"{path.name}.{i}") for i in (3, 2, 1)] + [path]
+
+
+def read_entries(path):
+    entries = []
+    for file in _files(path):
+        try:
+            if file.is_symlink():
+                continue
+            lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                entry = json.loads(line)
+                if isinstance(entry, dict) and "id" in entry:
+                    entries.append(entry)
+            except ValueError:
+                pass
+    return entries
+
+
 _log = ErrorLog()
+
+
+def clear_logs():
+    with _log._lock:
+        _log._counts.clear()
+        for file in _files(_log.path):
+            file.unlink(missing_ok=True)
+
+
+def format_logs(error_id=None, limit=10):
+    groups = {}
+    for entry in read_entries(_log.path):
+        group = groups.pop(entry["id"], {"runs": {}})
+        run = entry.get("run", "")
+        group["runs"][run] = max(entry.get("count", 1), group["runs"].get(run, 0))
+        group["last"] = entry
+        groups[entry["id"]] = group  # urutan: yang terbaru di akhir
+
+    def total(group):
+        value = sum(group["runs"].values())
+        return f"{value}+" if max(group["runs"].values()) >= 10 else str(value)
+
+    if error_id:
+        wanted = error_id.strip().lower()
+        for key, group in groups.items():
+            if key.lower() == wanted:
+                e = group["last"]
+                return "\n".join(
+                    [f"{key} ({total(group)}x) {e.get('source')}",
+                     f"Waktu : {e.get('ts')}",
+                     f"Jenis : {e.get('type')} di {e.get('where')}",
+                     f"Pesan : {e.get('msg')}", "Jejak :"]
+                    + [f"  {line}" for line in e.get("trace", [])])
+        return f"ID {sanitize(error_id, 20)} tidak ditemukan."
+    if not groups:
+        return "Belum ada error tercatat."
+    rows = [f"{key} {total(g)}x {g['last'].get('source')} "
+            f"{g['last'].get('type')}: {str(g['last'].get('msg'))[:60]}"
+            for key, g in list(groups.items())[::-1][:limit]]
+    return "\n".join(rows + ["", "Detail: /logs ID | Hapus: /logs clear"])
+
 _installed = False
 
 
