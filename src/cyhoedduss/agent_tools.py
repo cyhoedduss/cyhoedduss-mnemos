@@ -237,7 +237,32 @@ def build_readonly_agent_registry(
             return "Halaman tidak dapat dibaca atau diblokir oleh proteksi SSRF."
         if sources_out is not None:
             sources_out.append((title or url, url))
-        return f"Judul: {title or url}\nURL: {url}\n\n{content}"
+        query = str(args.get("query") or "").strip()
+        try: offset = max(0, int(args.get("offset", 0) or 0))
+        except (TypeError, ValueError): offset = 0
+        try: max_chars = max(500, min(int(args.get("max_chars", 4_000) or 4_000), 12_000))
+        except (TypeError, ValueError): max_chars = 4_000
+        total_len = len(content)
+        if query and offset == 0 and total_len > max_chars:
+            q_terms = [t for t in re.split(r"\W+", query.lower()) if len(t) >= 3]
+            if q_terms:
+                best_pos, best_score = 0, -1
+                for pos in range(0, max(1, total_len - max_chars + 1), max(400, max_chars // 2)):
+                    win = content[pos:pos + max_chars].lower()
+                    sc = sum(win.count(t) for t in q_terms)
+                    if sc > best_score:
+                        best_score, best_pos = sc, pos
+                if best_score > 0:
+                    offset = best_pos
+        if offset >= total_len and total_len > 0:
+            offset = max(0, total_len - max_chars)
+        end = min(total_len, offset + max_chars)
+        chunk = content[offset:end]
+        header = f"Judul: {title or url}\nURL: {url}\n"
+        if total_len > len(chunk):
+            nxt = f" Panggil read_url lagi dengan offset={end} untuk membaca lanjutan." if end < total_len else ""
+            return f"{header}\n{chunk}\n\n[halaman dipotong: offset={offset}..{end} dari {total_len} karakter.{nxt}]"
+        return f"{header}\n{chunk}"
 
     def _memory_search(args: dict[str, Any]) -> Any:
         if smart_memory is None:
@@ -366,10 +391,10 @@ def build_readonly_agent_registry(
     ))
     registry.register(ToolSpec(
         name="read_url",
-        description="Membaca isi teks dari URL publik tertentu (dengan proteksi SSRF).",
+        description="Membaca isi teks dari URL publik tertentu (mendukung pembacaan bertahap dengan query/offset).",
         parameters={
             "type": "object",
-            "properties": {"url": {"type": "string"}},
+            "properties": {"url": {"type": "string"}, "query": {"type": "string"}, "offset": {"type": "integer"}, "max_chars": {"type": "integer"}},
             "required": ["url"],
         },
         handler=_read_url,
@@ -1050,10 +1075,33 @@ def build_readonly_agent_registry(
 
     allowed_tools = select_tools_for_prompt(user_prompt, deep_agent=deep_agent)
     if allowed_tools is not None:
-        registry._tools = {
-            name: spec
-            for name, spec in registry._tools.items()
-            if name in allowed_tools
-        }
+        _all_specs = dict(registry._tools)
+        _unloaded_specs = {n: sp for n, sp in _all_specs.items() if n not in allowed_tools}
+        registry._tools = {n: sp for n, sp in _all_specs.items() if n in allowed_tools}
+        if _unloaded_specs:
+            _CATEGORY_MAP = {
+                "storage": set(_STORAGE_BASIC_TOOLS) | set(_STORAGE_MANAGE_TOOLS),
+                "python": {"run_storage_python"},
+                "delegasi": {"delegate_task", "delegate_tasks"},
+                "todo": set(_TODO_TOOLS),
+                "sistem": {"get_system_status", "list_workspace_files", "read_workspace_file"},
+                "skill": {"skill_view", "skill_propose"},
+            }
+            def _muat_tool(args: dict[str, Any]) -> Any:
+                kat = str(args.get("kategori") or "").strip().lower()
+                if kat not in _CATEGORY_MAP:
+                    return {"error": f"Kategori tidak dikenal: '{kat}'.", "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))}
+                loaded = []
+                for tname in sorted(_CATEGORY_MAP[kat]):
+                    if tname in _unloaded_specs:
+                        registry._tools[tname] = _unloaded_specs.pop(tname)
+                        loaded.append(tname)
+                return {"loaded": loaded, "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))}
+            registry.register(ToolSpec(
+                name="muat_tool",
+                description="Muat kategori tool tambahan jika belum aktif (storage, python, delegasi, todo, sistem, skill).",
+                parameters={"type": "object", "properties": {"kategori": {"type": "string", "enum": ["storage", "python", "delegasi", "todo", "sistem", "skill"]}}, "required": ["kategori"]},
+                handler=_muat_tool,
+            ))
 
     return registry

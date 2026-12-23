@@ -314,6 +314,45 @@ def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
+def parse_tool_calls(text: str, max_calls: int = 8) -> list[tuple[str, dict[str, Any]]]:
+    """Extract one or more text-fallback tool calls (<tool_call> or JSON) in order."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    results = []
+    xml_blocks = list(re.finditer(r"<tool_call>\s*(.*?)\s*</tool_call>", text, re.S | re.I))
+    if xml_blocks:
+        for m in xml_blocks:
+            parsed = parse_tool_call(m.group(0))
+            if parsed is not None:
+                results.append(parsed)
+                if len(results) >= max_calls:
+                    break
+        if results:
+            return results
+    decoder = json.JSONDecoder()
+    pos, n = 0, len(text)
+    while pos < n and len(results) < max_calls:
+        idx = text.find("{", pos)
+        if idx == -1:
+            break
+        try: obj, end_idx = decoder.raw_decode(text, idx)
+        except ValueError:
+            pos = idx + 1
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("tool_call"), dict):
+            tc = obj["tool_call"]
+            name, args = tc.get("name"), tc.get("arguments", {})
+            if isinstance(name, str) and name.strip() and isinstance(args, dict):
+                results.append((name.strip(), args))
+                pos = end_idx
+                continue
+        pos = idx + 1
+    if results:
+        return results
+    single = parse_tool_call(text)
+    return [single] if single is not None else []
+
+
 class AgentLoopRunner:
     """Executes multi-turn tool calling on top of a single-turn send_fn."""
 
@@ -531,6 +570,11 @@ class AgentLoopRunner:
         system_fallback = self._append_system(request.system_instruction, tool_prompt)
 
         for _step in range(self.max_steps):
+            if _step > 0:
+                tool_schemas = self.registry.to_tool_schemas()
+                _tp_now = self.registry.format_prompt()
+                if _tp_now:
+                    system_fallback = self._append_system(request.system_instruction, _tp_now)
             step_msg = working_message
             if len(step_msg) > ProviderRequest.MAX_MESSAGE_LENGTH:
                 step_msg = step_msg[-ProviderRequest.MAX_MESSAGE_LENGTH:]
@@ -654,13 +698,13 @@ class AgentLoopRunner:
                 if any(isinstance(sig, str) and sig for _, _, _, sig in calls_to_run):
                     replay_thought_signatures = True
             else:
-                parsed = parse_tool_call(last_response.content)
-                if parsed is None:
+                parsed_list = parse_tool_calls(last_response.content, max_calls=self.max_calls_per_step)
+                if not parsed_list:
                     cleaned = sanitize_tool_leak(last_response.content)
                     if cleaned != last_response.content:
                         return replace(last_response, content=cleaned)
                     return last_response
-                calls_to_run = [(parsed[0], parsed[1], "", None)]
+                calls_to_run = [(p_name, p_args, "", None) for p_name, p_args in parsed_list]
 
             turn_calls: list[dict[str, Any]] = []
             turn_results: list[dict[str, Any]] = []
