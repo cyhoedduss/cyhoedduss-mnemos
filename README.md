@@ -13,14 +13,14 @@
 - **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
 - **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
-## Instalasi Cepat di Termux (`v2.9.2`)
+## Instalasi Cepat di Termux (`v3.0.0`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v2.9.2**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.0.0**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v2.9.2/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.0.0/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v2.9.2`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v3.0.0`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -67,7 +67,16 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file`, `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage`, `trash_storage_file` ke `.trash/` tanpa hapus permanen, serta `run_storage_python` dengan konfirmasi `ya`).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
-## Pembaruan Utama v2.9.2
+## Pembaruan Utama v3.0.0
+
+- **Profil Provider & Fallback Dinamis (`providers/profiles.py`):** satu sumber batas karakter, `max_calls_per_step`, `preflight_token_limit`, dan batas paralel subagent (`groq` = 1, `cloudflare` = 2, `gemini` = 4) yang otomatis dihitung ulang saat sticky fallback pindah provider (B3, B6).
+- **Batas Keras & Preflight Token (`context_compression.py`, `agent_loop.py`):** `compact_tool_working_message()` menjaga batas `max_chars` sekaligus melindungi hasil tool terbaru (B4), dan `preflight_token_limit` aktif juga di luar Gemini/`thought_signature` (B5).
+- **Cooldown 429 Konsisten & Gemini `retryDelay` (`app.py`, `providers/transport.py`):** seluruh jalur HTTP 429 dengan `retry_after` menandai cooldown model (B7), dan `retryDelay` JSON Gemini ikut diparsing sebagai fallback header.
+- **Anggaran Token, Cache Bersama & Ringkasan Riset:** `task_token_budget` (peringatan 80%, berhenti di 100%), `tool_cache` bersama lintas subagent (otomatis hapus cache file saat mutasi), serta `_summarize_research_result` yang mempertahankan angka dan URL.
+- **Efisiensi Tool Lanjutan:** loader dinamis `muat_tool(kategori)`, multi-tool pada mode fallback teks (`parse_tool_calls`), dan `read_url` bertahap (`query`, `offset`, `max_chars`).
+- **Suite Pengujian Permanen:** menambahkan `tests/test_token_efficiency.py` (9 tes regresi efisiensi token).
+
+### Sebelumnya (`v2.9.2`)
 
 - **Perbaikan `LOOP_BREAKER`:** mereset cache panggilan setelah tool mutasi berhasil agar alur baca → edit → verifikasi berjalan lancar (tetap memblokir saat gagal/ditolak).
 - **Filter Tool Lebih Ramping:** `select_tools_for_prompt` hanya membaca pesan terbaru + 1 pesan pengguna sebelumnya agar hemat token dan lebih akurat.
@@ -130,7 +139,7 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 
 ## Status Verifikasi Terbaru (2026-12-22)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v2.9.2` (`pyproject.toml` `2.9.2`, tag `v2.9.2`, di GitHub Releases).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v3.0.0` (`pyproject.toml` `3.0.0`, tag `v3.0.0`, di GitHub Releases).
 - **Suite pengujian lengkap:** **936 passed, 3 skipped** (`113.73s`, 3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).

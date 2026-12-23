@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v2.9.2}"
+REF_TAG="${CYHOEDDUSS_REF:-v3.0.0}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v2.9.2 Installer"
+echo "  CYHOEDDUSS-MNEMOS v3.0.0 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -47,7 +47,7 @@ LAUNCHER
 chmod 755 "$PREFIX_BIN/cyhoedduss"
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v2.9.2 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v3.0.0 selesai!"
 echo "Jalankan : cyhoedduss"
 echo "Setup    : cyhoedduss setup"
 echo "Opsional : termux-setup-storage (untuk akses /sdcard/Download/cyhoedduss-storage)"
