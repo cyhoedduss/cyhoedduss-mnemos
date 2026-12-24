@@ -4264,30 +4264,80 @@ class NexusApplication:
             ("/exit", "Keluar"),
         )
 
-    def _help_menu(self):
-        entries = self._help_entries()
+    def _help_section_headers(self):
+        return {
+            "/help": "Umum & Pencarian",
+            "/provider list": "Provider & Model",
+            "/history list": "Sesi & Riwayat",
+            "/project": "Proyek & Memori",
+            "/persona address": "Persona & Vault",
+            "/agent on": "Agent, Skill & Otomasi",
+            "/storage list": "File & Storage",
+            "/exit": "Sistem",
+            "/ui plain": "Antarmuka & Khusus",
+        }
+
+    def _help_groups(self):
+        headers = self._help_section_headers()
+        groups = []
+        current_title = "Umum"
+        current_items = []
+        for entry in self._help_entries():
+            cmd = entry[0]
+            if cmd in headers:
+                if current_items:
+                    groups.append((current_title, current_items))
+                current_title = headers[cmd]
+                current_items = []
+            current_items.append(entry)
+        if current_items:
+            groups.append((current_title, current_items))
+        return groups
+
+    def _run_help_selection(self, entries, title=None):
+        import shutil
 
         while self.running:
-            self._help()
+            self._clear_screen()
+            if title is None:
+                self._help()
+            else:
+                cols = shutil.get_terminal_size((80, 24)).columns
+                compact = cols < 85
+                _c = lambda code, text: f"{code}{text}\033[0m" if self.color else text
+                _gold = "\033[1;38;2;255;215;0m"
+                _amber = "\033[38;2;215;135;0m"
+                _dim = "\033[38;2;139;134;130m"
+                self.output(_c(_gold, f"Bantuan — {title}:"))
+                self.output("")
+                for number, (command, description) in enumerate(entries, start=1):
+                    num_lbl = _c(_amber, f"{number:>2}.")
+                    cmd_lbl = _c(_gold, command)
+                    if compact:
+                        self.output(f"  {num_lbl} {cmd_lbl}")
+                        self.output(f"      {description}")
+                    else:
+                        self.output(f"  {num_lbl} {cmd_lbl} — {description}")
+                self.output("")
+                self.output(f"   {_c(_dim, '0. Kembali')}")
+
             try:
                 line = self.input_fn("Bantuan > ").strip()
             except (EOFError, KeyboardInterrupt, StopIteration):
                 self.output("")
                 return
 
-            if line.lower() in ("/back", "/menu"):
+            if line in ("0",) or line.lower() in ("/back", "/menu"):
                 return
-
             if not line:
                 continue
-
             if line.lower() == "/exit":
                 self.handle_line(line)
                 return
 
             tokens = line.split(None, 1)
             if not tokens[0].isdigit():
-                self.output("Masukkan nomor perintah (atau NOMOR ARGUMEN), atau /back untuk kembali.")
+                self.output("Masukkan nomor perintah (atau NOMOR ARGUMEN), atau 0 / /back untuk kembali.")
                 self._pause_menu_result()
                 continue
 
@@ -4319,14 +4369,12 @@ class NexusApplication:
                         except (EOFError, KeyboardInterrupt, StopIteration):
                             self.output("")
                             return
-
                         if not argument:
                             self.output(f"{label} tidak boleh kosong.")
                             self._pause_menu_result()
                             cancelled = True
                             break
                         collected.append(argument)
-
                     if cancelled:
                         continue
                     command = " ".join(parts[:placeholder_idx] + collected)
@@ -4338,7 +4386,55 @@ class NexusApplication:
 
             if self.running:
                 self._pause_menu_result()
-                self._clear_screen()
+
+    def _help_menu(self):
+        groups = self._help_groups()
+        all_entries = self._help_entries()
+        show_all_num = len(groups) + 1
+
+        _c = lambda code, text: f"{code}{text}\033[0m" if self.color else text
+        _gold = "\033[1;38;2;255;215;0m"
+        _amber = "\033[38;2;215;135;0m"
+        _bronze = "\033[38;2;138;109;59m"
+        _dim = "\033[38;2;139;134;130m"
+
+        while self.running:
+            self._clear_screen()
+            self.output(_c(_gold, "Bantuan CYHOEDDUSS-MNEMOS"))
+            self.output(_c(_dim, "Pilih kategori perintah:"))
+            self.output(_c(_bronze, "────────────────────────────────────"))
+            for idx, (title, items) in enumerate(groups, start=1):
+                num_lbl = _c(_amber, f"{idx:>2}.")
+                cnt_lbl = _c(_dim, f"({len(items)})")
+                self.output(f"  {num_lbl} {title:<24} {cnt_lbl}")
+            self.output(f"  {_c(_amber, f'{show_all_num:>2}.')} Tampilkan semua perintah")
+            self.output(f"   {_c(_dim, '0. Kembali')}")
+            self.output("")
+
+            try:
+                choice = self.input_fn("Kategori > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                self.output("")
+                return
+
+            if choice == "0" or choice.lower() in ("/back", "/menu"):
+                return
+            if not choice:
+                continue
+            if not choice.isdigit():
+                self.output("Masukkan nomor kategori, atau 0 / /back untuk kembali.")
+                self._pause_menu_result()
+                continue
+
+            num = int(choice)
+            if num == show_all_num:
+                self._run_help_selection(all_entries, title=None)
+            elif 1 <= num <= len(groups):
+                title, items = groups[num - 1]
+                self._run_help_selection(items, title=title)
+            else:
+                self.output("Nomor kategori tidak tersedia.")
+                self._pause_menu_result()
 
     def _help(self):
         import shutil
