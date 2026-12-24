@@ -426,6 +426,8 @@ class AgentLoopRunner:
         self.todo_status_fn = todo_status_fn
         self.task_token_budget = int(task_token_budget) if task_token_budget is not None and int(task_token_budget) > 0 else None
         self.tool_cache: dict[str, str] | None = tool_cache
+        self._last_cumulative_tokens = 0
+        self._budget_baseline_tokens = 0
 
     def apply_provider_profile(self, provider_id: str | None, model: str | None = None) -> None:
         from .providers.profiles import get_provider_profile
@@ -437,6 +439,8 @@ class AgentLoopRunner:
         self.history_compact_threshold = prof.history_compact_threshold
         self.history_compact_item_chars = prof.history_compact_item_chars
         self.preflight_token_limit = prof.preflight_token_limit
+        self.task_token_budget = prof.task_token_budget
+        self._budget_baseline_tokens = self._last_cumulative_tokens
 
     @staticmethod
     def _estimate_request_tokens(
@@ -458,8 +462,10 @@ class AgentLoopRunner:
     def _normalize_call_signature(tool_name: str, arguments: dict[str, Any]) -> tuple[str, str]:
         normalized: dict[str, Any] = {}
         for k, v in (arguments or {}).items():
-            if isinstance(v, str) and k in {"query", "url", "text"}:
+            if isinstance(v, str) and k == "query":
                 normalized[k] = " ".join(v.strip().lower().split())
+            elif isinstance(v, str) and k in {"url", "text"}:
+                normalized[k] = " ".join(v.strip().split())
             else:
                 normalized[k] = v
         return (tool_name, json.dumps(normalized, sort_keys=True, ensure_ascii=False))
@@ -510,8 +516,12 @@ class AgentLoopRunner:
                 return f"[TOOL_DENIED] Pengguna menolak eksekusi tool '{name}'{reason}."
         if spec.handler is None:
             return f"[TOOL_ERROR] Tool '{name}' tidak memiliki handler."
+        call_args = arguments
+        if name == "read_url" and isinstance(arguments, dict):
+            eff_limit = self.tool_output_limits.get(name, self.max_tool_output_chars)
+            call_args = {**arguments, "_output_limit": eff_limit}
         try:
-            result = spec.handler(arguments)
+            result = spec.handler(call_args)
             if inspect.isawaitable(result):
                 result = await result
             if isinstance(result, (dict, list)):
@@ -568,6 +578,7 @@ class AgentLoopRunner:
         )
         system_native = self._append_system(request.system_instruction, native_hint)
         system_fallback = self._append_system(request.system_instruction, tool_prompt)
+        malformed_tool_retry_used = False
 
         for _step in range(self.max_steps):
             if _step > 0:
@@ -592,7 +603,9 @@ class AgentLoopRunner:
                 else ()
             )
             step_system = system_native if use_native_tools else system_fallback
-            if self.task_token_budget is not None and tool_steps and cumulative_tokens >= int(self.task_token_budget * 0.80):
+            self._last_cumulative_tokens = cumulative_tokens
+            _budget_used = max(0, cumulative_tokens - self._budget_baseline_tokens)
+            if self.task_token_budget is not None and tool_steps and _budget_used >= int(self.task_token_budget * 0.80):
                 step_system = self._append_system(step_system, "[ANGGARAN TOKEN HAMPIR HABIS] Hentikan pencarian tambahan dan segera susun jawaban final dari data yang sudah terkumpul.")
             elif self.max_steps >= 2 and _step == self.max_steps - 1 and tool_steps:
                 step_system = self._append_system(
@@ -700,8 +713,18 @@ class AgentLoopRunner:
             else:
                 parsed_list = parse_tool_calls(last_response.content, max_calls=self.max_calls_per_step)
                 if not parsed_list:
-                    cleaned = sanitize_tool_leak(last_response.content)
-                    if cleaned != last_response.content:
+                    raw_txt = last_response.content or ""
+                    has_broken_tc = ("<tool_call" in raw_txt.lower()) or ('"tool_call"' in raw_txt)
+                    if has_broken_tc and not malformed_tool_retry_used and _step + 1 < self.max_steps:
+                        malformed_tool_retry_used = True
+                        working_message = (
+                            f"{working_message}\n\n"
+                            "[SISTEM] JSON tool_call sebelumnya rusak atau tidak valid sehingga tidak dijalankan. "
+                            "Kirim ulang satu kali dengan JSON tool_call yang valid (tanpa teks tambahan di dalamnya)."
+                        )
+                        continue
+                    cleaned = sanitize_tool_leak(raw_txt)
+                    if cleaned != raw_txt:
                         return replace(last_response, content=cleaned)
                     return last_response
                 calls_to_run = [(p_name, p_args, "", None) for p_name, p_args in parsed_list]
@@ -742,14 +765,19 @@ class AgentLoopRunner:
                                 self.on_tool_call(tool_name, arguments)
                             except Exception:
                                 pass
-                        if self.tool_cache is not None and tool_name in self.DEFAULT_CACHEABLE_TOOLS and sig_key in self.tool_cache:
-                            tool_output = self.tool_cache[sig_key]
+                        cache_key = (
+                            f"{sig_key}|lim={self.tool_output_limits.get(tool_name, self.max_tool_output_chars)}"
+                            if tool_name == "read_url"
+                            else sig_key
+                        )
+                        if self.tool_cache is not None and tool_name in self.DEFAULT_CACHEABLE_TOOLS and cache_key in self.tool_cache:
+                            tool_output = self.tool_cache[cache_key]
                         else:
                             is_web_mut = web_tainted and (tool_name in self.mutating_tools)
                             confirm_reason = "peringatan: aksi mutasi setelah membaca konten web (risiko prompt injection)" if is_web_mut else ""
                             tool_output = await self._execute_tool(tool_name, arguments, force_confirm=is_web_mut, confirm_reason=confirm_reason)
                             if self.tool_cache is not None and tool_name in self.DEFAULT_CACHEABLE_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
-                                self.tool_cache[sig_key] = tool_output
+                                self.tool_cache[cache_key] = tool_output
                         if tool_name in self.DEFAULT_WEB_READ_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
                             web_tainted = True
                         if (
@@ -790,7 +818,8 @@ class AgentLoopRunner:
                 tool_steps,
                 max_chars=self.max_working_chars,
             )
-            if self.task_token_budget is not None and cumulative_tokens >= self.task_token_budget:
+            self._last_cumulative_tokens = cumulative_tokens
+            if self.task_token_budget is not None and max(0, cumulative_tokens - self._budget_baseline_tokens) >= self.task_token_budget:
                 break
 
         todo_note = ""

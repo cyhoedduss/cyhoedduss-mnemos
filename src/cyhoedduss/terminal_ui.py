@@ -1554,6 +1554,25 @@ class CursesConversationUI:
                 pass
             self._draw()
 
+    def confirm(self, tool_name, preview="", arguments=None):
+        """Ask for tool confirmation safely while suspending curses UI."""
+        del arguments
+
+        def _ask():
+            print(f"\n⚠ Konfirmasi tool '{tool_name}':")
+            if preview:
+                print(preview)
+            try:
+                answer = input("Izinkan aksi ini? [y/N] > ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return False
+            return answer in {"y", "ya", "yes"}
+
+        try:
+            return bool(self.suspend_call(_ask))
+        except Exception:
+            return False
+
     def run(self, on_line, should_continue=lambda: True):
         """Run the curses interface; return after /back, /menu, or Esc."""
         return curses.wrapper(

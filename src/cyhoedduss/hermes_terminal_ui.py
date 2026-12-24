@@ -184,6 +184,7 @@ class HermesTerminalUI:
         self._tool_details_open = False
 
         self._busy = False
+        self._cancel_callback = None
         self._turn_count = 0
         self._last_elapsed = 0.0
         self._turn_start = 0.0
@@ -939,6 +940,39 @@ class HermesTerminalUI:
                 return result_box.get("value")
         return callback(*args, **kwargs)
 
+    def set_cancel_callback(self, callback) -> None:
+        with self._lock:
+            self._cancel_callback = callback if callable(callback) else None
+
+    def request_cancel(self) -> bool:
+        with self._lock:
+            cb = self._cancel_callback
+        if cb is None:
+            return False
+        try:
+            return bool(cb())
+        except Exception:
+            return False
+
+    def confirm(self, tool_name: str, preview: str = "", arguments=None) -> bool:
+        """Ask for tool confirmation safely while suspending prompt_toolkit UI."""
+        del arguments
+
+        def _ask() -> bool:
+            print(f"\n⚠ Konfirmasi tool '{tool_name}':")
+            if preview:
+                print(preview)
+            try:
+                answer = input("Izinkan aksi ini? [y/N] > ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return False
+            return answer in {"y", "ya", "yes"}
+
+        try:
+            return bool(self.suspend_call(_ask))
+        except Exception:
+            return False
+
     def wait_for_enter(
         self,
         prompt: str = "Tekan Enter untuk kembali ke percakapan...",
@@ -1162,8 +1196,11 @@ class HermesTerminalUI:
                 self._enter_event.set()
                 return
             if self._busy:
-                self.stop_activity()
-                self._emit_scrollback(f"{_MUTED}Dibatalkan.{_RST}")
+                triggered = self.request_cancel()
+                if triggered:
+                    self._emit_scrollback(f"{_MUTED}Membatalkan...{_RST}")
+                else:
+                    self._emit_scrollback(f"{_MUTED}Sedang berhenti...{_RST}")
                 return
             if input_area.buffer.text:
                 input_area.buffer.reset()

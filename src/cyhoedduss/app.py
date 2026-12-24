@@ -3089,6 +3089,61 @@ class NexusApplication:
             )
         return None
 
+    def _telegram_confirm_tool(self, client, chat_id, allowed_user_id, tool_name, preview="", timeout=60.0) -> bool:
+        """Send inline Izinkan/Tolak prompt on Telegram and wait for callback_query."""
+        import html as _html, time as _time, uuid as _uuid
+        from .telegram_bot.client import build_tool_confirm_keyboard
+
+        cid = _uuid.uuid4().hex[:10]
+        keyboard = build_tool_confirm_keyboard(cid)
+        safe_tool = _html.escape(str(tool_name or "tool"), quote=False)
+        safe_prev = _html.escape(str(preview or "")[:1200], quote=False)
+        text = f"⚠ <b>Konfirmasi Tool:</b> <code>{safe_tool}</code>"
+        if safe_prev:
+            text += f"\n<pre>{safe_prev}</pre>"
+        text += f"\n<i>Batas waktu: {int(timeout)} detik (default: Tolak).</i>"
+        try:
+            sent = asyncio.run(client.send_message(chat_id, text, reply_markup=keyboard, parse_mode="HTML"))
+        except Exception:
+            return False
+        msg_id = sent.get("message_id") if isinstance(sent, dict) else (sent[-1].get("message_id") if isinstance(sent, list) and sent and isinstance(sent[-1], dict) else None)
+        deadline = _time.monotonic() + max(1.0, float(timeout))
+        offset, decision = None, None
+        while _time.monotonic() < deadline and decision is None:
+            wait_s = max(1, min(5, int(deadline - _time.monotonic()) or 1))
+            try:
+                updates = asyncio.run(client.get_updates(offset=offset, timeout=wait_s))
+            except Exception:
+                break
+            for upd in updates or []:
+                uid = upd.get("update_id")
+                if isinstance(uid, int):
+                    offset = uid + 1
+                cb = upd.get("callback_query")
+                if not isinstance(cb, dict) or (cb.get("from") or {}).get("id") != allowed_user_id:
+                    continue
+                cb_data, cb_id = str(cb.get("data") or "").strip(), cb.get("id")
+                if cb_data == f"confirm:{cid}:allow":
+                    decision = True
+                    if cb_id and hasattr(client, "answer_callback_query"):
+                        try: asyncio.run(client.answer_callback_query(cb_id, text="Diizinkan."))
+                        except Exception: pass
+                    break
+                if cb_data == f"confirm:{cid}:deny":
+                    decision = False
+                    if cb_id and hasattr(client, "answer_callback_query"):
+                        try: asyncio.run(client.answer_callback_query(cb_id, text="Ditolak."))
+                        except Exception: pass
+                    break
+        allowed = bool(decision) if decision is not None else False
+        status_label = "✅ Diizinkan" if allowed else ("❌ Ditolak" if decision is False else "⏱ Kedaluwarsa (ditolak otomatis)")
+        if msg_id is not None and hasattr(client, "edit_message_text"):
+            try:
+                asyncio.run(client.edit_message_text(chat_id, msg_id, f"{text}\n\n<b>Status:</b> {status_label}", reply_markup={"inline_keyboard": []}, parse_mode="HTML"))
+            except Exception:
+                pass
+        return allowed
+
     def _process_telegram_update(self, client, ui, allowed_user_id, update):
         callback_query = update.get("callback_query")
         source_message = None
@@ -3104,7 +3159,8 @@ class NexusApplication:
             if sender_id != allowed_user_id or chat_id is None:
                 return
             if cb_id and hasattr(client, "answer_callback_query"):
-                asyncio.run(client.answer_callback_query(cb_id))
+                text_ack = "Konfirmasi ini sudah kedaluwarsa." if data.startswith("confirm:") else None
+                asyncio.run(client.answer_callback_query(cb_id, text=text_ack))
             if not data.startswith("cmd:"):
                 return
             cleaned = data[4:].strip()
@@ -3136,6 +3192,12 @@ class NexusApplication:
                 return
             cleaned = text.strip()
 
+        if ui is not None and callable(getattr(ui, "set_confirm_handler", None)):
+            ui.set_confirm_handler(
+                lambda t_name, t_prev="", timeout=60.0: self._telegram_confirm_tool(
+                    client, chat_id, allowed_user_id, t_name, t_prev, timeout=timeout
+                )
+            )
         lowered = cleaned.lower()
 
         if lowered == "/start":
@@ -3827,9 +3889,18 @@ class NexusApplication:
                     update_id = update.get("update_id")
                     if isinstance(update_id, int):
                         offset = update_id + 1
-                    self._process_telegram_update(
-                        client, ui, allowed_user_id, update
-                    )
+                    try:
+                        self._process_telegram_update(
+                            client, ui, allowed_user_id, update
+                        )
+                    except Exception as exc:
+                        try:
+                            from . import error_log as _error_log
+                            _error_log.capture_error(exc, "telegram.update_failed")
+                        except Exception:
+                            pass
+                        previous_output(f"Peringatan Telegram: gagal memproses update ({exc})")
+                        continue
         except KeyboardInterrupt:
             previous_output("")
             previous_output("Telegram Bot dihentikan.")
@@ -5059,21 +5130,93 @@ class NexusApplication:
             ui.update_activity(f"Tool: {name}")
         self.output(f"⚙ Menjalankan tool: {name}")
 
-    def _confirm_agent_tool_call(self, spec, arguments) -> bool:
-        if not getattr(self, "interactive_terminal", False):
-            return False
+    @staticmethod
+    def _format_tool_confirm_preview(spec, arguments) -> str:
         import json as _json
+        args = arguments if isinstance(arguments, dict) else {}
+        meta_parts = []
+        for key in (
+            "path", "file_path", "target", "filename",
+            "source", "destination", "dir_path", "directory",
+        ):
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                meta_parts.append(f"{key}={val.strip()}")
+        for key in ("content", "text", "new_text", "old_text", "code", "data", "replacement"):
+            val = args.get(key)
+            if isinstance(val, str):
+                lines = val.count("\n") + 1 if val else 0
+                meta_parts.append(f"{key}={len(val)} char ({lines} baris)")
         try:
-            args_preview = _json.dumps(arguments or {}, ensure_ascii=False)
+            raw_json = _json.dumps(arguments or {}, ensure_ascii=False)
         except Exception:
-            args_preview = str(arguments or {})
-        if len(args_preview) > 240:
-            args_preview = args_preview[:237] + "..."
+            raw_json = str(arguments or {})
+        snippet = raw_json[:200] + "..." if len(raw_json) > 200 else raw_json
+        if meta_parts:
+            return " | ".join(meta_parts) + f"\n{snippet}"
+        return snippet
+
+    def _run_cancellable_async(self, coro, ui=None):
+        """Run an asyncio coroutine with a thread-safe cancel hook wired to UI."""
+        state = {"loop": None, "task": None, "cancelled": False}
+
+        def _cancel() -> bool:
+            state["cancelled"] = True
+            loop = state["loop"]
+            task = state["task"]
+            if loop is not None and task is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(task.cancel)
+                    return True
+                except RuntimeError:
+                    return False
+            return False
+
+        async def _runner():
+            state["loop"] = asyncio.get_running_loop()
+            task = asyncio.current_task()
+            state["task"] = task
+            if state["cancelled"] and task is not None:
+                task.cancel()
+            return await coro
+
+        self._active_cancel_callback = _cancel
+        if ui is not None and callable(getattr(ui, "set_cancel_callback", None)):
+            try:
+                ui.set_cancel_callback(_cancel)
+            except Exception:
+                pass
+        try:
+            return asyncio.run(_runner())
+        except asyncio.CancelledError as exc:
+            raise KeyboardInterrupt from exc
+        finally:
+            if getattr(self, "_active_cancel_callback", None) is _cancel:
+                self._active_cancel_callback = None
+            if ui is not None and callable(getattr(ui, "set_cancel_callback", None)):
+                try:
+                    ui.set_cancel_callback(None)
+                except Exception:
+                    pass
+
+    def _confirm_agent_tool_call(self, spec, arguments) -> bool:
+        args_preview = self._format_tool_confirm_preview(spec, arguments)
         ui = getattr(self, "_conversation_ui", None)
+        has_ui_confirm = ui is not None and callable(getattr(ui, "confirm", None))
+        if not has_ui_confirm and not getattr(self, "interactive_terminal", False):
+            return False
         if ui is not None and hasattr(ui, "stop_activity"):
             try: ui.stop_activity()
             except Exception: pass
         try:
+            if has_ui_confirm:
+                return bool(
+                    ui.confirm(
+                        tool_name=spec.name,
+                        preview=args_preview,
+                        arguments=arguments,
+                    )
+                )
             self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
             answer = self.input_fn("Izinkan aksi ini? [y/N] > ").strip().lower()
             return answer in {"y", "ya", "yes"}
@@ -6479,7 +6622,7 @@ class NexusApplication:
                         tool_cache=agent_tool_cache,
                     ),
                     tool_cache=agent_tool_cache,
-                    task_token_budget=({"groq": 16_000, "cloudflare": 28_000}.get(self.selected_provider)),
+                    task_token_budget=agent_profile.task_token_budget,
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
                     confirm_fn=self._confirm_agent_tool_call,
@@ -6499,7 +6642,7 @@ class NexusApplication:
                 if ui is not None and hasattr(ui, "begin_activity"):
                     ui.begin_activity("Agent berpikir... (Ctrl+C: stop)")
                 try:
-                    response = asyncio.run(runner.run(request))
+                    response = self._run_cancellable_async(runner.run(request), ui=ui)
                 finally:
                     if ui is not None and hasattr(ui, "stop_activity"):
                         ui.stop_activity()
@@ -6520,8 +6663,9 @@ class NexusApplication:
                 if ui is not None and hasattr(ui, "begin_activity"):
                     ui.begin_activity("Menunggu respons... (Ctrl+C: stop)")
                 try:
-                    response = asyncio.run(
-                        self._send_with_resilience(self.selected_provider, request)
+                    response = self._run_cancellable_async(
+                        self._send_with_resilience(self.selected_provider, request),
+                        ui=ui,
                     )
                 finally:
                     if ui is not None and hasattr(ui, "stop_activity"):

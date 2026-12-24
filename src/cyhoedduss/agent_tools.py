@@ -254,11 +254,21 @@ def build_readonly_agent_registry(
                         best_score, best_pos = sc, pos
                 if best_score > 0:
                     offset = best_pos
-        if offset >= total_len and total_len > 0:
-            offset = max(0, total_len - max_chars)
-        end = min(total_len, offset + max_chars)
-        chunk = content[offset:end]
         header = f"Judul: {title or url}\nURL: {url}\n"
+        raw_limit = args.get("_output_limit")
+        body_limit = max_chars
+        if raw_limit is not None:
+            try:
+                output_limit = max(300, min(int(raw_limit), 12_000))
+            except (TypeError, ValueError):
+                output_limit = None
+            if output_limit is not None:
+                marker_reserve = 140
+                body_limit = max(120, min(body_limit, output_limit - len(header) - marker_reserve))
+        if offset >= total_len and total_len > 0:
+            offset = max(0, total_len - body_limit)
+        end = min(total_len, offset + body_limit)
+        chunk = content[offset:end]
         if total_len > len(chunk):
             nxt = f" Panggil read_url lagi dengan offset={end} untuk membaca lanjutan." if end < total_len else ""
             return f"{header}\n{chunk}\n\n[halaman dipotong: offset={offset}..{end} dari {total_len} karakter.{nxt}]"

@@ -3,6 +3,7 @@
 from collections import deque
 import re
 import threading
+import uuid
 
 
 _ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -26,6 +27,8 @@ class WebChatConversationUI:
         self._closed = False
         self._next_id = 1
         self._dropped_events = 0
+        self._pending_confirms = {}
+        self._cancel_callback = None
 
     @staticmethod
     def _clean(value):
@@ -48,9 +51,7 @@ class WebChatConversationUI:
         "Percakapan Web Chat dimulai.",
         "Vault terkunci;",
         "Migrasi HISTORY diperlukan;",
-        "PERINGATAN:",
         "Waktu respons:",
-        "Token:",
     )
 
     def write_user(self, value=""):
@@ -64,8 +65,8 @@ class WebChatConversationUI:
                 "text": cleaned,
             })
 
-    def write(self, value="", compact=False):
-        if value is None or not str(value):
+    def write(self, value="", compact=False, internal=False):
+        if internal or value is None or not str(value):
             return
 
         cleaned = self._clean(value)
@@ -228,6 +229,69 @@ class WebChatConversationUI:
                 "type": "clear_messages",
             })
 
+    def confirm(self, tool_name, preview="", arguments=None, timeout=60.0):
+        """Request tool confirmation via browser dialog and wait up to timeout."""
+        del arguments
+        confirm_id = uuid.uuid4().hex[:12]
+        entry = {"event": threading.Event(), "allowed": False}
+        with self._lock:
+            if self._closed:
+                return False
+            self._pending_confirms[confirm_id] = entry
+            self._publish_locked({
+                "type": "confirm_request",
+                "confirm_id": confirm_id,
+                "tool": self._clean(tool_name or ""),
+                "preview": self._clean(preview or ""),
+                "timeout": int(timeout),
+            })
+
+        finished = entry["event"].wait(timeout=max(0.1, float(timeout)))
+        with self._lock:
+            self._pending_confirms.pop(confirm_id, None)
+            if not finished:
+                self._publish_locked({
+                    "type": "confirm_resolved",
+                    "confirm_id": confirm_id,
+                    "allowed": False,
+                    "reason": "timeout",
+                })
+                return False
+            return bool(entry["allowed"])
+
+    def resolve_confirm(self, confirm_id, allow):
+        """Resolve a pending browser confirmation request."""
+        cid = str(confirm_id or "").strip()
+        if not cid:
+            return False
+        with self._lock:
+            entry = self._pending_confirms.get(cid)
+            if entry is None:
+                return False
+            allowed = bool(allow)
+            entry["allowed"] = allowed
+            self._publish_locked({
+                "type": "confirm_resolved",
+                "confirm_id": cid,
+                "allowed": allowed,
+            })
+        entry["event"].set()
+        return True
+
+    def set_cancel_callback(self, callback):
+        with self._lock:
+            self._cancel_callback = callback if callable(callback) else None
+
+    def request_cancel(self):
+        with self._lock:
+            cb = self._cancel_callback
+        if cb is None:
+            return False
+        try:
+            return bool(cb())
+        except Exception:
+            return False
+
     def suspend_call(self, callback, *args, **kwargs):
         return callback(*args, **kwargs)
 
@@ -238,3 +302,9 @@ class WebChatConversationUI:
         with self._lock:
             self._closed = True
             self._streaming = False
+            self._cancel_callback = None
+            pending = list(self._pending_confirms.values())
+            self._pending_confirms.clear()
+        for entry in pending:
+            entry["allowed"] = False
+            entry["event"].set()
