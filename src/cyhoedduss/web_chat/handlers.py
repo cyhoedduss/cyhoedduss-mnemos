@@ -298,6 +298,33 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             self._reply_json(200, state)
 
+        def _post_confirm(self):
+            target_ui = ui if ui is not None else getattr(self.server, "conversation_ui", None)
+            if target_ui is None or not callable(getattr(target_ui, "resolve_confirm", None)):
+                self._reply_json(503, {"error": "confirm_unavailable"})
+                return
+
+            payload, error = self._read_body()
+            if error:
+                self._reply_json(400, {"error": error})
+                return
+
+            if (
+                not isinstance(payload, dict)
+                or not isinstance(payload.get("confirm_id"), str)
+                or not isinstance(payload.get("allow"), bool)
+            ):
+                self._reply_json(400, {"error": "invalid_confirm_payload"})
+                return
+
+            confirm_id = payload["confirm_id"].strip()
+            allowed = bool(payload["allow"])
+            if not confirm_id or not target_ui.resolve_confirm(confirm_id, allowed):
+                self._reply_json(404, {"error": "confirm_not_found"})
+                return
+
+            self._reply_json(200, {"ok": True, "confirm_id": confirm_id, "allowed": allowed})
+
         def _post_action(self):
             if apply_action is None:
                 self._reply_json(503, {"error": "action_unavailable"})
@@ -503,6 +530,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                     if hasattr(ui, "finish_stream"):
                         ui.finish_stream()
                 self._reply_json(200, {"ok": True, "stopped": True})
+                return
+
+            if path == "/api/confirm":
+                self._post_confirm()
                 return
 
             if path == "/api/action":

@@ -939,6 +939,25 @@ class HermesTerminalUI:
                 return result_box.get("value")
         return callback(*args, **kwargs)
 
+    def confirm(self, tool_name: str, preview: str = "", arguments=None) -> bool:
+        """Ask for tool confirmation safely while suspending prompt_toolkit UI."""
+        del arguments
+
+        def _ask() -> bool:
+            print(f"\n⚠ Konfirmasi tool '{tool_name}':")
+            if preview:
+                print(preview)
+            try:
+                answer = input("Izinkan aksi ini? [y/N] > ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return False
+            return answer in {"y", "ya", "yes"}
+
+        try:
+            return bool(self.suspend_call(_ask))
+        except Exception:
+            return False
+
     def wait_for_enter(
         self,
         prompt: str = "Tekan Enter untuk kembali ke percakapan...",

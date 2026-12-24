@@ -1167,11 +1167,100 @@
             case "memory_status":
                 break;
 
+            case "confirm_request":
+                showConfirmDialog(event);
+                break;
+
+            case "confirm_resolved":
+                closeConfirmDialog(event.confirm_id);
+                break;
+
             case "event_gap":
                 finishStream();
                 appendAssistant("Pemberitahuan: sebagian pembaruan percakapan terlewat.", true);
                 break;
         }
+    }
+
+    const activeConfirmDialogs = new Map();
+
+    function closeConfirmDialog(confirmId) {
+        const el = activeConfirmDialogs.get(String(confirmId || ""));
+        if (el && el.parentNode) {
+            el.parentNode.removeChild(el);
+        }
+        activeConfirmDialogs.delete(String(confirmId || ""));
+    }
+
+    function showConfirmDialog(event) {
+        const confirmId = String(event.confirm_id || "");
+        if (!confirmId) return;
+        closeConfirmDialog(confirmId);
+
+        const overlay = document.createElement("div");
+        overlay.style.cssText =
+            "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.65);" +
+            "display:flex;align-items:center;justify-content:center;padding:16px;";
+
+        const card = document.createElement("div");
+        card.style.cssText =
+            "max-width:460px;width:100%;background:#1e2028;color:#f3f4f6;" +
+            "border:1px solid #3a3f4b;border-radius:12px;padding:16px;" +
+            "box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:inherit;";
+
+        const title = document.createElement("div");
+        title.style.cssText = "font-weight:600;margin-bottom:8px;color:#fbbf24;";
+        title.textContent = "⚠ Konfirmasi Tool: " + (event.tool || "tool");
+
+        const pre = document.createElement("pre");
+        pre.style.cssText =
+            "white-space:pre-wrap;word-break:break-word;background:#111318;" +
+            "border:1px solid #2b2f3a;border-radius:8px;padding:10px;" +
+            "font-size:12px;max-height:220px;overflow:auto;margin:0 0 12px 0;";
+        pre.textContent = typeof event.preview === "string" ? event.preview : "";
+
+        const actions = document.createElement("div");
+        actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
+
+        const denyBtn = document.createElement("button");
+        denyBtn.type = "button";
+        denyBtn.textContent = "Tolak";
+        denyBtn.style.cssText =
+            "padding:8px 14px;border-radius:8px;border:1px solid #4b5563;" +
+            "background:#272a34;color:#f3f4f6;cursor:pointer;";
+
+        const allowBtn = document.createElement("button");
+        allowBtn.type = "button";
+        allowBtn.textContent = "Izinkan";
+        allowBtn.style.cssText =
+            "padding:8px 14px;border-radius:8px;border:none;" +
+            "background:#10b981;color:#052e16;font-weight:600;cursor:pointer;";
+
+        async function sendChoice(allow) {
+            denyBtn.disabled = true;
+            allowBtn.disabled = true;
+            try {
+                await fetch(endpoint("/api/confirm"), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ confirm_id: confirmId, allow: allow }),
+                });
+            } catch (_err) {
+            } finally {
+                closeConfirmDialog(confirmId);
+            }
+        }
+
+        denyBtn.addEventListener("click", () => sendChoice(false));
+        allowBtn.addEventListener("click", () => sendChoice(true));
+        actions.appendChild(denyBtn);
+        actions.appendChild(allowBtn);
+        card.appendChild(title);
+        card.appendChild(pre);
+        card.appendChild(actions);
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+        activeConfirmDialogs.set(confirmId, overlay);
     }
 
     function openSidebar() {

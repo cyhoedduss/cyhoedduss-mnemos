@@ -5059,21 +5059,50 @@ class NexusApplication:
             ui.update_activity(f"Tool: {name}")
         self.output(f"⚙ Menjalankan tool: {name}")
 
-    def _confirm_agent_tool_call(self, spec, arguments) -> bool:
-        if not getattr(self, "interactive_terminal", False):
-            return False
+    @staticmethod
+    def _format_tool_confirm_preview(spec, arguments) -> str:
         import json as _json
+        args = arguments if isinstance(arguments, dict) else {}
+        meta_parts = []
+        for key in (
+            "path", "file_path", "target", "filename",
+            "source", "destination", "dir_path", "directory",
+        ):
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                meta_parts.append(f"{key}={val.strip()}")
+        for key in ("content", "text", "new_text", "old_text", "code", "data", "replacement"):
+            val = args.get(key)
+            if isinstance(val, str):
+                lines = val.count("\n") + 1 if val else 0
+                meta_parts.append(f"{key}={len(val)} char ({lines} baris)")
         try:
-            args_preview = _json.dumps(arguments or {}, ensure_ascii=False)
+            raw_json = _json.dumps(arguments or {}, ensure_ascii=False)
         except Exception:
-            args_preview = str(arguments or {})
-        if len(args_preview) > 240:
-            args_preview = args_preview[:237] + "..."
+            raw_json = str(arguments or {})
+        snippet = raw_json[:200] + "..." if len(raw_json) > 200 else raw_json
+        if meta_parts:
+            return " | ".join(meta_parts) + f"\n{snippet}"
+        return snippet
+
+    def _confirm_agent_tool_call(self, spec, arguments) -> bool:
+        args_preview = self._format_tool_confirm_preview(spec, arguments)
         ui = getattr(self, "_conversation_ui", None)
+        has_ui_confirm = ui is not None and callable(getattr(ui, "confirm", None))
+        if not has_ui_confirm and not getattr(self, "interactive_terminal", False):
+            return False
         if ui is not None and hasattr(ui, "stop_activity"):
             try: ui.stop_activity()
             except Exception: pass
         try:
+            if has_ui_confirm:
+                return bool(
+                    ui.confirm(
+                        tool_name=spec.name,
+                        preview=args_preview,
+                        arguments=arguments,
+                    )
+                )
             self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
             answer = self.input_fn("Izinkan aksi ini? [y/N] > ").strip().lower()
             return answer in {"y", "ya", "yes"}

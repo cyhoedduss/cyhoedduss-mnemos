@@ -216,6 +216,15 @@ class TelegramConversationUI:
     def set_memory_status(self, status):
         del status
 
+    def confirm(self, tool_name, preview="", arguments=None):
+        """Auto-deny tool confirmation in Telegram until inline buttons land."""
+        del preview, arguments
+        self.write(
+            f"⚠ Konfirmasi tool '{self._clean(tool_name)}' ditolak otomatis "
+            "(tombol konfirmasi Telegram menyusul)."
+        )
+        return False
+
     def suspend_call(self, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
