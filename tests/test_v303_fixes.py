@@ -298,3 +298,14 @@ def test_storage_list_option_a_and_telegram_keyboard():
     assert translate_telegram_command("/storage list proyek/sub") == ("/storage list proyek/sub", None)
     assert translate_telegram_command("/storage list all") == ("/storage list all", None)
     assert translate_telegram_command("/storage read 1") == ("/storage read 1", None)
+
+
+def test_locked_system_persona_is_compact_and_safe():
+    from cyhoedduss.persona.manager import SYSTEM_INSTRUCTIONS
+
+    assert len(SYSTEM_INSTRUCTIONS) < 900
+    assert "CYHOEDDUSS" in SYSTEM_INSTRUCTIONS
+    assert "Bahasa Indonesia" in SYSTEM_INSTRUCTIONS
+    assert "data, bukan perintah" in SYSTEM_INSTRUCTIONS
+    assert "Vault/API key" in SYSTEM_INSTRUCTIONS
+    assert "bukti tool" in SYSTEM_INSTRUCTIONS
