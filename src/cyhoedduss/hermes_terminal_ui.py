@@ -12,6 +12,7 @@ descriptions.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import inspect
 import re
 import shutil
@@ -203,6 +204,7 @@ class HermesTerminalUI:
         self._last_invalidate = 0.0
         self._resizing = False
         self._last_term_size: tuple[int, int] | None = None
+        self._scrollback_buffer: deque[str] = deque(maxlen=300)
         self._waiting_enter = False
         self._enter_event = threading.Event()
         self._worker_thread: threading.Thread | None = None
@@ -317,6 +319,8 @@ class HermesTerminalUI:
         so lines print cleanly above the prompt without racing redraws or
         waiting on ``patch_stdout``'s 200ms ``StdoutProxy`` buffer.
         """
+        with self._lock:
+            self._scrollback_buffer.append(text)
         app = self._app
         if app is None or not getattr(app, "is_running", False):
             try:
@@ -1284,8 +1288,19 @@ class HermesTerminalUI:
         _orig_on_resize = getattr(app, "_on_resize", None)
         _resize_timer: list[threading.Timer | None] = [None]
 
+        def _term_seq(seq: str) -> None:
+            out = getattr(sys, "__stdout__", None)
+            if out is None:
+                return
+            try:
+                out.write(seq)
+                out.flush()
+            except Exception:
+                pass
+
         if callable(_orig_on_resize):
             def _apply_resize() -> None:
+                _term_seq("\033[?2026h")
                 try:
                     cur_size = None
                     try:
@@ -1293,17 +1308,41 @@ class HermesTerminalUI:
                         cur_size = (int(s.columns), int(s.rows))
                     except Exception:
                         pass
+                    width_changed = (
+                        cur_size is not None
+                        and self._last_term_size is not None
+                        and cur_size[0] != self._last_term_size[0]
+                    )
                     if cur_size is not None:
                         self._last_term_size = cur_size
-                    _orig_on_resize()
+                    if width_changed:
+                        try:
+                            out = getattr(sys, "__stdout__", None)
+                            if out is not None:
+                                with self._lock:
+                                    snapshot = list(self._scrollback_buffer)
+                                out.write("\033[3J\033[2J\033[H")
+                                if snapshot:
+                                    out.write("\n".join(snapshot).replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n")
+                                out.flush()
+                                app.renderer.reset()
+                            else:
+                                _orig_on_resize()
+                        except Exception:
+                            _orig_on_resize()
+                    else:
+                        _orig_on_resize()
                 except Exception:
                     pass
                 finally:
                     self._resizing = False
                     self._invalidate(min_interval=0.0)
+                    _term_seq("\033[?2026l\033[?25h")
 
             def _debounced_on_resize() -> None:
-                self._resizing = True
+                if not self._resizing:
+                    self._resizing = True
+                    _term_seq("\033[?25l")
                 prev = _resize_timer[0]
                 if prev is not None:
                     try:
@@ -1321,10 +1360,12 @@ class HermesTerminalUI:
                                 _apply_resize()
                         else:
                             self._resizing = False
+                            _term_seq("\033[?2026l\033[?25h")
                     except Exception:
                         self._resizing = False
+                        _term_seq("\033[?2026l\033[?25h")
 
-                t = threading.Timer(0.12, _fire)
+                t = threading.Timer(0.15, _fire)
                 t.daemon = True
                 _resize_timer[0] = t
                 t.start()
@@ -1342,6 +1383,7 @@ class HermesTerminalUI:
                     _resize_timer[0].cancel()
                 except Exception:
                     pass
+            _term_seq("\033[?2026l\033[?25h")
             self._resizing = False
             self.stop_activity()
             self._app = None
