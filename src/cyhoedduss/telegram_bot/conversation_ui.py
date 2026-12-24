@@ -12,9 +12,17 @@ TELEGRAM_MESSAGE_LIMIT = 4000
 _CODE_BLOCK_RE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\n?(.*?)```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
-_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__", re.DOTALL)
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
 _STRIKE_RE = re.compile(r"~~(.+?)~~")
-_ITALIC_RE = re.compile(r"(?<!\*)\*([^*\n]+?)\*(?!\*)")
+_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)")
+_KNOWN_PROVIDER_PREFIX_RE = re.compile(
+    r"^(?:gemini|groq|openrouter|cloudflare|zai|deepseek_web|deepseek|local|solus|agent|cyhoedduss)\s*>\s*\n?",
+    re.IGNORECASE,
+)
+_KNOWN_PROVIDER_PROMPT_RE = re.compile(
+    r"^(?:gemini|groq|openrouter|cloudflare|zai|deepseek_web|deepseek|local|solus|agent|cyhoedduss)\s*>\s*$",
+    re.IGNORECASE,
+)
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
 _BULLET_RE = re.compile(r"^([ \t]*)[*-]\s+", re.MULTILINE)
 
@@ -53,12 +61,12 @@ def markdown_to_telegram_html(text):
     value = html.escape(value, quote=False)
     value = _HEADING_RE.sub(r"<b>\1</b>", value)
     value = _BULLET_RE.sub(r"\1• ", value)
-    value = _BOLD_RE.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", value)
+    value = _BOLD_RE.sub(lambda m: f"<b>{m.group(1)}</b>", value)
     value = _STRIKE_RE.sub(r"<s>\1</s>", value)
     value = _ITALIC_RE.sub(r"<i>\1</i>", value)
 
-    for idx, replacement in enumerate(placeholders):
-        value = value.replace(f"\x00PH{idx}\x00", replacement)
+    for idx in range(len(placeholders) - 1, -1, -1):
+        value = value.replace(f"\x00PH{idx}\x00", placeholders[idx])
 
     return value
 
@@ -103,9 +111,7 @@ class TelegramConversationUI:
         "Percakapan Telegram Bot dimulai.",
         "Vault terkunci;",
         "Migrasi HISTORY diperlukan;",
-        "PERINGATAN:",
         "Waktu respons:",
-        "Token:",
     )
 
     def __init__(self):
@@ -120,23 +126,22 @@ class TelegramConversationUI:
     def _clean(value):
         return _ANSI_PATTERN.sub("", str(value))
 
-    def write(self, value="", compact=False):
+    def write(self, value="", compact=False, internal=False):
         del compact
-        if value is None or not str(value):
+        if internal or value is None or not str(value):
             return
 
         cleaned = self._clean(value)
         stripped = cleaned.lstrip()
         if stripped.startswith(self._INTERNAL_PREFIXES):
             return
-        if re.fullmatch(r"[A-Za-z0-9_-]{2,32}\s*>\s*", stripped):
+        if _KNOWN_PROVIDER_PROMPT_RE.fullmatch(stripped):
             return
 
         with self._lock:
             if not self._closed:
-                cleaned = re.sub(r"^[A-Za-z0-9_-]{2,32}\s*>\s*\n?", "", cleaned)
+                cleaned = _KNOWN_PROVIDER_PREFIX_RE.sub("", cleaned)
                 cleaned = re.sub(r"\[File aktif di storage:[^\]]+\]\s*", "", cleaned)
-                cleaned = cleaned.replace("\\nassistant:", " · ").replace("\\nuser:", " · ").replace("\\n", " ")
                 if cleaned.strip():
                     self._messages.append(cleaned)
 

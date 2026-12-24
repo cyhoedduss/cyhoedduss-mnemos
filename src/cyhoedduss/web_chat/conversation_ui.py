@@ -51,9 +51,7 @@ class WebChatConversationUI:
         "Percakapan Web Chat dimulai.",
         "Vault terkunci;",
         "Migrasi HISTORY diperlukan;",
-        "PERINGATAN:",
         "Waktu respons:",
-        "Token:",
     )
 
     def write_user(self, value=""):
@@ -67,8 +65,8 @@ class WebChatConversationUI:
                 "text": cleaned,
             })
 
-    def write(self, value="", compact=False):
-        if value is None or not str(value):
+    def write(self, value="", compact=False, internal=False):
+        if internal or value is None or not str(value):
             return
 
         cleaned = self._clean(value)
