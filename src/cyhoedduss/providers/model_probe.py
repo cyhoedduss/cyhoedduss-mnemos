@@ -278,8 +278,10 @@ def record_probe_result(
         # Preserve existing verified status; HTTP 429 never demotes a model.
         return entry or None
 
+    prev_tool_ok = bool(entry.get("tool_ok"))
+    preserve_tool = bool(prev_tool_ok and reason == "tool_not_called")
     entry["chat_ok"] = bool(chat_ok)
-    entry["tool_ok"] = bool(chat_ok and tool_ok)
+    entry["tool_ok"] = bool(chat_ok and (tool_ok or preserve_tool))
     entry["probed_at"] = ts
     entry["updated_at"] = ts
     if latency_ms is not None:

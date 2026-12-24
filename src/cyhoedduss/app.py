@@ -1774,6 +1774,8 @@ class NexusApplication:
                     parts.append(raw_msg[:60])
                 detail = f"rate_limited ({', '.join(parts)})" if parts else "rate_limited"
                 return False, detail
+            if exc.status_code == 503:
+                return False, "busy_503"
             if 500 <= exc.status_code <= 599:
                 return False, "server_error"
             return False, "provider_error"
@@ -1820,7 +1822,9 @@ class NexusApplication:
                 models = self.VERIFIED_ZAI_MODELS
                 provider_label = "Z.ai"
 
-            new_candidates = self._new_candidate_models_for(provider_id)
+            if getattr(self, "interactive_terminal", False):
+                self._sync_refresh_model_discovery(provider_id, force_refresh=False)
+            new_candidates = self._visible_new_candidates(provider_id)
             new_candidate_set = set(new_candidates)
             menu_models = tuple(models) + new_candidates
 
@@ -1852,12 +1856,19 @@ class NexusApplication:
 
                 if new_candidates:
                     self.output("P. Probe kandidat baru (chat + tool calling)")
+                self.output("D. Pindai katalog model (uji API opsional)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
                 choice = self.input_fn("Model > ").strip()
 
                 if choice == "0":
                     return "back"
+
+                if choice.lower() == "d":
+                    new_candidates, new_candidate_set, menu_models = self._scan_and_filter_candidates(
+                        provider_id, provider_label, models, statuses, diagnostics
+                    )
+                    continue
 
                 if choice.lower() == "p" and new_candidates:
                     target = None
@@ -1948,7 +1959,9 @@ class NexusApplication:
 
         if provider_id == "cloudflare":
             models = self.VERIFIED_CLOUDFLARE_MODELS
-            new_candidates = self._new_candidate_models_for(provider_id)
+            if getattr(self, "interactive_terminal", False):
+                self._sync_refresh_model_discovery(provider_id, force_refresh=False)
+            new_candidates = self._visible_new_candidates(provider_id)
             new_candidate_set = set(new_candidates)
             menu_models = tuple(models) + new_candidates
             statuses = {model: "BELUM DIUJI" for model in menu_models}
@@ -1964,12 +1977,19 @@ class NexusApplication:
 
                 if new_candidates:
                     self.output("P. Probe kandidat baru (chat + tool calling)")
+                self.output("D. Pindai katalog model (uji API opsional)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
                 choice = self.input_fn("Model > ").strip()
 
                 if choice == "0":
                     return "back"
+
+                if choice.lower() == "d":
+                    new_candidates, new_candidate_set, menu_models = self._scan_and_filter_candidates(
+                        provider_id, "Cloudflare Workers AI", models, statuses, diagnostics
+                    )
+                    continue
 
                 if choice.lower() == "p" and new_candidates:
                     target = None
@@ -5668,7 +5688,7 @@ class NexusApplication:
         available, diagnostic = self._probe_model_availability(provider_id, model)
         diag_text = str(diagnostic or "")
         if not available:
-            is_429 = diag_text.startswith("rate_limited")
+            is_429 = (diag_text == "busy_503") or diag_text.startswith("rate_limited")
             record_probe_result(
                 provider_id,
                 model,
@@ -5698,6 +5718,7 @@ class NexusApplication:
             req = ProviderRequest(
                 message="Call the ping tool with value='ok'.",
                 model=model,
+                system_instruction="You must invoke the provided ping tool immediately. Do not reply with plain text.",
                 tools=(ping_tool,),
             )
             resp = asyncio.run(
@@ -5764,6 +5785,24 @@ class NexusApplication:
         verified_set = set(verified)
         return tuple(verified) + tuple(m for m in new_cands if m not in verified_set)
 
+    def _visible_new_candidates(self, provider_id: str) -> tuple[str, ...]:
+        """Return new candidates excluding those already marked failed in probe cache."""
+        cands = self._new_candidate_models_for(provider_id)
+        if not cands:
+            return ()
+        try:
+            from .providers.model_probe import get_probe_entry
+            cache_path = getattr(self, "_probe_cache_path", None)
+            kept = []
+            for m in cands:
+                entry = get_probe_entry(provider_id, m, cache_path=cache_path)
+                if isinstance(entry, dict) and entry.get("status") == "failed":
+                    continue
+                kept.append(m)
+            return tuple(kept)
+        except Exception:
+            return cands
+
     async def _refresh_model_discovery(self, provider_id: str, *, force_refresh: bool = False) -> bool:
         prov = str(provider_id or "").strip().lower()
         curated = self._CURATED_FALLBACK_MODELS.get(prov)
@@ -5802,6 +5841,120 @@ class NexusApplication:
             return result is not None
         except Exception:
             return False
+
+    def _sync_refresh_model_discovery(self, provider_id: str, *, force_refresh: bool = False) -> bool:
+        """Run 0-token GET /models discovery safely from sync menu code."""
+        if not getattr(self, "_use_discovery_cache", True):
+            return False
+        prov = str(provider_id or "").strip().lower()
+        if prov not in ("gemini", "openrouter", "groq", "zai", "cloudflare"):
+            return False
+        try:
+            return bool(
+                asyncio.run(
+                    asyncio.wait_for(
+                        self._refresh_model_discovery(prov, force_refresh=force_refresh),
+                        timeout=15.0,
+                    )
+                )
+            )
+        except Exception:
+            return False
+
+    def _scan_and_filter_candidates(self, provider_id, provider_label, models, statuses, diagnostics):
+        """Scan 0-token /models catalog, then optionally probe new text candidates with saved API key."""
+        from .providers.model_probe import record_probe_result
+
+        self.output(f"Memindai katalog model {provider_label} (0 token)...")
+        ok = self._sync_refresh_model_discovery(provider_id, force_refresh=True)
+        new_candidates = self._new_candidate_models_for(provider_id)
+        visible_candidates = self._visible_new_candidates(provider_id)
+        menu_models = tuple(models) + visible_candidates
+        for m in menu_models:
+            statuses.setdefault(m, "BELUM DIUJI")
+            diagnostics.setdefault(m, "not_tested")
+        if not ok:
+            self.output("Gagal memindai katalog model (cek koneksi atau API key).")
+            self._pause_menu_result()
+            return visible_candidates, set(visible_candidates), menu_models
+        if not new_candidates:
+            self.output("Katalog diperbarui: tidak ada kandidat baru.")
+            self._pause_menu_result()
+            return visible_candidates, set(visible_candidates), menu_models
+
+        self.output(f"Ditemukan {len(new_candidates)} kandidat model teks baru.")
+        if provider_id == "openrouter":
+            self.output("OpenRouter dilewati dari probe massal otomatis (hemat kuota 50/hari).")
+            self._pause_menu_result()
+            return visible_candidates, set(visible_candidates), menu_models
+
+        try:
+            confirm = self.input_fn(
+                f"Uji {len(new_candidates)} kandidat dengan API key tersimpan? (y/n): "
+            ).strip().lower()
+        except (EOFError, KeyboardInterrupt, StopIteration):
+            return visible_candidates, set(visible_candidates), menu_models
+        if confirm not in ("y", "ya", "yes"):
+            return visible_candidates, set(visible_candidates), menu_models
+
+        cache_path = getattr(self, "_probe_cache_path", None)
+        ok_cnt = busy_cnt = fail_cnt = 0
+        total = len(new_candidates)
+        for idx, cand in enumerate(new_candidates, 1):
+            self.output(f"[{idx}/{total}] Mengecek {cand}...")
+            available, diag = self._probe_model_availability(provider_id, cand)
+            diag_str = str(diag or "")
+            is_long_429 = False
+            if diag_str.startswith("rate_limited (retry "):
+                try:
+                    sec_part = diag_str.split("retry ", 1)[1].split("s", 1)[0]
+                    is_long_429 = int(sec_part) >= 3600
+                except ValueError:
+                    is_long_429 = False
+            is_busy = (diag_str == "busy_503") or (diag_str.startswith("rate_limited") and not is_long_429)
+            if available:
+                record_probe_result(
+                    provider_id,
+                    cand,
+                    chat_ok=True,
+                    tool_ok=False,
+                    reason="confirmed",
+                    cache_path=cache_path,
+                )
+                statuses[cand] = "CHAT_ONLY (confirmed)"
+                diagnostics[cand] = "confirmed"
+                ok_cnt += 1
+            elif is_busy:
+                record_probe_result(
+                    provider_id,
+                    cand,
+                    chat_ok=False,
+                    tool_ok=False,
+                    rate_limited=True,
+                    reason=diag_str,
+                    cache_path=cache_path,
+                )
+                statuses[cand] = f"SIBUK ({diag_str})"
+                diagnostics[cand] = diag_str
+                busy_cnt += 1
+            else:
+                record_probe_result(
+                    provider_id,
+                    cand,
+                    chat_ok=False,
+                    tool_ok=False,
+                    reason=diag_str or "failed",
+                    cache_path=cache_path,
+                )
+                statuses[cand] = f"GAGAL ({diag_str})" if diag_str else "GAGAL"
+                diagnostics[cand] = diag_str
+                fail_cnt += 1
+
+        visible_after = self._visible_new_candidates(provider_id)
+        menu_after = tuple(models) + visible_after
+        self.output(f"Selesai: {ok_cnt} lolos, {busy_cnt} sibuk (429/503), {fail_cnt} dieliminasi.")
+        self._pause_menu_result()
+        return visible_after, set(visible_after), menu_after
 
     def _fallback_models_for(self, provider_id, active_model, *, limit=3):
         base = self._CURATED_FALLBACK_MODELS.get(provider_id)
