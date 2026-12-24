@@ -4441,20 +4441,39 @@ class NexusApplication:
                     if isinstance(info, dict):
                         rem = info.get("limit_remaining")
                         lim = info.get("limit")
+                        lim_reset = info.get("limit_reset")
                         daily = info.get("usage_daily")
+                        free_daily = info.get("free_model_daily_requests")
                         rl = info.get("rate_limit")
                         tier = "Free tier" if info.get("is_free_tier") else "Paid tier"
-                        if rem is not None and lim is not None:
+                        has_free_daily = (
+                            isinstance(free_daily, dict)
+                            and free_daily.get("limit") is not None
+                            and free_daily.get("remaining") is not None
+                            and free_daily.get("used") is not None
+                        )
+                        if has_free_daily:
                             self.output(
-                                f"  Limit OpenRouter   : sisa {rem:g} / {lim:g} ({tier})"
+                                f"  Kuota :free Harian : sisa {free_daily['remaining']} / "
+                                f"{free_daily['limit']} req (terpakai {free_daily['used']}, reset 07:00 WIB)"
                             )
-                        elif daily is not None:
+                        if rem is not None and lim is not None and lim > 0:
+                            reset_note = f", reset {lim_reset}" if lim_reset else ""
+                            self.output(
+                                f"  Limit OpenRouter   : sisa {rem:g} / {lim:g} ({tier}{reset_note})"
+                            )
+                        elif not has_free_daily and daily is not None and daily > 0:
                             self.output(
                                 f"  Pemakaian Harian   : {daily:g} ({tier})"
                             )
                         else:
                             self.output(f"  Tier OpenRouter    : {tier}")
-                        if isinstance(rl, dict) and rl.get("requests") and rl.get("interval"):
+                        if (
+                            isinstance(rl, dict)
+                            and isinstance(rl.get("requests"), (int, float))
+                            and rl["requests"] > 0
+                            and rl.get("interval")
+                        ):
                             self.output(
                                 f"  Rate Limit OR      : {rl['requests']} req / {rl['interval']}"
                             )

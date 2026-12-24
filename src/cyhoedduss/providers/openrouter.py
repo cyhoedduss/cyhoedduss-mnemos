@@ -240,16 +240,42 @@ def fetch_openrouter_rate_info(
     if isinstance(rl_raw, Mapping):
         reqs = _safe_num(rl_raw.get("requests"))
         interval = str(rl_raw.get("interval") or "").strip()
-        if reqs is not None and interval:
+        if reqs is not None and reqs > 0 and interval:
             rl_info = {"requests": int(reqs), "interval": interval}
+
+    def _safe_nonneg_int(val: Any) -> int | None:
+        num = _safe_num(val)
+        if num is None or num < 0:
+            return None
+        return int(num)
+
+    free_daily_raw = data.get("free_model_daily_requests")
+    free_daily_info: dict[str, int] | None = None
+    if isinstance(free_daily_raw, Mapping):
+        used = _safe_nonneg_int(free_daily_raw.get("used"))
+        lim = _safe_nonneg_int(free_daily_raw.get("limit"))
+        rem = _safe_nonneg_int(free_daily_raw.get("remaining"))
+        if lim is not None and used is not None:
+            if rem is None:
+                rem = max(0, lim - used)
+            free_daily_info = {"used": used, "limit": lim, "remaining": rem}
+
+    limit_reset_raw = data.get("limit_reset")
+    limit_reset = (
+        limit_reset_raw.strip()
+        if isinstance(limit_reset_raw, str) and limit_reset_raw.strip()
+        else None
+    )
 
     result: dict[str, Any] = {
         "limit": _safe_num(data.get("limit")),
         "limit_remaining": _safe_num(data.get("limit_remaining")),
+        "limit_reset": limit_reset,
         "usage": _safe_num(data.get("usage")),
         "usage_daily": _safe_num(data.get("usage_daily")),
         "is_free_tier": bool(data.get("is_free_tier", False)),
         "rate_limit": rl_info,
+        "free_model_daily_requests": free_daily_info,
     }
     _OPENROUTER_KEY_INFO_CACHE[cache_key] = (now, dict(result))
     return result

@@ -335,3 +335,107 @@ def test_openrouter_transport_uses_free_routing_for_free_models():
     assert observed["payload"]["provider"] == {
         "data_collection": "allow",
     }
+
+
+def test_fetch_openrouter_rate_info_parses_free_daily_requests(monkeypatch):
+    import io
+    import urllib.request
+    from cyhoedduss.providers import openrouter as or_mod
+
+    or_mod._OPENROUTER_KEY_INFO_CACHE.clear()
+
+    payload = {
+        "data": {
+            "limit": 10.0,
+            "limit_remaining": 8.5,
+            "limit_reset": "daily",
+            "usage": 1.5,
+            "usage_daily": 0.25,
+            "is_free_tier": True,
+            "rate_limit": {"requests": 20, "interval": "1m"},
+            "free_model_daily_requests": {
+                "used": 12,
+                "limit": 50,
+                "remaining": 38,
+            },
+        }
+    }
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    calls = {"n": 0}
+
+    def _fake_urlopen(req, timeout=6.0):
+        calls["n"] += 1
+        return _FakeResp(json.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    info = or_mod.fetch_openrouter_rate_info("sk-or-test-free-daily", force_refresh=True)
+    assert info is not None
+    assert info["limit_reset"] == "daily"
+    assert info["free_model_daily_requests"] == {
+        "used": 12,
+        "limit": 50,
+        "remaining": 38,
+    }
+    info_cached = or_mod.fetch_openrouter_rate_info("sk-or-test-free-daily")
+    assert info_cached == info
+    assert calls["n"] == 1
+
+
+def test_fetch_openrouter_rate_info_handles_missing_or_malformed_free_daily(monkeypatch):
+    import io
+    import urllib.request
+    from cyhoedduss.providers import openrouter as or_mod
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    cases = [
+        {"data": {"is_free_tier": True}},
+        {"data": {"is_free_tier": True, "free_model_daily_requests": {"used": True, "limit": 50}}},
+        {"data": {"is_free_tier": True, "free_model_daily_requests": {"used": -1, "limit": 50}}},
+        {"data": {"is_free_tier": True, "free_model_daily_requests": "invalid"}},
+        {"data": {"is_free_tier": True, "rate_limit": {"requests": -1, "interval": "10s"}}},
+    ]
+
+    for idx, payload in enumerate(cases):
+        or_mod._OPENROUTER_KEY_INFO_CACHE.clear()
+        monkeypatch.setattr(
+            urllib.request,
+            "urlopen",
+            lambda req, timeout=6.0, p=payload: _FakeResp(json.dumps(p).encode("utf-8")),
+        )
+        info = or_mod.fetch_openrouter_rate_info(f"sk-or-test-bad-{idx}", force_refresh=True)
+        assert info is not None
+        assert info["free_model_daily_requests"] is None
+        assert info["limit_reset"] is None
+        assert info["rate_limit"] is None
+
+    or_mod._OPENROUTER_KEY_INFO_CACHE.clear()
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda req, timeout=6.0: _FakeResp(
+            json.dumps(
+                {
+                    "data": {
+                        "is_free_tier": True,
+                        "free_model_daily_requests": {"used": 45, "limit": 50},
+                    }
+                }
+            ).encode("utf-8")
+        ),
+    )
+    info = or_mod.fetch_openrouter_rate_info("sk-or-test-calc", force_refresh=True)
+    assert info["free_model_daily_requests"] == {"used": 45, "limit": 50, "remaining": 5}
