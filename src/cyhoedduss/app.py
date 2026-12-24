@@ -3089,6 +3089,61 @@ class NexusApplication:
             )
         return None
 
+    def _telegram_confirm_tool(self, client, chat_id, allowed_user_id, tool_name, preview="", timeout=60.0) -> bool:
+        """Send inline Izinkan/Tolak prompt on Telegram and wait for callback_query."""
+        import html as _html, time as _time, uuid as _uuid
+        from .telegram_bot.client import build_tool_confirm_keyboard
+
+        cid = _uuid.uuid4().hex[:10]
+        keyboard = build_tool_confirm_keyboard(cid)
+        safe_tool = _html.escape(str(tool_name or "tool"), quote=False)
+        safe_prev = _html.escape(str(preview or "")[:1200], quote=False)
+        text = f"⚠ <b>Konfirmasi Tool:</b> <code>{safe_tool}</code>"
+        if safe_prev:
+            text += f"\n<pre>{safe_prev}</pre>"
+        text += f"\n<i>Batas waktu: {int(timeout)} detik (default: Tolak).</i>"
+        try:
+            sent = asyncio.run(client.send_message(chat_id, text, reply_markup=keyboard, parse_mode="HTML"))
+        except Exception:
+            return False
+        msg_id = sent.get("message_id") if isinstance(sent, dict) else (sent[-1].get("message_id") if isinstance(sent, list) and sent and isinstance(sent[-1], dict) else None)
+        deadline = _time.monotonic() + max(1.0, float(timeout))
+        offset, decision = None, None
+        while _time.monotonic() < deadline and decision is None:
+            wait_s = max(1, min(5, int(deadline - _time.monotonic()) or 1))
+            try:
+                updates = asyncio.run(client.get_updates(offset=offset, timeout=wait_s))
+            except Exception:
+                break
+            for upd in updates or []:
+                uid = upd.get("update_id")
+                if isinstance(uid, int):
+                    offset = uid + 1
+                cb = upd.get("callback_query")
+                if not isinstance(cb, dict) or (cb.get("from") or {}).get("id") != allowed_user_id:
+                    continue
+                cb_data, cb_id = str(cb.get("data") or "").strip(), cb.get("id")
+                if cb_data == f"confirm:{cid}:allow":
+                    decision = True
+                    if cb_id and hasattr(client, "answer_callback_query"):
+                        try: asyncio.run(client.answer_callback_query(cb_id, text="Diizinkan."))
+                        except Exception: pass
+                    break
+                if cb_data == f"confirm:{cid}:deny":
+                    decision = False
+                    if cb_id and hasattr(client, "answer_callback_query"):
+                        try: asyncio.run(client.answer_callback_query(cb_id, text="Ditolak."))
+                        except Exception: pass
+                    break
+        allowed = bool(decision) if decision is not None else False
+        status_label = "✅ Diizinkan" if allowed else ("❌ Ditolak" if decision is False else "⏱ Kedaluwarsa (ditolak otomatis)")
+        if msg_id is not None and hasattr(client, "edit_message_text"):
+            try:
+                asyncio.run(client.edit_message_text(chat_id, msg_id, f"{text}\n\n<b>Status:</b> {status_label}", reply_markup={"inline_keyboard": []}, parse_mode="HTML"))
+            except Exception:
+                pass
+        return allowed
+
     def _process_telegram_update(self, client, ui, allowed_user_id, update):
         callback_query = update.get("callback_query")
         source_message = None
@@ -3104,7 +3159,8 @@ class NexusApplication:
             if sender_id != allowed_user_id or chat_id is None:
                 return
             if cb_id and hasattr(client, "answer_callback_query"):
-                asyncio.run(client.answer_callback_query(cb_id))
+                text_ack = "Konfirmasi ini sudah kedaluwarsa." if data.startswith("confirm:") else None
+                asyncio.run(client.answer_callback_query(cb_id, text=text_ack))
             if not data.startswith("cmd:"):
                 return
             cleaned = data[4:].strip()
@@ -3136,6 +3192,12 @@ class NexusApplication:
                 return
             cleaned = text.strip()
 
+        if ui is not None and callable(getattr(ui, "set_confirm_handler", None)):
+            ui.set_confirm_handler(
+                lambda t_name, t_prev="", timeout=60.0: self._telegram_confirm_tool(
+                    client, chat_id, allowed_user_id, t_name, t_prev, timeout=timeout
+                )
+            )
         lowered = cleaned.lower()
 
         if lowered == "/start":

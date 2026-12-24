@@ -121,6 +121,7 @@ class TelegramConversationUI:
         self._streaming = False
         self._closed = False
         self._activity_label = ""
+        self._confirm_handler = None
 
     @staticmethod
     def _clean(value):
@@ -221,14 +222,25 @@ class TelegramConversationUI:
     def set_memory_status(self, status):
         del status
 
-    def confirm(self, tool_name, preview="", arguments=None):
-        """Auto-deny tool confirmation in Telegram until inline buttons land."""
-        del preview, arguments
-        self.write(
-            f"⚠ Konfirmasi tool '{self._clean(tool_name)}' ditolak otomatis "
-            "(tombol konfirmasi Telegram menyusul)."
-        )
-        return False
+    def set_confirm_handler(self, handler):
+        with self._lock:
+            self._confirm_handler = handler if callable(handler) else None
+
+    def confirm(self, tool_name, preview="", arguments=None, timeout=60.0):
+        """Request tool confirmation via Telegram inline buttons; auto-deny if unset."""
+        del arguments
+        with self._lock:
+            handler = self._confirm_handler
+        if handler is None:
+            self.write(
+                f"⚠ Konfirmasi tool '{self._clean(tool_name)}' ditolak otomatis "
+                "(handler tombol Telegram belum aktif)."
+            )
+            return False
+        try:
+            return bool(handler(self._clean(tool_name), self._clean(preview or ""), timeout=timeout))
+        except Exception:
+            return False
 
     def suspend_call(self, fn, *args, **kwargs):
         return fn(*args, **kwargs)

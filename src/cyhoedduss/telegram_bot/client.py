@@ -636,3 +636,16 @@ def build_selection_keyboard(items, command_prefix, *, limit=8, columns=2):
         return None
     rows.append([{"text": "🏠 Menu Utama", "callback_data": "cmd:/start"}])
     return {"inline_keyboard": rows}
+
+
+def build_tool_confirm_keyboard(confirm_id):
+    """Build inline confirmation keyboard (Izinkan / Tolak) for agent tools."""
+    cid = str(confirm_id or "").strip()
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Izinkan", "callback_data": f"confirm:{cid}:allow"},
+                {"text": "❌ Tolak", "callback_data": f"confirm:{cid}:deny"},
+            ]
+        ]
+    }
