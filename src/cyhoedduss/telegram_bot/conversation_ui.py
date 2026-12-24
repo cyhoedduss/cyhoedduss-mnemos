@@ -237,10 +237,18 @@ class TelegramConversationUI:
                 "(handler tombol Telegram belum aktif)."
             )
             return False
+        clean_name = self._clean(tool_name)
         try:
-            return bool(handler(self._clean(tool_name), self._clean(preview or ""), timeout=timeout))
+            allowed = bool(handler(clean_name, self._clean(preview or ""), timeout=timeout))
         except Exception:
+            self.write(f"❌ Konfirmasi '{clean_name}': Ditolak (error)")
             return False
+        self.write(
+            f"✅ Konfirmasi '{clean_name}': Diizinkan"
+            if allowed
+            else f"❌ Konfirmasi '{clean_name}': Ditolak"
+        )
+        return allowed
 
     def suspend_call(self, fn, *args, **kwargs):
         return fn(*args, **kwargs)

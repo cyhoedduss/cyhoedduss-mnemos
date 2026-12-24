@@ -398,6 +398,11 @@ class HermesTerminalUI:
 
     def _style_line(self, raw_line: str) -> str:
         stripped = raw_line.strip()
+        if stripped.startswith("```"):
+            self._in_code_block = not bool(getattr(self, "_in_code_block", False))
+            return f"{_DIM}{_TEAL}{raw_line}{_RST}"
+        if getattr(self, "_in_code_block", False):
+            return f"{_TEAL}{raw_line}{_RST}"
         if not stripped:
             return ""
         if stripped.startswith("Error:") or stripped.startswith("[!]") or "HTTP 429" in stripped:
@@ -872,6 +877,7 @@ class HermesTerminalUI:
                 if payload:
                     emits.append((payload, delay))
                 self._stream_buffer = ""
+            self._in_code_block = False
             if self._stream_box_opened:
                 self._stream_para_buf.append(self._box_bottom())
                 self._stream_box_opened = False
@@ -959,9 +965,9 @@ class HermesTerminalUI:
         del arguments
 
         def _ask() -> bool:
-            print(f"\n⚠ Konfirmasi tool '{tool_name}':")
+            print(f"\n⚠ Konfirmasi tool '{tool_name}':", flush=True)
             if preview:
-                print(preview)
+                print(preview, flush=True)
             try:
                 answer = input("Izinkan aksi ini? [y/N] > ").strip().lower()
             except (EOFError, KeyboardInterrupt):

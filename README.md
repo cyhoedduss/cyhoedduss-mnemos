@@ -13,14 +13,14 @@
 - **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
 - **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
-## Instalasi Cepat di Termux (`v3.0.1`)
+## Instalasi Cepat di Termux (`v3.0.2`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.0.1**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.0.2**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.0.1/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.0.2/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v3.0.1`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v3.0.2`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -67,7 +67,16 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file`, `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage`, `trash_storage_file` ke `.trash/` tanpa hapus permanen, serta `run_storage_python` dengan konfirmasi `ya`).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
-## Pembaruan Utama v3.0.1
+## Pembaruan Utama v3.0.2
+
+- **Lazy-Loading `muat_tool` Lebih Tegas (`agent_tools.py`, `agent_loop.py`):** respons `muat_tool` kini menyertakan `status`/`note` eksplisit (termasuk `already_loaded`), injeksi satu kali `[TOOL BARU AKTIF]` pada langkah berikutnya, serta perluasan kata kunci `storage_manage_kw` (`remove`, `erase`, `rm `, `singkirkan`, `rapikan`).
+- **Konfirmasi Telegram Bersih & Multi-Kanal (`app.py`, `telegram_bot/client.py`, `telegram_bot/conversation_ui.py`, `web_chat/conversation_ui.py`):** dukung pemanggilan dari event loop aktif via thread terpisah, format Markdown tanpa tag HTML mentah, hapus pesan tombol sementara (`delete_message`) dan catat status di gelembung `| gemini`, serta batalkan semua konfirmasi tertunda saat tombol **Stop** Web Chat ditekan.
+- **Preview & Kosmetik Konfirmasi (`app.py`, `terminal_ui.py`, `hermes_terminal_ui.py`):** prioritas `name` tanpa isi `content` panjang dan tanpa baris JSON duplikat, ditambah `flush=True` sebelum prompt `[y/N]`.
+- **Stabilitas Agent Loop & `read_url` (R1–R3):** perbaikan urutan `body_limit` sebelum jendela `query` di `read_url`, penyempitan heuristik `has_broken_tc`, flag preflight trim untuk budget ≤ 20.000 token, penerusan `task_token_budget` di scheduler, serta `max_calls_per_step + 1` di fallback teks.
+- **Redraw Curses & Blok Kode Markdown (`terminal_ui.py`, `hermes_terminal_ui.py`):** handler `SIGWINCH` untuk redraw bersih saat pindah aplikasi di Android/Termux, serta pelacakan blok kode ```` ``` ```` agar komentar `#` tidak dianggap heading dan pagar penutup tidak menyisakan backtick.
+- **Tes Regresi (`tests/test_v302_fixes.py`):** 12 tes regresi baru mencakup seluruh perbaikan `v3.0.2`.
+
+### Sebelumnya (`v3.0.1`)
 
 - **Profil Provider & Fallback Dinamis (`providers/profiles.py`):** satu sumber batas karakter, `max_calls_per_step`, `preflight_token_limit`, dan batas paralel subagent (`groq` = 1, `cloudflare` = 2, `gemini` = 4) yang otomatis dihitung ulang saat sticky fallback pindah provider (B3, B6).
 - **Batas Keras & Preflight Token (`context_compression.py`, `agent_loop.py`):** `compact_tool_working_message()` menjaga batas `max_chars` sekaligus melindungi hasil tool terbaru (B4), dan `preflight_token_limit` aktif juga di luar Gemini/`thought_signature` (B5).
@@ -137,10 +146,10 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
   - Panel **Akses Storage** (daftar file dan pratinjau isi file teks secara read-only).
   - Sinkronisasi penuh antara pilihan **Provider** dan daftar **Model** di sidebar Web UI.
 
-## Status Verifikasi Terbaru (2026-12-22)
+## Status Verifikasi Terbaru (2026-12-24)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v3.0.1` (`pyproject.toml` `3.0.1`, tag `v3.0.1`, di GitHub Releases).
-- **Suite pengujian lengkap:** **936 passed, 3 skipped** (`113.73s`, 3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v3.0.2` (`pyproject.toml` `3.0.2`, tag `v3.0.2`, di GitHub Releases).
+- **Suite pengujian lengkap:** **977 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.

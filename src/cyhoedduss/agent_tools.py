@@ -112,7 +112,8 @@ def select_tools_for_prompt(
     storage_manage_kw = (
         "folder", "direktori", "mkdir", "pindah", "pindahkan", "move",
         "salin", "copy", "duplikat", "hapus", "delete", "trash", "buang",
-        "bersihkan", "rename", "ganti nama",
+        "bersihkan", "rename", "ganti nama", "remove", "erase", "rm ",
+        "singkirkan", "rapikan",
     )
     python_kw = (
         "python", "script", "skrip", "jalankan", "eksekusi", "kode python", "pytest",
@@ -243,17 +244,6 @@ def build_readonly_agent_registry(
         try: max_chars = max(500, min(int(args.get("max_chars", 4_000) or 4_000), 12_000))
         except (TypeError, ValueError): max_chars = 4_000
         total_len = len(content)
-        if query and offset == 0 and total_len > max_chars:
-            q_terms = [t for t in re.split(r"\W+", query.lower()) if len(t) >= 3]
-            if q_terms:
-                best_pos, best_score = 0, -1
-                for pos in range(0, max(1, total_len - max_chars + 1), max(400, max_chars // 2)):
-                    win = content[pos:pos + max_chars].lower()
-                    sc = sum(win.count(t) for t in q_terms)
-                    if sc > best_score:
-                        best_score, best_pos = sc, pos
-                if best_score > 0:
-                    offset = best_pos
         header = f"Judul: {title or url}\nURL: {url}\n"
         raw_limit = args.get("_output_limit")
         body_limit = max_chars
@@ -265,6 +255,17 @@ def build_readonly_agent_registry(
             if output_limit is not None:
                 marker_reserve = 140
                 body_limit = max(120, min(body_limit, output_limit - len(header) - marker_reserve))
+        if query and offset == 0 and total_len > body_limit:
+            q_terms = [t for t in re.split(r"\W+", query.lower()) if len(t) >= 3]
+            if q_terms:
+                best_pos, best_score = 0, -1
+                for pos in range(0, max(1, total_len - body_limit + 1), max(120, body_limit // 2)):
+                    win = content[pos:pos + body_limit].lower()
+                    sc = sum(win.count(t) for t in q_terms)
+                    if sc > best_score:
+                        best_score, best_pos = sc, pos
+                if best_score > 0:
+                    offset = best_pos
         if offset >= total_len and total_len > 0:
             offset = max(0, total_len - body_limit)
         end = min(total_len, offset + body_limit)
@@ -1100,13 +1101,36 @@ def build_readonly_agent_registry(
             def _muat_tool(args: dict[str, Any]) -> Any:
                 kat = str(args.get("kategori") or "").strip().lower()
                 if kat not in _CATEGORY_MAP:
-                    return {"error": f"Kategori tidak dikenal: '{kat}'.", "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))}
+                    return {
+                        "status": "error",
+                        "error": f"Kategori tidak dikenal: '{kat}'.",
+                        "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns)),
+                    }
                 loaded = []
                 for tname in sorted(_CATEGORY_MAP[kat]):
                     if tname in _unloaded_specs:
                         registry._tools[tname] = _unloaded_specs.pop(tname)
                         loaded.append(tname)
-                return {"loaded": loaded, "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))}
+                remaining = sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))
+                if loaded:
+                    return {
+                        "status": "ok",
+                        "loaded": loaded,
+                        "note": "Tool di 'loaded' sekarang sudah AKTIF di daftar function calling Anda. Langsung panggil tool yang diperlukan pada langkah berikutnya.",
+                        "kategori_tersedia": remaining,
+                    }
+                already_active = sorted(n for n in _CATEGORY_MAP[kat] if n in registry._tools)
+                return {
+                    "status": "already_loaded" if already_active else "empty",
+                    "loaded": [],
+                    "active_in_category": already_active,
+                    "note": (
+                        "Semua tool di kategori ini sudah aktif dan dapat langsung dipanggil."
+                        if already_active
+                        else "Tidak ada tool tambahan di kategori ini pada konteks/izin saat ini."
+                    ),
+                    "kategori_tersedia": remaining,
+                }
             registry.register(ToolSpec(
                 name="muat_tool",
                 description="Muat kategori tool tambahan jika belum aktif (storage, python, delegasi, todo, sistem, skill).",
