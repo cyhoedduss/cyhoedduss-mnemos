@@ -1286,15 +1286,6 @@ class HermesTerminalUI:
                         cur_size = (int(s.columns), int(s.rows))
                     except Exception:
                         pass
-                    if (
-                        cur_size is not None
-                        and self._last_term_size is not None
-                        and cur_size != self._last_term_size
-                    ):
-                        try:
-                            app.renderer.reset()
-                        except Exception:
-                            pass
                     if cur_size is not None:
                         self._last_term_size = cur_size
                     _orig_on_resize()
