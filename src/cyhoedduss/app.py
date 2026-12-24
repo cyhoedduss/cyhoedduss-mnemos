@@ -3827,9 +3827,18 @@ class NexusApplication:
                     update_id = update.get("update_id")
                     if isinstance(update_id, int):
                         offset = update_id + 1
-                    self._process_telegram_update(
-                        client, ui, allowed_user_id, update
-                    )
+                    try:
+                        self._process_telegram_update(
+                            client, ui, allowed_user_id, update
+                        )
+                    except Exception as exc:
+                        try:
+                            from . import error_log as _error_log
+                            _error_log.capture_error(exc, "telegram.update_failed")
+                        except Exception:
+                            pass
+                        previous_output(f"Peringatan Telegram: gagal memproses update ({exc})")
+                        continue
         except KeyboardInterrupt:
             previous_output("")
             previous_output("Telegram Bot dihentikan.")
@@ -5084,6 +5093,49 @@ class NexusApplication:
         if meta_parts:
             return " | ".join(meta_parts) + f"\n{snippet}"
         return snippet
+
+    def _run_cancellable_async(self, coro, ui=None):
+        """Run an asyncio coroutine with a thread-safe cancel hook wired to UI."""
+        state = {"loop": None, "task": None, "cancelled": False}
+
+        def _cancel() -> bool:
+            state["cancelled"] = True
+            loop = state["loop"]
+            task = state["task"]
+            if loop is not None and task is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(task.cancel)
+                    return True
+                except RuntimeError:
+                    return False
+            return False
+
+        async def _runner():
+            state["loop"] = asyncio.get_running_loop()
+            task = asyncio.current_task()
+            state["task"] = task
+            if state["cancelled"] and task is not None:
+                task.cancel()
+            return await coro
+
+        self._active_cancel_callback = _cancel
+        if ui is not None and callable(getattr(ui, "set_cancel_callback", None)):
+            try:
+                ui.set_cancel_callback(_cancel)
+            except Exception:
+                pass
+        try:
+            return asyncio.run(_runner())
+        except asyncio.CancelledError as exc:
+            raise KeyboardInterrupt from exc
+        finally:
+            if getattr(self, "_active_cancel_callback", None) is _cancel:
+                self._active_cancel_callback = None
+            if ui is not None and callable(getattr(ui, "set_cancel_callback", None)):
+                try:
+                    ui.set_cancel_callback(None)
+                except Exception:
+                    pass
 
     def _confirm_agent_tool_call(self, spec, arguments) -> bool:
         args_preview = self._format_tool_confirm_preview(spec, arguments)
@@ -6528,7 +6580,7 @@ class NexusApplication:
                 if ui is not None and hasattr(ui, "begin_activity"):
                     ui.begin_activity("Agent berpikir... (Ctrl+C: stop)")
                 try:
-                    response = asyncio.run(runner.run(request))
+                    response = self._run_cancellable_async(runner.run(request), ui=ui)
                 finally:
                     if ui is not None and hasattr(ui, "stop_activity"):
                         ui.stop_activity()
@@ -6549,8 +6601,9 @@ class NexusApplication:
                 if ui is not None and hasattr(ui, "begin_activity"):
                     ui.begin_activity("Menunggu respons... (Ctrl+C: stop)")
                 try:
-                    response = asyncio.run(
-                        self._send_with_resilience(self.selected_provider, request)
+                    response = self._run_cancellable_async(
+                        self._send_with_resilience(self.selected_provider, request),
+                        ui=ui,
                     )
                 finally:
                     if ui is not None and hasattr(ui, "stop_activity"):

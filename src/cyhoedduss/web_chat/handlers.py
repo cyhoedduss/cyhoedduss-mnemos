@@ -523,13 +523,19 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                 return
 
             if path == "/api/stop":
-                ui = getattr(self.server, "conversation_ui", None)
-                if ui is not None:
-                    if hasattr(ui, "stop_activity"):
-                        ui.stop_activity()
-                    if hasattr(ui, "finish_stream"):
-                        ui.finish_stream()
-                self._reply_json(200, {"ok": True, "stopped": True})
+                target_ui = ui if ui is not None else getattr(self.server, "conversation_ui", None)
+                cancelled = False
+                if target_ui is not None:
+                    if callable(getattr(target_ui, "request_cancel", None)):
+                        try:
+                            cancelled = bool(target_ui.request_cancel())
+                        except Exception:
+                            cancelled = False
+                    if hasattr(target_ui, "stop_activity"):
+                        target_ui.stop_activity()
+                    if hasattr(target_ui, "finish_stream"):
+                        target_ui.finish_stream()
+                self._reply_json(200, {"ok": True, "stopped": True, "cancelled": cancelled})
                 return
 
             if path == "/api/confirm":

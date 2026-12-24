@@ -28,6 +28,7 @@ class WebChatConversationUI:
         self._next_id = 1
         self._dropped_events = 0
         self._pending_confirms = {}
+        self._cancel_callback = None
 
     @staticmethod
     def _clean(value):
@@ -279,6 +280,20 @@ class WebChatConversationUI:
         entry["event"].set()
         return True
 
+    def set_cancel_callback(self, callback):
+        with self._lock:
+            self._cancel_callback = callback if callable(callback) else None
+
+    def request_cancel(self):
+        with self._lock:
+            cb = self._cancel_callback
+        if cb is None:
+            return False
+        try:
+            return bool(cb())
+        except Exception:
+            return False
+
     def suspend_call(self, callback, *args, **kwargs):
         return callback(*args, **kwargs)
 
@@ -289,6 +304,7 @@ class WebChatConversationUI:
         with self._lock:
             self._closed = True
             self._streaming = False
+            self._cancel_callback = None
             pending = list(self._pending_confirms.values())
             self._pending_confirms.clear()
         for entry in pending:
