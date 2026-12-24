@@ -3171,7 +3171,7 @@ class NexusApplication:
                         pending.extend(upd_list[idx + 1:])
                     break
                 pending.append(upd)
-        allowed = bool(decision) if decision is not None else False
+        allowed = bool(decision)
         status_label = "✅ Diizinkan" if allowed else ("❌ Ditolak" if decision is False else "⏱ Kedaluwarsa (ditolak otomatis)")
         deleted = False
         if msg_id is not None and hasattr(client, "delete_message"):
@@ -3185,7 +3185,8 @@ class NexusApplication:
                 asyncio.run(client.edit_message_text(chat_id, msg_id, f"{text}\n\n**Status:** {status_label}", reply_markup={"inline_keyboard": []}, parse_mode="HTML"))
             except Exception:
                 pass
-        return allowed
+        # None = kedaluwarsa (tetap dianggap tidak diizinkan).
+        return None if decision is None else allowed
 
     def _process_telegram_update(self, client, ui, allowed_user_id, update):
         callback_query = update.get("callback_query")
@@ -5296,13 +5297,12 @@ class NexusApplication:
             except Exception: pass
         try:
             if has_ui_confirm:
-                return bool(
-                    ui.confirm(
+                answer = ui.confirm(
                         tool_name=spec.name,
                         preview=args_preview,
                         arguments=arguments,
                     )
-                )
+                return None if answer is None else bool(answer)
             self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
             answer = self.input_fn("Izinkan aksi ini? [y/N] > ").strip().lower()
             return answer in {"y", "ya", "yes"}

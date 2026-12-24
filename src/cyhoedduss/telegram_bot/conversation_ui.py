@@ -183,11 +183,15 @@ class TelegramConversationUI:
 
     def begin_activity(self, label=""):
         with self._lock:
-            self._activity_label = self._clean(label).strip()
+            self._activity_label = (
+                self._clean(label).replace("(Ctrl+C: stop)", "").strip()
+            )
 
     def update_activity(self, label=""):
         with self._lock:
-            self._activity_label = self._clean(label).strip()
+            self._activity_label = (
+                self._clean(label).replace("(Ctrl+C: stop)", "").strip()
+            )
 
     def stop_activity(self):
         with self._lock:
@@ -239,10 +243,14 @@ class TelegramConversationUI:
             return False
         clean_name = self._clean(tool_name)
         try:
-            allowed = bool(handler(clean_name, self._clean(preview or ""), timeout=timeout))
+            answer = handler(clean_name, self._clean(preview or ""), timeout=timeout)
         except Exception:
             self.write(f"❌ Konfirmasi '{clean_name}': Ditolak (error)")
             return False
+        if answer is None:
+            self.write(f"⏱ Konfirmasi '{clean_name}': Kedaluwarsa (ditolak otomatis)")
+            return None
+        allowed = bool(answer)
         self.write(
             f"✅ Konfirmasi '{clean_name}': Diizinkan"
             if allowed

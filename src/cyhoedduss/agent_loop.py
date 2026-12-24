@@ -552,9 +552,15 @@ class AgentLoopRunner:
         if spec is None:
             return f"[TOOL_ERROR] Tool '{name}' tidak ditemukan."
         if spec.requires_confirmation or force_confirm:
-            if self.confirm_fn is None or not self.confirm_fn(spec, arguments):
+            answer = False if self.confirm_fn is None else self.confirm_fn(spec, arguments)
+            if not answer:
+                if self.confirm_fn is not None and answer is None:
+                    return (
+                        f"[TOOL_DENIED] Konfirmasi tool '{name}' kedaluwarsa tanpa jawaban; "
+                        "aksi tidak dijalankan. Ini bukan kesalahan teknis."
+                    )
                 reason = f" ({confirm_reason})" if confirm_reason else ""
-                return f"[TOOL_DENIED] Pengguna menolak eksekusi tool '{name}'{reason}."
+                return f"[TOOL_DENIED] Pengguna menolak eksekusi tool '{name}'{reason}. Ini bukan kesalahan teknis."
         if spec.handler is None:
             return f"[TOOL_ERROR] Tool '{name}' tidak memiliki handler."
         call_args = arguments

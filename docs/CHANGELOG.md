@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.1.1] - 2026-12-24
+
+### Fixed
+- Pesan Telegram tidak lagi diproses dua kali setelah konfirmasi tool.
+- Permintaan asli pengguna dipertahankan saat request dipadatkan untuk provider cadangan.
+- Konfirmasi Telegram yang kedaluwarsa dibedakan dari penolakan, juga pada hasil tool untuk model.
+- Teks `(Ctrl+C: stop)` tidak lagi tampil di Telegram.
+- Petunjuk pembaruan di README berlaku untuk pemasangan dari tag.
+
 ## [3.1.0] - 2026-12-24
 
 ### Added
