@@ -475,7 +475,12 @@ class AgentLoopRunner:
                 min(prof.max_working_chars, int(max(300, limit - overhead) * 3.2)),
             )
             if len(request.message) > budget:
-                return replace(request, message=request.message[-budget:])
+                # Pertahankan awal (permintaan asli) dan ekor (hasil terbaru).
+                marker = "\n...[dipadatkan]...\n"
+                head = budget // 3
+                tail = budget - head - len(marker)
+                text = request.message
+                return replace(request, message=text[:head] + marker + text[-tail:])
         return request
 
     @staticmethod

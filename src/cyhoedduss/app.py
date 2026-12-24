@@ -3135,7 +3135,8 @@ class NexusApplication:
             pending = []
             self._pending_updates = pending
         deadline = _time.monotonic() + max(1.0, float(timeout))
-        offset, decision = None, None
+        # Mulai setelah update yang sudah diterima loop utama agar tidak dikirim ulang.
+        offset, decision = getattr(self, "_tg_next_offset", None), None
         while _time.monotonic() < deadline and decision is None:
             wait_s = max(1, min(5, int(deadline - _time.monotonic()) or 1))
             try:
@@ -3147,6 +3148,7 @@ class NexusApplication:
                 uid = upd.get("update_id")
                 if isinstance(uid, int):
                     offset = uid + 1
+                    self._tg_next_offset = offset
                 cb = upd.get("callback_query")
                 if not isinstance(cb, dict) or (cb.get("from") or {}).get("id") != allowed_user_id:
                     pending.append(upd)
@@ -3932,6 +3934,13 @@ class NexusApplication:
                         previous_output(f"Peringatan Telegram: {exc}")
                         time.sleep(3)
                         continue
+
+                seen = [u.get("update_id") for u in updates]
+                seen = [i for i in seen if isinstance(i, int)]
+                if seen:
+                    self._tg_next_offset = max(
+                        max(seen) + 1, getattr(self, "_tg_next_offset", 0) or 0
+                    )
 
                 for update in updates:
                     update_id = update.get("update_id")
