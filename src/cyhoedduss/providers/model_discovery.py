@@ -30,10 +30,17 @@ _COMMON_EXCLUDED_TOKENS = (
     "moderation",
     "rerank",
     "whisper",
+    "transcribe",
+    "asr",
+    "stt",
     "tts",
     "audio",
     "video",
     "imagen",
+    "image",
+    "vision",
+    "ocr",
+    "lyria",
     "veo",
 )
 
@@ -47,6 +54,7 @@ _PROVIDER_EXCLUDED_TOKENS: dict[str, tuple[str, ...]] = {
         "gecko",
         "tuning",
         "native-audio",
+        "nano-banana",
     ),
     "openrouter": _COMMON_EXCLUDED_TOKENS + ("image",),
     "groq": _COMMON_EXCLUDED_TOKENS + (
@@ -123,9 +131,27 @@ def is_compatible_model(
             return False
         if low != "openrouter/free" and not low.endswith(":free"):
             return False
+        if isinstance(metadata, Mapping):
+            arch = metadata.get("architecture")
+            if isinstance(arch, Mapping):
+                out_mods = arch.get("output_modalities")
+                if isinstance(out_mods, (list, tuple)) and out_mods:
+                    if set(str(m).lower() for m in out_mods) != {"text"}:
+                        return False
+                modality = str(arch.get("modality") or "").lower()
+                if "->" in modality:
+                    out_part = modality.split("->", 1)[1].strip()
+                    if out_part and out_part != "text":
+                        return False
+
+    if prov == "zai" and "glm-4.6v" in low:
+        return False
 
     excluded = _PROVIDER_EXCLUDED_TOKENS.get(prov, _COMMON_EXCLUDED_TOKENS)
     if any(tok in low for tok in excluded):
+        return False
+
+    if prov == "cloudflare" and not (low.startswith("@cf/") or low.startswith("@hf/")):
         return False
 
     if prov == "cloudflare" and isinstance(metadata, Mapping):
@@ -155,7 +181,11 @@ def partition_models(
     compatible_set: set[str] = set()
     for item in discovered_items:
         if isinstance(item, Mapping):
-            raw_id = item.get("id") or item.get("name") or ""
+            raw_id = (
+                (item.get("name") or item.get("id") or "")
+                if prov == "cloudflare"
+                else (item.get("id") or item.get("name") or "")
+            )
             meta = item
         else:
             raw_id = str(item)
