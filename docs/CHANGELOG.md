@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.0.2] - 2026-12-24
+
+### Fixed & Improved
+- **Lazy-Loading `muat_tool` (`agent_tools.py`, `agent_loop.py`):** respons menyertakan `status` (`ok` / `already_loaded` / `empty` / `error`), `note` eksplisit, dan `active_in_category`; injeksi satu kali `[TOOL BARU AKTIF]` pada langkah berikutnya tanpa menyentuh `thoughtSignature`; perluasan kata kunci `storage_manage_kw` (`remove`, `erase`, `rm `, `singkirkan`, `rapikan`).
+- **Konfirmasi Multi-Kanal (`app.py`, `telegram_bot/client.py`, `telegram_bot/conversation_ui.py`, `web_chat/conversation_ui.py`):** `_telegram_confirm_tool()` berjalan di thread terpisah saat event loop aktif dengan format Markdown biasa, mencatat error ke `error_log`; tambah `delete_message()` untuk membersihkan tombol sementara dan mencatat status `Diizinkan`/`Ditolak` di gelembung `| gemini`; `request_cancel()` di Web Chat langsung menolak semua `_pending_confirms` saat tombol **Stop** ditekan.
+- **Preview & Kosmetik Konfirmasi (`app.py`, `terminal_ui.py`, `hermes_terminal_ui.py`):** `_format_tool_confirm_preview()` memprioritaskan `name`, menyembunyikan isi `content` panjang, dan menghapus duplikat JSON; tambah `flush=True` sebelum prompt `[y/N]`.
+- **Stabilitas Agent Loop & `read_url` (R1–R3):** perhitungan `body_limit` sebelum jendela `query`, penyempitan `has_broken_tc`, `_preflight_trim_needed` untuk budget ≤ 20.000 token, penerusan `task_token_budget` di scheduler, serta `max_calls_per_step + 1` di fallback teks.
+- **Redraw Curses & Blok Kode Markdown (`terminal_ui.py`, `hermes_terminal_ui.py`):** handler `SIGWINCH` ringan untuk redraw bersih saat pindah aplikasi di Android/Termux, serta pelacakan `in_code_block` pada pagar ```` ``` ```` agar komentar `#` tidak dianggap heading dan pagar penutup tidak menyisakan backtick.
+
+### Tests
+- Menambahkan `tests/test_v302_fixes.py` (12 tes regresi; suite lengkap: `978 passed, 3 skipped`).
+
 ## [2.9.0] - 2026-12-23
 
 ### Added

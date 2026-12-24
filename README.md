@@ -149,7 +149,7 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 ## Status Verifikasi Terbaru (2026-12-24)
 
 - **Rilis:** CYHOEDDUSS-MNEMOS `v3.0.2` (`pyproject.toml` `3.0.2`, tag `v3.0.2`, di GitHub Releases).
-- **Suite pengujian lengkap:** **977 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Suite pengujian lengkap:** **978 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.
