@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.2] - 2026-12-24
+
+### Fixed & Changed
+- **Dependencies (`pyproject.toml`):** menambahkan `"prompt_toolkit>=3.0"` agar *fresh install* lewat `installer.sh` langsung memasang `HermesTerminalUI` tanpa diam-diam turun ke `CursesConversationUI` lama.
+- **Hermes/Curses UI Resize (`hermes_terminal_ui.py`):** menahan `_invalidate()` selama debounce `SIGWINCH` (`0.12s`), membatasi patch `previous_screen.height` hanya saat lebar terminal tidak berubah, serta menghapus `app.renderer.reset()` prematur di `_apply_resize()` agar status bar tidak terduplikasi saat keluar/masuk Termux (`full_screen=False` tetap dipertahankan).
+
 ## [3.1.1] - 2026-12-24
 
 ### Fixed
