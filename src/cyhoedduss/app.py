@@ -6533,7 +6533,8 @@ class NexusApplication:
                         prompt = prompt[-ProviderRequest.MAX_MESSAGE_LENGTH:]
 
         memory_context = self._build_memory_context(session_id, message)
-        system_blocks = []
+        from datetime import datetime
+        system_blocks = [f"Tanggal saat ini: {datetime.now().strftime('%Y-%m-%d')}"]
         if client_search_context:
             system_blocks.append(client_search_context)
         if getattr(self, "_active_skill_name", None):

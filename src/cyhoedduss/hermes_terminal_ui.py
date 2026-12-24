@@ -969,9 +969,16 @@ class HermesTerminalUI:
         del arguments
 
         def _ask() -> bool:
-            print(f"\n⚠ Konfirmasi tool '{tool_name}':", flush=True)
+            lines = [f"\n⚠ Konfirmasi tool '{tool_name}':"]
             if preview:
-                print(preview, flush=True)
+                lines.append(preview)
+            header = "\n".join(lines) + "\n"
+            out = getattr(sys, "__stdout__", None) or sys.stdout
+            try:
+                out.write(header)
+                out.flush()
+            except Exception:
+                print(header, end="", flush=True)
             try:
                 answer = input("Izinkan aksi ini? [y/N] > ").strip().lower()
             except (EOFError, KeyboardInterrupt):
