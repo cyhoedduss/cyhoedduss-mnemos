@@ -4454,7 +4454,7 @@ class NexusApplication:
                         )
                         if has_free_daily:
                             self.output(
-                                f"  Kuota :free Harian : sisa {free_daily['remaining']} / "
+                                f"  Kuota Free Harian  : sisa {free_daily['remaining']} / "
                                 f"{free_daily['limit']} req (terpakai {free_daily['used']}, reset 07:00 WIB)"
                             )
                         if rem is not None and lim is not None and lim > 0:
