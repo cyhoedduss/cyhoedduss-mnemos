@@ -207,3 +207,17 @@ def test_v302_telegram_ui_confirm_logs_decision_in_bubble():
     ui.set_confirm_handler(lambda tool_name, preview="", timeout=60.0: True)
     assert ui.confirm("trash_storage_file", "name=1.txt") is True
     assert any("Konfirmasi 'trash_storage_file': Diizinkan" in m for m in ui._messages)
+def test_v302_terminal_markdown_preserves_fenced_code_comments_and_backticks():
+    from cyhoedduss.terminal_ui import CursesConversationUI
+    assert CursesConversationUI._parse_markdown_spans("```python") == [("```python", "code")]
+    assert CursesConversationUI._parse_markdown_spans("```") == [("```", "code")]
+    spans = CursesConversationUI._parse_markdown_spans("# komentar python", in_code_block=True)
+    assert spans == [("# komentar python", "code")]
+
+
+def test_v302_hermes_markdown_preserves_code_comments():
+    from pathlib import Path
+    src = Path("src/cyhoedduss/hermes_terminal_ui.py").read_text(encoding="utf-8")
+    assert 'if stripped.startswith("```"):' in src
+    assert 'self._in_code_block = not bool(getattr(self, "_in_code_block", False))' in src
+    assert 'if getattr(self, "_in_code_block", False):' in src

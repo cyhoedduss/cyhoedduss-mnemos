@@ -710,9 +710,11 @@ class CursesConversationUI:
         return max(0, total - chat_height)
 
     @staticmethod
-    def _parse_markdown_spans(line: str) -> list[tuple[str, str]]:
+    def _parse_markdown_spans(line: str, in_code_block: bool = False) -> list[tuple[str, str]]:
         """Parse inline **bold**, `code`, and leading list/heading tokens."""
         stripped = line.lstrip()
+        if in_code_block or stripped.startswith("```"):
+            return [(line, "code")]
         indent = line[:len(line) - len(stripped)]
         if stripped.startswith(("# ", "## ", "### ")):
             heading_text = stripped.lstrip("#").strip()
@@ -752,12 +754,12 @@ class CursesConversationUI:
             spans.append((rest[pos:], "text"))
         return spans or [(line, "text")]
 
-    def _render_markdown_line(self, y: int, line: str, max_width: int, base_attr: int) -> None:
+    def _render_markdown_line(self, y: int, line: str, max_width: int, base_attr: int, in_code_block: bool = False) -> None:
         gold_bright_attr = self._named_attr("gold_bright")
         code_attr = self._named_attr("cyan_code") or gold_bright_attr
         bold_attr = curses.A_BOLD | (self._named_attr("white") or base_attr)
         x = 0
-        for text_part, kind in self._parse_markdown_spans(line):
+        for text_part, kind in self._parse_markdown_spans(line, in_code_block=in_code_block):
             if x >= max_width:
                 break
             avail = max_width - x
@@ -1038,6 +1040,15 @@ class CursesConversationUI:
                 visible = wrapped[start:end]
                 self._last_draw_meta = (height, width, chat_top, chat_height, len(wrapped))
 
+                _in_code = False
+                _code_flags = []
+                for _wline in wrapped[:end]:
+                    if _wline.lstrip().startswith("```"):
+                        _code_flags.append(True)
+                        _in_code = not _in_code
+                    else:
+                        _code_flags.append(_in_code)
+                visible_code_flags = _code_flags[start:end]
                 visible_attrs = all_attrs[start:end]
                 for index, line in enumerate(visible):
                     attr = (
@@ -1058,7 +1069,17 @@ class CursesConversationUI:
                         model_attr = curses.A_BOLD | (self._named_attr("mint") or gold_bright_attr)
                         self._safe_add(y, 0, line, width - 1, model_attr)
                     else:
-                        self._render_markdown_line(y, line, width - 1, attr)
+                        self._render_markdown_line(
+                            y,
+                            line,
+                            width - 1,
+                            attr,
+                            in_code_block=(
+                                visible_code_flags[index]
+                                if index < len(visible_code_flags)
+                                else False
+                            ),
+                        )
 
                 if (
                     getattr(self, "_stream_active", False)
@@ -1495,6 +1516,17 @@ class CursesConversationUI:
             pass
 
         paste_disable = None
+        self._resize_pending = False
+        _prev_sigwinch = None
+        try:
+            import signal as _signal
+            if hasattr(_signal, "SIGWINCH"):
+                _prev_sigwinch = _signal.getsignal(_signal.SIGWINCH)
+                def _on_sigwinch(_signum, _frame):
+                    self._resize_pending = True
+                _signal.signal(_signal.SIGWINCH, _on_sigwinch)
+        except Exception:
+            _prev_sigwinch = None
         try:
             screen.keypad(False)
             screen.timeout(-1)
@@ -1508,6 +1540,9 @@ class CursesConversationUI:
             self._draw()
 
             while self.running and should_continue():
+                if getattr(self, "_resize_pending", False):
+                    self._resize_pending = False
+                    self._handle_resize()
                 line = self._read_input()
 
                 if line is None:
