@@ -13,14 +13,14 @@
 - **SMART MEMORY & REUSABLE SKILLS** — Memori jangka panjang lintas provider (`cyhoedduss_smart_memory` v2) dan sistem *Skill* prosedural (`SKILL.md`, termasuk 5 skill `[bawaan]` yang dapat diedit dan di-reset) yang bisa dikelola langsung dari sidebar Web UI.
 - **SECURITY & PORTABLE BRANKAS (`.cyenc`)** — Credential Vault & SQLite history terenkripsi (`0o700`/`0o600`), proteksi SSRF, whitelist Telegram, serta enkripsi file mandiri **AES-256-GCM + Scrypt** (`/brankas`) yang terisolasi total dari Agent AI.
 
-## Instalasi Cepat di Termux (`v3.0.2`)
+## Instalasi Cepat di Termux (`v3.1.0`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.0.2**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.1.0**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.0.2/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.1.0/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v3.0.2`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v3.1.0`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -67,7 +67,16 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/storage list`**, **`/storage read NAMA|NOMOR`**, **`/storage write NAMA|ISI`**, **`/storage info`**, **`/storage access on|off|status`** — mengelola folder kerja `/sdcard/Download/cyhoedduss-storage` dan mengatur izin baca, tulis, serta edit file teks/kode oleh Agent (`list_storage_files`, `read_storage_file`, `write_storage_file`, `edit_storage_file`, `create_storage_dir`, `move_storage_file`, `copy_storage_file`, `search_storage`, `trash_storage_file` ke `.trash/` tanpa hapus permanen, serta `run_storage_python` dengan konfirmasi `ya`).
 - **`/ui plain|curses|web|telegram`**, **`/new`**, **`/back`**, **`/exit`** — berpindah antarmuka, memulai sesi baru, kembali ke menu, atau keluar.
 
-## Pembaruan Utama v3.0.2
+## Pembaruan Utama v3.1.0
+
+- **Kuota Harian OpenRouter di `/status` (`providers/openrouter.py`, `app.py`):** membaca `free_model_daily_requests` (`used`, `limit`, `remaining`) dan `limit_reset` dari `GET /api/v1/key`, menampilkan baris `Kuota Free Harian` (selaras pewarnaan Curses), serta menyembunyikan nilai `rate_limit` non-positif (`-1 req / 10s`) dan `sisa 0 / 0`.
+- **Optimasi `/storage list` Lintas UI (`commands.py`, `app.py`, `telegram_bot/client.py`, `web_chat/static/`):** mengelompokkan subfolder menjadi 1 baris ringkasan per level atas tanpa batas baris, mendukung `/storage list <folder>` dan `/storage list all`, menambah tombol navigasi subfolder interaktif di bubble **Telegram** (plus perbaikan `translate_telegram_command` untuk `/storage` berargumen) dan **Web UI**.
+- **Bubble Konfirmasi Inline Web UI (`web_chat/static/app.js`, `style.css`):** mengganti pop-up layar penuh menjadi bubble kanan sejajar di bawah banner provider/tool dengan tombol **`Ya`** (hijau), **`Tidak`** (merah), dan hitung mundur waktu tunggu.
+- **Persona Inti Ringkas (`persona/manager.py`):** mengunci `SYSTEM_INSTRUCTIONS` baru (`809` karakter, hemat ~44% dari `1.442` karakter) yang fokus pada efisiensi tool, verifikasi hasil, ketahanan prompt-injection, dan keamanan Vault/API key.
+- **Stabilitas Agent Loop & Telegram (`agent_loop.py`, `agent_tools.py`, `app.py`):** deteksi JSON `tool_call` rusak yang sadar pagar ```` ``` ```` (tanpa salah menolak jawaban JSON biasa), antrean `_pending_updates` Telegram saat menunggu konfirmasi, callback profil terisolasi per subagent paralel dan scheduler, serta `before_fallback` + `AgentLoopRunner.compact_request_for_profile()` untuk memadatkan request fallback pertama (menggantikan *dead flag* `_preflight_trim_needed`).
+- **Tes Regresi (`tests/test_openrouter.py`, `tests/test_v303_fixes.py`):** 10 tes baru (`988 passed, 3 skipped`).
+
+### Sebelumnya (`v3.0.2`)
 
 - **Lazy-Loading `muat_tool` Lebih Tegas (`agent_tools.py`, `agent_loop.py`):** respons `muat_tool` kini menyertakan `status`/`note` eksplisit (termasuk `already_loaded`), injeksi satu kali `[TOOL BARU AKTIF]` pada langkah berikutnya, serta perluasan kata kunci `storage_manage_kw` (`remove`, `erase`, `rm `, `singkirkan`, `rapikan`).
 - **Konfirmasi Telegram Bersih & Multi-Kanal (`app.py`, `telegram_bot/client.py`, `telegram_bot/conversation_ui.py`, `web_chat/conversation_ui.py`):** dukung pemanggilan dari event loop aktif via thread terpisah, format Markdown tanpa tag HTML mentah, hapus pesan tombol sementara (`delete_message`) dan catat status di gelembung `| gemini`, serta batalkan semua konfirmasi tertunda saat tombol **Stop** Web Chat ditekan.
@@ -148,8 +157,8 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 
 ## Status Verifikasi Terbaru (2026-12-24)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v3.0.2` (`pyproject.toml` `3.0.2`, tag `v3.0.2`, di GitHub Releases).
-- **Suite pengujian lengkap:** **978 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v3.1.0` (`pyproject.toml` `3.1.0`, tag `v3.1.0`, di GitHub Releases).
+- **Suite pengujian lengkap:** **988 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.

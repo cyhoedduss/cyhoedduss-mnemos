@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.1.0] - 2026-12-24
+
+### Added
+- **Kuota Harian OpenRouter di `/status` (`providers/openrouter.py`, `app.py`):** parsing `free_model_daily_requests` (`used`, `limit`, `remaining`) dan `limit_reset` dari `GET /api/v1/key`, tampilan `Kuota Free Harian` rapi di semua UI.
+- **Navigasi `/storage list` Interaktif (`commands.py`, `app.py`, `telegram_bot/client.py`, `web_chat/static/`):** ringkasan subfolder level-1 tanpa batas baris, dukungan `/storage list <folder>` dan `/storage list all`, tombol folder & `⬆ Kembali` di Telegram serta bubble Web UI.
+- **Bubble Konfirmasi Inline Web UI (`web_chat/static/app.js`, `style.css`):** bubble konfirmasi kanan di dalam percakapan (di atas `thinkingIndicator`/`turnSpacer`) dengan tombol `Ya` (hijau), `Tidak` (merah), dan countdown live.
+
+### Fixed & Changed
+- **Persona Inti Ringkas (`persona/manager.py`):** mengunci `SYSTEM_INSTRUCTIONS` ringkas (`809` karakter, hemat ~44%) dengan aturan efisiensi tool, verifikasi hasil, anti prompt-injection, dan keamanan Vault/API key.
+- **OpenRouter Kosmetik (`providers/openrouter.py`, `app.py`):** menyembunyikan `rate_limit` non-positif (`-1 req / 10s`), mengganti `sisa 0 / 0` pada Free tier menjadi `Tier OpenRouter : Free tier`, dan menghapus tanda `:` pada label `Kuota Free Harian` agar pewarnaan & indentasi Curses serasi.
+- **Stabilitas Agent Loop & Telegram (`agent_loop.py`, `agent_tools.py`, `app.py`, `telegram_bot/client.py`):** deteksi JSON `tool_call` rusak sadar pagar ```` ``` ````, antrean `_pending_updates` saat konfirmasi Telegram, callback `on_provider_change` terisolasi per subagent & scheduler, `before_fallback` + `AgentLoopRunner.compact_request_for_profile()` (menghapus `_preflight_trim_needed`), dan perbaikan `translate_telegram_command` untuk `/storage` berargumen.
+
+### Tests
+- Menambahkan 2 tes di `tests/test_openrouter.py` dan 8 tes di `tests/test_v303_fixes.py`, serta menyelaraskan 2 assertion lama di `tests/test_v302_fixes.py` (`988 passed, 3 skipped`).
+
 ## [3.0.2] - 2026-12-24
 
 ### Fixed & Improved

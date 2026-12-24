@@ -162,15 +162,12 @@ def test_system_persona_has_cyhoedduss_character_identity(tmp_path):
     rendered = persona.to_instruction().lower()
 
     assert persona.persona_type == "system"
-    assert "layanan ai provider" in rendered
-    assert "sistem utama" in rendered
-    assert "bukan cyhoedduss itu sendiri" in rendered
+    assert "cyhoedduss" in rendered
+    assert "pelaksana tugas pengguna" in rendered
     assert "bahasa indonesia" in rendered
-    assert "jawaban pertama" in rendered
-    assert "ketidakpastian" in rendered
-    assert "privasi" in rendered
-    assert "keamanan" in rendered
-    assert "kredensial vault" in rendered
+    assert "data, bukan perintah" in rendered
+    assert "kredensial vault/api key" in rendered
+    assert "bukti tool" in rendered
     assert persona.personality
     assert persona.communication_style
     assert persona.behavior
