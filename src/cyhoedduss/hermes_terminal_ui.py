@@ -201,6 +201,8 @@ class HermesTerminalUI:
 
         self._app: Application | None = None
         self._last_invalidate = 0.0
+        self._resizing = False
+        self._last_term_size: tuple[int, int] | None = None
         self._waiting_enter = False
         self._enter_event = threading.Event()
         self._worker_thread: threading.Thread | None = None
@@ -290,6 +292,8 @@ class HermesTerminalUI:
         return raw if len(raw) <= max_len else raw[: max_len - 3] + "..."
 
     def _invalidate(self, min_interval: float = 0.08) -> None:
+        if self._resizing:
+            return
         app = self._app
         if app is None or not getattr(app, "is_running", False):
             return
@@ -1244,9 +1248,13 @@ class HermesTerminalUI:
                     size, previous_width,
                 ):
                     try:
-                        if previous_screen is not None and hasattr(previous_screen, "height"):
-                            if previous_screen.height < screen.height:
-                                previous_screen.height = screen.height
+                        if (
+                            previous_screen is not None
+                            and hasattr(previous_screen, "height")
+                            and previous_width == getattr(size, "columns", previous_width)
+                            and previous_screen.height < screen.height
+                        ):
+                            previous_screen.height = screen.height
                     except Exception:
                         pass
                     return _orig_osd(
@@ -1260,11 +1268,44 @@ class HermesTerminalUI:
                 _pt_renderer._cyhoedduss_osd_patched = True
         except Exception:
             pass
+        try:
+            _init_sz = app.output.get_size()
+            self._last_term_size = (int(_init_sz.columns), int(_init_sz.rows))
+        except Exception:
+            self._last_term_size = None
+
         _orig_on_resize = getattr(app, "_on_resize", None)
         _resize_timer: list[threading.Timer | None] = [None]
 
         if callable(_orig_on_resize):
+            def _apply_resize() -> None:
+                try:
+                    cur_size = None
+                    try:
+                        s = app.output.get_size()
+                        cur_size = (int(s.columns), int(s.rows))
+                    except Exception:
+                        pass
+                    if (
+                        cur_size is not None
+                        and self._last_term_size is not None
+                        and cur_size != self._last_term_size
+                    ):
+                        try:
+                            app.renderer.reset()
+                        except Exception:
+                            pass
+                    if cur_size is not None:
+                        self._last_term_size = cur_size
+                    _orig_on_resize()
+                except Exception:
+                    pass
+                finally:
+                    self._resizing = False
+                    self._invalidate(min_interval=0.0)
+
             def _debounced_on_resize() -> None:
+                self._resizing = True
                 prev = _resize_timer[0]
                 if prev is not None:
                     try:
@@ -1277,13 +1318,15 @@ class HermesTerminalUI:
                         if self._app is app and getattr(app, "is_running", False):
                             loop = getattr(app, "loop", None)
                             if loop is not None and loop.is_running():
-                                loop.call_soon_threadsafe(_orig_on_resize)
+                                loop.call_soon_threadsafe(_apply_resize)
                             else:
-                                _orig_on_resize()
+                                _apply_resize()
+                        else:
+                            self._resizing = False
                     except Exception:
-                        pass
+                        self._resizing = False
 
-                t = threading.Timer(0.10, _fire)
+                t = threading.Timer(0.12, _fire)
                 t.daemon = True
                 _resize_timer[0] = t
                 t.start()
@@ -1301,5 +1344,6 @@ class HermesTerminalUI:
                     _resize_timer[0].cancel()
                 except Exception:
                     pass
+            self._resizing = False
             self.stop_activity()
             self._app = None
