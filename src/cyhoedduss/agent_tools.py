@@ -243,17 +243,6 @@ def build_readonly_agent_registry(
         try: max_chars = max(500, min(int(args.get("max_chars", 4_000) or 4_000), 12_000))
         except (TypeError, ValueError): max_chars = 4_000
         total_len = len(content)
-        if query and offset == 0 and total_len > max_chars:
-            q_terms = [t for t in re.split(r"\W+", query.lower()) if len(t) >= 3]
-            if q_terms:
-                best_pos, best_score = 0, -1
-                for pos in range(0, max(1, total_len - max_chars + 1), max(400, max_chars // 2)):
-                    win = content[pos:pos + max_chars].lower()
-                    sc = sum(win.count(t) for t in q_terms)
-                    if sc > best_score:
-                        best_score, best_pos = sc, pos
-                if best_score > 0:
-                    offset = best_pos
         header = f"Judul: {title or url}\nURL: {url}\n"
         raw_limit = args.get("_output_limit")
         body_limit = max_chars
@@ -265,6 +254,17 @@ def build_readonly_agent_registry(
             if output_limit is not None:
                 marker_reserve = 140
                 body_limit = max(120, min(body_limit, output_limit - len(header) - marker_reserve))
+        if query and offset == 0 and total_len > body_limit:
+            q_terms = [t for t in re.split(r"\W+", query.lower()) if len(t) >= 3]
+            if q_terms:
+                best_pos, best_score = 0, -1
+                for pos in range(0, max(1, total_len - body_limit + 1), max(120, body_limit // 2)):
+                    win = content[pos:pos + body_limit].lower()
+                    sc = sum(win.count(t) for t in q_terms)
+                    if sc > best_score:
+                        best_score, best_pos = sc, pos
+                if best_score > 0:
+                    offset = best_pos
         if offset >= total_len and total_len > 0:
             offset = max(0, total_len - body_limit)
         end = min(total_len, offset + body_limit)

@@ -285,8 +285,13 @@ class WebChatConversationUI:
     def request_cancel(self):
         with self._lock:
             cb = self._cancel_callback
+            pending = list(self._pending_confirms.values())
+            self._pending_confirms.clear()
+        for entry in pending:
+            entry["allowed"] = False
+            entry["event"].set()
         if cb is None:
-            return False
+            return bool(pending)
         try:
             return bool(cb())
         except Exception:

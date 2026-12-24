@@ -441,6 +441,7 @@ class AgentLoopRunner:
         self.preflight_token_limit = prof.preflight_token_limit
         self.task_token_budget = prof.task_token_budget
         self._budget_baseline_tokens = self._last_cumulative_tokens
+        self._preflight_trim_needed = bool(prof.task_token_budget is not None and prof.task_token_budget <= 20_000)
 
     @staticmethod
     def _estimate_request_tokens(
@@ -711,10 +712,11 @@ class AgentLoopRunner:
                 if any(isinstance(sig, str) and sig for _, _, _, sig in calls_to_run):
                     replay_thought_signatures = True
             else:
-                parsed_list = parse_tool_calls(last_response.content, max_calls=self.max_calls_per_step)
+                parsed_list = parse_tool_calls(last_response.content, max_calls=self.max_calls_per_step + 1)
                 if not parsed_list:
                     raw_txt = last_response.content or ""
-                    has_broken_tc = ("<tool_call" in raw_txt.lower()) or ('"tool_call"' in raw_txt)
+                    _stripped_tc = raw_txt.lstrip()
+                    has_broken_tc = _stripped_tc.startswith("{") or _stripped_tc.lower().startswith("<tool_call")
                     if has_broken_tc and not malformed_tool_retry_used and _step + 1 < self.max_steps:
                         malformed_tool_retry_used = True
                         working_message = (

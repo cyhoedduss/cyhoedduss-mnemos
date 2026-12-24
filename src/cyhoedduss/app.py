@@ -3090,6 +3090,15 @@ class NexusApplication:
         return None
 
     def _telegram_confirm_tool(self, client, chat_id, allowed_user_id, tool_name, preview="", timeout=60.0) -> bool:
+        try:
+            asyncio.get_running_loop()
+            in_loop = True
+        except RuntimeError:
+            in_loop = False
+        if in_loop:
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ex:
+                return _ex.submit(self._telegram_confirm_tool, client, chat_id, allowed_user_id, tool_name, preview, timeout).result()
         """Send inline Izinkan/Tolak prompt on Telegram and wait for callback_query."""
         import html as _html, time as _time, uuid as _uuid
         from .telegram_bot.client import build_tool_confirm_keyboard
@@ -3104,7 +3113,11 @@ class NexusApplication:
         text += f"\n<i>Batas waktu: {int(timeout)} detik (default: Tolak).</i>"
         try:
             sent = asyncio.run(client.send_message(chat_id, text, reply_markup=keyboard, parse_mode="HTML"))
-        except Exception:
+        except Exception as _exc:
+            try:
+                error_log.capture_error(_exc, "telegram.confirm_failed")
+            except Exception:
+                pass
             return False
         msg_id = sent.get("message_id") if isinstance(sent, dict) else (sent[-1].get("message_id") if isinstance(sent, list) and sent and isinstance(sent[-1], dict) else None)
         deadline = _time.monotonic() + max(1.0, float(timeout))
@@ -5136,7 +5149,7 @@ class NexusApplication:
         args = arguments if isinstance(arguments, dict) else {}
         meta_parts = []
         for key in (
-            "path", "file_path", "target", "filename",
+            "name", "path", "file_path", "target", "filename",
             "source", "destination", "dir_path", "directory",
         ):
             val = args.get(key)
@@ -5148,7 +5161,8 @@ class NexusApplication:
                 lines = val.count("\n") + 1 if val else 0
                 meta_parts.append(f"{key}={len(val)} char ({lines} baris)")
         try:
-            raw_json = _json.dumps(arguments or {}, ensure_ascii=False)
+            preview_args = {k: v for k, v in args.items() if k != "content"} if isinstance(arguments, dict) else (arguments or {})
+            raw_json = _json.dumps(preview_args, ensure_ascii=False)
         except Exception:
             raw_json = str(arguments or {})
         snippet = raw_json[:200] + "..." if len(raw_json) > 200 else raw_json
@@ -6105,6 +6119,7 @@ class NexusApplication:
             max_working_chars=sched_profile.max_working_chars,
             tool_output_limits=(dict(sched_profile.tool_output_limits) if sched_profile.tool_output_limits else None),
             max_calls_per_step=sched_profile.max_calls_per_step,
+            task_token_budget=sched_profile.task_token_budget,
             history_compact_threshold=sched_profile.history_compact_threshold,
             history_compact_item_chars=sched_profile.history_compact_item_chars,
             preflight_token_limit=sched_profile.preflight_token_limit,
