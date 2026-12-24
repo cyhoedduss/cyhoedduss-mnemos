@@ -1559,9 +1559,9 @@ class CursesConversationUI:
         del arguments
 
         def _ask():
-            print(f"\n⚠ Konfirmasi tool '{tool_name}':")
+            print(f"\n⚠ Konfirmasi tool '{tool_name}':", flush=True)
             if preview:
-                print(preview)
+                print(preview, flush=True)
             try:
                 answer = input("Izinkan aksi ini? [y/N] > ").strip().lower()
             except (EOFError, KeyboardInterrupt):

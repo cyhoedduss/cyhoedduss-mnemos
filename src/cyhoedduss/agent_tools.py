@@ -112,7 +112,8 @@ def select_tools_for_prompt(
     storage_manage_kw = (
         "folder", "direktori", "mkdir", "pindah", "pindahkan", "move",
         "salin", "copy", "duplikat", "hapus", "delete", "trash", "buang",
-        "bersihkan", "rename", "ganti nama",
+        "bersihkan", "rename", "ganti nama", "remove", "erase", "rm ",
+        "singkirkan", "rapikan",
     )
     python_kw = (
         "python", "script", "skrip", "jalankan", "eksekusi", "kode python", "pytest",
@@ -1100,13 +1101,36 @@ def build_readonly_agent_registry(
             def _muat_tool(args: dict[str, Any]) -> Any:
                 kat = str(args.get("kategori") or "").strip().lower()
                 if kat not in _CATEGORY_MAP:
-                    return {"error": f"Kategori tidak dikenal: '{kat}'.", "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))}
+                    return {
+                        "status": "error",
+                        "error": f"Kategori tidak dikenal: '{kat}'.",
+                        "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns)),
+                    }
                 loaded = []
                 for tname in sorted(_CATEGORY_MAP[kat]):
                     if tname in _unloaded_specs:
                         registry._tools[tname] = _unloaded_specs.pop(tname)
                         loaded.append(tname)
-                return {"loaded": loaded, "kategori_tersedia": sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))}
+                remaining = sorted(k for k, ns in _CATEGORY_MAP.items() if any(n in _unloaded_specs for n in ns))
+                if loaded:
+                    return {
+                        "status": "ok",
+                        "loaded": loaded,
+                        "note": "Tool di 'loaded' sekarang sudah AKTIF di daftar function calling Anda. Langsung panggil tool yang diperlukan pada langkah berikutnya.",
+                        "kategori_tersedia": remaining,
+                    }
+                already_active = sorted(n for n in _CATEGORY_MAP[kat] if n in registry._tools)
+                return {
+                    "status": "already_loaded" if already_active else "empty",
+                    "loaded": [],
+                    "active_in_category": already_active,
+                    "note": (
+                        "Semua tool di kategori ini sudah aktif dan dapat langsung dipanggil."
+                        if already_active
+                        else "Tidak ada tool tambahan di kategori ini pada konteks/izin saat ini."
+                    ),
+                    "kategori_tersedia": remaining,
+                }
             registry.register(ToolSpec(
                 name="muat_tool",
                 description="Muat kategori tool tambahan jika belum aktif (storage, python, delegasi, todo, sistem, skill).",

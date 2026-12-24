@@ -3100,17 +3100,17 @@ class NexusApplication:
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ex:
                 return _ex.submit(self._telegram_confirm_tool, client, chat_id, allowed_user_id, tool_name, preview, timeout).result()
         """Send inline Izinkan/Tolak prompt on Telegram and wait for callback_query."""
-        import html as _html, time as _time, uuid as _uuid
+        import time as _time, uuid as _uuid
         from .telegram_bot.client import build_tool_confirm_keyboard
 
         cid = _uuid.uuid4().hex[:10]
         keyboard = build_tool_confirm_keyboard(cid)
-        safe_tool = _html.escape(str(tool_name or "tool"), quote=False)
-        safe_prev = _html.escape(str(preview or "")[:1200], quote=False)
-        text = f"⚠ <b>Konfirmasi Tool:</b> <code>{safe_tool}</code>"
-        if safe_prev:
-            text += f"\n<pre>{safe_prev}</pre>"
-        text += f"\n<i>Batas waktu: {int(timeout)} detik (default: Tolak).</i>"
+        clean_tool = str(tool_name or "tool").strip().replace("`", "")
+        clean_prev = str(preview or "").strip()[:1200].replace("```", "` ` `")
+        text = f"⚠ **Konfirmasi Tool:** `{clean_tool}`"
+        if clean_prev:
+            text += f"\n```\n{clean_prev}\n```"
+        text += f"\n_Batas waktu: {int(timeout)} detik (default: Tolak)._"
         try:
             sent = asyncio.run(client.send_message(chat_id, text, reply_markup=keyboard, parse_mode="HTML"))
         except Exception as _exc:
@@ -3150,9 +3150,16 @@ class NexusApplication:
                     break
         allowed = bool(decision) if decision is not None else False
         status_label = "✅ Diizinkan" if allowed else ("❌ Ditolak" if decision is False else "⏱ Kedaluwarsa (ditolak otomatis)")
-        if msg_id is not None and hasattr(client, "edit_message_text"):
+        deleted = False
+        if msg_id is not None and hasattr(client, "delete_message"):
             try:
-                asyncio.run(client.edit_message_text(chat_id, msg_id, f"{text}\n\n<b>Status:</b> {status_label}", reply_markup={"inline_keyboard": []}, parse_mode="HTML"))
+                asyncio.run(client.delete_message(chat_id, msg_id))
+                deleted = True
+            except Exception:
+                deleted = False
+        if not deleted and msg_id is not None and hasattr(client, "edit_message_text"):
+            try:
+                asyncio.run(client.edit_message_text(chat_id, msg_id, f"{text}\n\n**Status:** {status_label}", reply_markup={"inline_keyboard": []}, parse_mode="HTML"))
             except Exception:
                 pass
         return allowed
@@ -5148,6 +5155,7 @@ class NexusApplication:
         import json as _json
         args = arguments if isinstance(arguments, dict) else {}
         meta_parts = []
+        shown_keys = set()
         for key in (
             "name", "path", "file_path", "target", "filename",
             "source", "destination", "dir_path", "directory",
@@ -5155,19 +5163,27 @@ class NexusApplication:
             val = args.get(key)
             if isinstance(val, str) and val.strip():
                 meta_parts.append(f"{key}={val.strip()}")
+                shown_keys.add(key)
         for key in ("content", "text", "new_text", "old_text", "code", "data", "replacement"):
             val = args.get(key)
             if isinstance(val, str):
                 lines = val.count("\n") + 1 if val else 0
                 meta_parts.append(f"{key}={len(val)} char ({lines} baris)")
+                shown_keys.add(key)
         try:
-            preview_args = {k: v for k, v in args.items() if k != "content"} if isinstance(arguments, dict) else (arguments or {})
-            raw_json = _json.dumps(preview_args, ensure_ascii=False)
+            if isinstance(arguments, dict):
+                preview_args = {
+                    k: v for k, v in args.items()
+                    if k != "content" and k not in shown_keys
+                }
+            else:
+                preview_args = arguments or {}
+            raw_json = _json.dumps(preview_args, ensure_ascii=False) if preview_args else ""
         except Exception:
-            raw_json = str(arguments or {})
+            raw_json = str(arguments or "")
         snippet = raw_json[:200] + "..." if len(raw_json) > 200 else raw_json
         if meta_parts:
-            return " | ".join(meta_parts) + f"\n{snippet}"
+            return (" | ".join(meta_parts) + (f"\n{snippet}" if snippet else ""))
         return snippet
 
     def _run_cancellable_async(self, coro, ui=None):

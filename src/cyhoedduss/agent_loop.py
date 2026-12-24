@@ -575,11 +575,13 @@ class AgentLoopRunner:
             "prioritaskan web_search atau read_url lebih dulu sebelum mengandalkan file lama di storage. "
             "Setelah menulis atau mengedit skrip .py, periksa syntax_error bila ada (langsung perbaiki dulu dengan edit_storage_file); "
             "jika sudah valid dan perlu diuji, ajukan run_storage_python lalu perbaiki bila muncul error runtime. "
+            "Jika tool yang dibutuhkan belum ada di daftar deklarasi dan 'muat_tool' tersedia, panggil muat_tool lalu langsung gunakan tool yang baru dimuat pada langkah berikutnya. "
             "Jangan menulis JSON tool_call, tag <tool_call>, atau menyalin blok [TOOL_CALL: ...] / [TOOL_RESULT ...] secara manual sebagai teks."
         )
         system_native = self._append_system(request.system_instruction, native_hint)
         system_fallback = self._append_system(request.system_instruction, tool_prompt)
         malformed_tool_retry_used = False
+        newly_loaded_tools: list[str] = []
 
         for _step in range(self.max_steps):
             if _step > 0:
@@ -604,6 +606,13 @@ class AgentLoopRunner:
                 else ()
             )
             step_system = system_native if use_native_tools else system_fallback
+            if _step > 0 and newly_loaded_tools:
+                step_system = self._append_system(
+                    step_system,
+                    f"[TOOL BARU AKTIF] Tool berikut baru saja dimuat dan sudah tersedia untuk dipanggil sekarang: {', '.join(newly_loaded_tools)}. "
+                    "Jangan menyatakan tool belum tersedia; langsung panggil tool yang sesuai.",
+                )
+                newly_loaded_tools = []
             self._last_cumulative_tokens = cumulative_tokens
             _budget_used = max(0, cumulative_tokens - self._budget_baseline_tokens)
             if self.task_token_budget is not None and tool_steps and _budget_used >= int(self.task_token_budget * 0.80):
@@ -780,6 +789,15 @@ class AgentLoopRunner:
                             tool_output = await self._execute_tool(tool_name, arguments, force_confirm=is_web_mut, confirm_reason=confirm_reason)
                             if self.tool_cache is not None and tool_name in self.DEFAULT_CACHEABLE_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
                                 self.tool_cache[cache_key] = tool_output
+                        if tool_name == "muat_tool" and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
+                            try:
+                                _muat_payload = json.loads(tool_output)
+                                if isinstance(_muat_payload, dict) and isinstance(_muat_payload.get("loaded"), list):
+                                    for _lt in _muat_payload["loaded"]:
+                                        if isinstance(_lt, str) and _lt and _lt not in newly_loaded_tools:
+                                            newly_loaded_tools.append(_lt)
+                            except Exception:
+                                pass
                         if tool_name in self.DEFAULT_WEB_READ_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
                             web_tainted = True
                         if (

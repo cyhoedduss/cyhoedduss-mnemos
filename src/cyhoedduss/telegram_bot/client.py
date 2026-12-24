@@ -358,6 +358,17 @@ class TelegramBotClient:
                 return None
             raise
 
+    async def delete_message(self, chat_id, message_id):
+        """Delete a Telegram message (best-effort helper for transient prompts)."""
+        return await self._call(
+            "deleteMessage",
+            payload={
+                "chat_id": int(chat_id),
+                "message_id": int(message_id),
+            },
+            timeout=15.0,
+        )
+
     async def get_file(self, file_id):
         result = await self._call(
             "getFile",

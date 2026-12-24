@@ -14,8 +14,15 @@ def test_v302_format_tool_confirm_preview_real():
     )
     assert "name=uji_live.txt" in preview
     assert "content=" in preview and "baris)" in preview
-    # Pastikan cuplikan JSON tidak membocorkan isi panjang "content"
+    # Pastikan cuplikan JSON tidak membocorkan isi panjang "content" atau menduplikasi "name"
     assert ("X" * 20) not in preview
+    assert "{" not in preview
+    # Untuk trash_storage_file dengan satu argumen name, tidak ada baris JSON duplikat
+    trash_prev = NexusApplication._format_tool_confirm_preview(
+        SimpleNamespace(name="trash_storage_file"),
+        {"name": "uji_live.txt"},
+    )
+    assert trash_prev == "name=uji_live.txt"
 
 
 def test_v302_web_request_cancel_denies_pending_confirms():
@@ -41,6 +48,7 @@ def test_v302_telegram_confirm_tool_inside_running_event_loop():
         def __init__(self):
             self.sent = []
             self.edited = []
+            self.deleted = []
             self._polled = False
 
         async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
@@ -69,6 +77,10 @@ def test_v302_telegram_confirm_tool_inside_running_event_loop():
         async def edit_message_text(self, chat_id, msg_id, text, reply_markup=None, parse_mode=None):
             self.edited.append((msg_id, text))
 
+        async def delete_message(self, chat_id, msg_id):
+            self.deleted.append((chat_id, msg_id))
+            return True
+
     app = object.__new__(NexusApplication)
     client = FakeClient()
 
@@ -78,7 +90,13 @@ def test_v302_telegram_confirm_tool_inside_running_event_loop():
 
     assert asyncio.run(_run_inside_loop()) is True
     assert len(client.sent) == 1
-    assert len(client.edited) == 1
+    # Pesan dikirim sebagai Markdown biasa (tanpa tag HTML mentah)
+    assert "<b>" not in client.sent[0][1]
+    assert "<code>" not in client.sent[0][1]
+    assert "**Konfirmasi Tool:**" in client.sent[0][1]
+    # Opsi 1: pesan tombol sementara dihapus setelah pengguna memutuskan
+    assert client.deleted == [(123, 99)]
+    assert len(client.edited) == 0
 
 
 def test_v302_broken_tool_call_source_narrowed():
@@ -113,3 +131,79 @@ def test_v302_r3_text_fallback_preserves_call_limit_detection():
     from pathlib import Path
     src = Path("src/cyhoedduss/agent_loop.py").read_text(encoding="utf-8")
     assert "parsed_list = parse_tool_calls(last_response.content, max_calls=self.max_calls_per_step + 1)" in src
+def test_v302_muat_tool_signals_active_tools_and_idempotent():
+    import tempfile
+    from pathlib import Path
+    from cyhoedduss.agent_tools import build_readonly_agent_registry
+    from cyhoedduss.agent_loop import AgentLoopRunner
+    from cyhoedduss.models import ProviderRequest, ProviderResponse
+
+    with tempfile.TemporaryDirectory() as td:
+        fs = SimpleNamespace(root_dir=Path(td))
+        reg = build_readonly_agent_registry(
+            file_storage=fs,
+            storage_access_checker=lambda: True,
+            user_prompt="cek dong",
+        )
+        assert "muat_tool" in reg._tools
+        assert "trash_storage_file" not in reg._tools
+
+        seen_tools = []
+        seen_sys = []
+
+        async def fake_send(req):
+            seen_tools.append([t["name"] for t in req.tools])
+            seen_sys.append(req.system_instruction or "")
+            if len(seen_tools) == 1:
+                return ProviderResponse(
+                    content="",
+                    provider="gemini",
+                    model="gemini-2.5-flash",
+                    tool_calls=(
+                        SimpleNamespace(
+                            name="muat_tool",
+                            arguments={"kategori": "storage"},
+                            call_id="c1",
+                            thought_signature="sig1",
+                        ),
+                    ),
+                )
+            if len(seen_tools) == 2:
+                return ProviderResponse(
+                    content="",
+                    provider="gemini",
+                    model="gemini-2.5-flash",
+                    tool_calls=(
+                        SimpleNamespace(
+                            name="muat_tool",
+                            arguments={"kategori": "storage"},
+                            call_id="c2",
+                            thought_signature="sig2",
+                        ),
+                    ),
+                )
+            return ProviderResponse(content="selesai", provider="gemini", model="gemini-2.5-flash")
+
+        runner = AgentLoopRunner(send_fn=fake_send, registry=reg, max_steps=4, supports_native_tools=True)
+        resp = asyncio.run(runner.run(ProviderRequest(message="cek dong", model="gemini-2.5-flash")))
+        assert resp.content == "selesai"
+        assert "trash_storage_file" not in seen_tools[0]
+        assert "trash_storage_file" in seen_tools[1]
+        assert "[TOOL BARU AKTIF]" in seen_sys[1]
+        assert "trash_storage_file" in seen_sys[1]
+        assert "[TOOL BARU AKTIF]" not in seen_sys[2]
+
+        reloaded = reg.get("muat_tool").handler({"kategori": "storage"})
+        assert reloaded["status"] == "already_loaded"
+        assert "trash_storage_file" in reloaded["active_in_category"]
+
+        assert reg.get("write_storage_file").requires_confirmation is False
+        assert reg.get("edit_storage_file").requires_confirmation is False
+        assert reg.get("move_storage_file").requires_confirmation is True
+        assert reg.get("trash_storage_file").requires_confirmation is True
+def test_v302_telegram_ui_confirm_logs_decision_in_bubble():
+    from cyhoedduss.telegram_bot.conversation_ui import TelegramConversationUI
+    ui = TelegramConversationUI()
+    ui.set_confirm_handler(lambda tool_name, preview="", timeout=60.0: True)
+    assert ui.confirm("trash_storage_file", "name=1.txt") is True
+    assert any("Konfirmasi 'trash_storage_file': Diizinkan" in m for m in ui._messages)
