@@ -6560,7 +6560,7 @@ class NexusApplication:
                         tool_cache=agent_tool_cache,
                     ),
                     tool_cache=agent_tool_cache,
-                    task_token_budget=({"groq": 16_000, "cloudflare": 28_000}.get(self.selected_provider)),
+                    task_token_budget=agent_profile.task_token_budget,
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
                     confirm_fn=self._confirm_agent_tool_call,

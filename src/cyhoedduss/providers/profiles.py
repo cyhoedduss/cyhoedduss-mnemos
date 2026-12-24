@@ -16,6 +16,7 @@ class ProviderProfile:
     history_compact_threshold: int = 20_000
     history_compact_item_chars: int = 1_200
     preflight_token_limit: int | None = None
+    task_token_budget: int | None = None
     max_parallel_subagents: int = 2
     tpm_limit: int | None = None
     rpm_limit: int | None = None
@@ -33,6 +34,7 @@ _PROVIDER_PROFILES: dict[str, ProviderProfile] = {
         history_compact_threshold=10_000,
         history_compact_item_chars=500,
         preflight_token_limit=4_500,
+        task_token_budget=16_000,
         max_parallel_subagents=1,
         tpm_limit=8_000,
         rpm_limit=30,
@@ -40,6 +42,7 @@ _PROVIDER_PROFILES: dict[str, ProviderProfile] = {
     "cloudflare": ProviderProfile(
         provider_id="cloudflare",
         preflight_token_limit=6_000,
+        task_token_budget=28_000,
         max_parallel_subagents=2,
     ),
     "gemini": ProviderProfile(
