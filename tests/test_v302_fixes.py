@@ -102,8 +102,8 @@ def test_v302_telegram_confirm_tool_inside_running_event_loop():
 def test_v302_broken_tool_call_source_narrowed():
     from pathlib import Path
     src = Path("src/cyhoedduss/agent_loop.py").read_text(encoding="utf-8")
-    assert '_stripped_tc = raw_txt.lstrip()' in src
-    assert 'has_broken_tc = _stripped_tc.startswith("{") or _stripped_tc.lower().startswith("<tool_call")' in src
+    assert '"tool_call"' in src and '_stripped_tc.startswith("{")' in src
+    assert '_stripped_tc.lower().startswith("<tool_call")' in src
 
 
 def test_v302_read_url_body_limit_before_query_window():
@@ -118,7 +118,7 @@ def test_v302_read_url_body_limit_before_query_window():
 def test_v302_r1_preflight_trim_flag_on_small_budget():
     from pathlib import Path
     src = Path("src/cyhoedduss/agent_loop.py").read_text(encoding="utf-8")
-    assert "self._preflight_trim_needed = bool(prof.task_token_budget is not None and prof.task_token_budget <= 20_000)" in src
+    assert "def compact_request_for_profile(" in src
 
 
 def test_v302_r2_scheduler_passes_task_token_budget():

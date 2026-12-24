@@ -3120,6 +3120,10 @@ class NexusApplication:
                 pass
             return False
         msg_id = sent.get("message_id") if isinstance(sent, dict) else (sent[-1].get("message_id") if isinstance(sent, list) and sent and isinstance(sent[-1], dict) else None)
+        pending = getattr(self, "_pending_updates", None)
+        if pending is None:
+            pending = []
+            self._pending_updates = pending
         deadline = _time.monotonic() + max(1.0, float(timeout))
         offset, decision = None, None
         while _time.monotonic() < deadline and decision is None:
@@ -3128,12 +3132,14 @@ class NexusApplication:
                 updates = asyncio.run(client.get_updates(offset=offset, timeout=wait_s))
             except Exception:
                 break
-            for upd in updates or []:
+            upd_list = list(updates or [])
+            for idx, upd in enumerate(upd_list):
                 uid = upd.get("update_id")
                 if isinstance(uid, int):
                     offset = uid + 1
                 cb = upd.get("callback_query")
                 if not isinstance(cb, dict) or (cb.get("from") or {}).get("id") != allowed_user_id:
+                    pending.append(upd)
                     continue
                 cb_data, cb_id = str(cb.get("data") or "").strip(), cb.get("id")
                 if cb_data == f"confirm:{cid}:allow":
@@ -3141,13 +3147,18 @@ class NexusApplication:
                     if cb_id and hasattr(client, "answer_callback_query"):
                         try: asyncio.run(client.answer_callback_query(cb_id, text="Diizinkan."))
                         except Exception: pass
+                    if idx + 1 < len(upd_list):
+                        pending.extend(upd_list[idx + 1:])
                     break
                 if cb_data == f"confirm:{cid}:deny":
                     decision = False
                     if cb_id and hasattr(client, "answer_callback_query"):
                         try: asyncio.run(client.answer_callback_query(cb_id, text="Ditolak."))
                         except Exception: pass
+                    if idx + 1 < len(upd_list):
+                        pending.extend(upd_list[idx + 1:])
                     break
+                pending.append(upd)
         allowed = bool(decision) if decision is not None else False
         status_label = "✅ Diizinkan" if allowed else ("❌ Ditolak" if decision is False else "⏱ Kedaluwarsa (ditolak otomatis)")
         deleted = False
@@ -3891,19 +3902,26 @@ class NexusApplication:
 
             offset = None
             polls = 0
+            if not hasattr(self, "_pending_updates"):
+                self._pending_updates = []
             while self.running:
                 if max_polls is not None and polls >= max_polls:
                     break
                 polls += 1
 
-                try:
-                    updates = asyncio.run(
-                        client.get_updates(offset=offset, timeout=15)
-                    )
-                except CyhoeddussError as exc:
-                    previous_output(f"Peringatan Telegram: {exc}")
-                    time.sleep(3)
-                    continue
+                pending = getattr(self, "_pending_updates", None)
+                if pending:
+                    updates = list(pending)
+                    pending.clear()
+                else:
+                    try:
+                        updates = asyncio.run(
+                            client.get_updates(offset=offset, timeout=15)
+                        )
+                    except CyhoeddussError as exc:
+                        previous_output(f"Peringatan Telegram: {exc}")
+                        time.sleep(3)
+                        continue
 
                 for update in updates:
                     update_id = update.get("update_id")
@@ -5711,7 +5729,7 @@ class NexusApplication:
                     candidates.append((prov, active[0]))
         return tuple(candidates)
 
-    def _make_sticky_agent_send(self, initial_provider: str, initial_model: str, on_provider_change=None):
+    def _make_sticky_agent_send(self, initial_provider: str, initial_model: str, on_provider_change=None, before_fallback=None):
         from dataclasses import replace as dc_replace
 
         state = {"provider": initial_provider, "model": initial_model}
@@ -5724,7 +5742,7 @@ class NexusApplication:
                 if active_prov == initial_provider
                 else dc_replace(req, model=active_model)
             )
-            resp = await self._send_with_resilience(active_prov, target_req)
+            resp = await self._send_with_resilience(active_prov, target_req, before_fallback=before_fallback)
             resp_prov = getattr(resp, "provider", None)
             resp_model = getattr(resp, "model", None)
             if isinstance(resp_prov, str) and resp_prov and resp_prov != state["provider"]:
@@ -5750,6 +5768,7 @@ class NexusApplication:
         sleep_fn=None,
         now_fn=None,
         _allow_cross_provider=True,
+        before_fallback=None,
     ):
         from dataclasses import replace as dc_replace
         import time
@@ -5874,6 +5893,8 @@ class NexusApplication:
                         f"↻ Semua model {provider_id} tidak tersedia ({reason}), mencoba provider cadangan: {fb_prov} ({fb_model})..."
                     )
                     fb_req = dc_replace(request, model=fb_model)
+                    if before_fallback is not None:
+                        fb_req = before_fallback(fb_prov, fb_model, fb_req)
                     try:
                         return await self._send_with_resilience(
                             fb_prov,
@@ -5959,6 +5980,8 @@ class NexusApplication:
                     f"↻ Semua model {provider_id} tidak tersedia ({reason}), mencoba provider cadangan: {fb_prov} ({fb_model})..."
                 )
                 fb_req = dc_replace(request, model=fb_model)
+                if before_fallback is not None:
+                    fb_req = before_fallback(fb_prov, fb_model, fb_req)
                 try:
                     return await self._send_with_resilience(
                         fb_prov,
@@ -6140,8 +6163,19 @@ class NexusApplication:
 
         from .providers.profiles import get_provider_profile as _get_provider_profile
         sched_profile = _get_provider_profile(self.selected_provider, self.selected_model)
+        _sched_runner_ref: dict[str, Any] = {"obj": None}
+        _sched_send = self._make_sticky_agent_send(
+            self.selected_provider,
+            self.selected_model,
+            on_provider_change=lambda p, m: (
+                _sched_runner_ref["obj"].apply_provider_profile(p, m)
+                if _sched_runner_ref["obj"] is not None
+                else None
+            ),
+            before_fallback=lambda p, m, r: AgentLoopRunner.compact_request_for_profile(r, p, m),
+        )
         runner = AgentLoopRunner(
-            send_fn=self._make_sticky_agent_send(self.selected_provider, self.selected_model),
+            send_fn=_sched_send,
             registry=self._build_agent_registry(allow_python_exec=False, user_prompt=prompt_text),
             max_steps=4,
             on_tool_call=lambda name, _args: self.output(
@@ -6159,6 +6193,7 @@ class NexusApplication:
             history_compact_item_chars=sched_profile.history_compact_item_chars,
             preflight_token_limit=sched_profile.preflight_token_limit,
         )
+        _sched_runner_ref["obj"] = runner
         req = ProviderRequest(
             message=(
                 f"[TUGAS TERJADWAL]\n{prompt_text}\n\n"
@@ -6625,7 +6660,12 @@ class NexusApplication:
                 from .providers.profiles import get_provider_profile as _get_provider_profile
                 agent_profile = _get_provider_profile(self.selected_provider, self.selected_model)
                 _active_runner = {"obj": None}
-                agent_sticky_send = self._make_sticky_agent_send(self.selected_provider, self.selected_model, on_provider_change=lambda p, m: _active_runner["obj"].apply_provider_profile(p, m) if _active_runner["obj"] is not None else None)
+                agent_sticky_send = self._make_sticky_agent_send(
+                    self.selected_provider,
+                    self.selected_model,
+                    on_provider_change=lambda p, m: _active_runner["obj"].apply_provider_profile(p, m) if _active_runner["obj"] is not None else None,
+                    before_fallback=lambda p, m, r: AgentLoopRunner.compact_request_for_profile(r, p, m),
+                )
 
                 async def _stream_agent_final(final_req):
                     nonlocal stream_started, agent_stream_emitted

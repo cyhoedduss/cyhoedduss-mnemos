@@ -543,12 +543,25 @@ def build_readonly_agent_registry(
                 file_storage=file_storage,
                 storage_access_checker=storage_access_checker,
             )
+            _child_ref: dict[str, Any] = {"obj": None, "prov": provider_id}
+
+            async def _child_send(req, _ref=_child_ref):
+                r = await delegate_send_fn(req)
+                rp = getattr(r, "provider", None)
+                rm = getattr(r, "model", None)
+                if isinstance(rp, str) and rp and rp != _ref["prov"]:
+                    _ref["prov"] = rp
+                    if _ref["obj"] is not None:
+                        _ref["obj"].apply_provider_profile(rp, rm)
+                return r
+
             child_runner = AgentLoopRunner(
-                send_fn=delegate_send_fn,
+                send_fn=_child_send,
                 registry=child_registry,
                 max_steps=3,
                 tool_cache=tool_cache,
             )
+            _child_ref["obj"] = child_runner
             child_runner.apply_provider_profile(provider_id, selected_model)
             child_req = ProviderRequest(
                 message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
@@ -641,13 +654,26 @@ def build_readonly_agent_registry(
                     if on_tool_call is not None
                     else None
                 )
+                _child_ref: dict[str, Any] = {"obj": None, "prov": provider_id}
+
+                async def _child_send(req, _ref=_child_ref):
+                    r = await delegate_send_fn(req)
+                    rp = getattr(r, "provider", None)
+                    rm = getattr(r, "model", None)
+                    if isinstance(rp, str) and rp and rp != _ref["prov"]:
+                        _ref["prov"] = rp
+                        if _ref["obj"] is not None:
+                            _ref["obj"].apply_provider_profile(rp, rm)
+                    return r
+
                 child_runner = AgentLoopRunner(
-                    send_fn=delegate_send_fn,
+                    send_fn=_child_send,
                     registry=child_registry,
                     max_steps=3,
                     on_tool_call=child_hook,
                     tool_cache=tool_cache,
                 )
+                _child_ref["obj"] = child_runner
                 child_runner.apply_provider_profile(provider_id, selected_model)
                 child_req = ProviderRequest(
                     message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],

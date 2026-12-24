@@ -441,7 +441,42 @@ class AgentLoopRunner:
         self.preflight_token_limit = prof.preflight_token_limit
         self.task_token_budget = prof.task_token_budget
         self._budget_baseline_tokens = self._last_cumulative_tokens
-        self._preflight_trim_needed = bool(prof.task_token_budget is not None and prof.task_token_budget <= 20_000)
+
+    @classmethod
+    def compact_request_for_profile(
+        cls,
+        request: ProviderRequest,
+        provider_id: str | None,
+        model: str | None = None,
+    ) -> ProviderRequest:
+        from .providers.profiles import get_provider_profile
+
+        prof = get_provider_profile(provider_id, model)
+        limit = prof.preflight_token_limit
+        if limit is None or limit <= 0:
+            return request
+        sys_txt = request.system_instruction or ""
+        schemas = request.tools or ()
+        if request.tool_history:
+            hist = list(request.tool_history)
+            if cls._estimate_request_tokens(request.message, sys_txt, schemas, hist) > limit:
+                hist = cls._compact_structured_history(hist, threshold=1, item_chars=250)
+                while (
+                    len(hist) > 1
+                    and cls._estimate_request_tokens(request.message, sys_txt, schemas, hist) > limit
+                ):
+                    hist.pop(0)
+                return replace(request, tool_history=tuple(hist))
+            return request
+        if cls._estimate_request_tokens(request.message, sys_txt, schemas, ()) > limit:
+            overhead = cls._estimate_request_tokens("", sys_txt, schemas, ())
+            budget = max(
+                1_000,
+                min(prof.max_working_chars, int(max(300, limit - overhead) * 3.2)),
+            )
+            if len(request.message) > budget:
+                return replace(request, message=request.message[-budget:])
+        return request
 
     @staticmethod
     def _estimate_request_tokens(
@@ -724,8 +759,15 @@ class AgentLoopRunner:
                 parsed_list = parse_tool_calls(last_response.content, max_calls=self.max_calls_per_step + 1)
                 if not parsed_list:
                     raw_txt = last_response.content or ""
-                    _stripped_tc = raw_txt.lstrip()
-                    has_broken_tc = _stripped_tc.startswith("{") or _stripped_tc.lower().startswith("<tool_call")
+                    _stripped_tc = re.sub(
+                        r"^```(?:json)?\s*|\s*```$",
+                        "",
+                        raw_txt.strip(),
+                        flags=re.IGNORECASE,
+                    ).lstrip()
+                    has_broken_tc = _stripped_tc.lower().startswith("<tool_call") or (
+                        _stripped_tc.startswith("{") and '"tool_call"' in _stripped_tc
+                    )
                     if has_broken_tc and not malformed_tool_retry_used and _step + 1 < self.max_steps:
                         malformed_tool_retry_used = True
                         working_message = (
