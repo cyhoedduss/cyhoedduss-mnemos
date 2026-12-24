@@ -807,7 +807,65 @@
         }
         card.appendChild(body);
 
-        if (!compact && !streaming && !notice && !hideCopy && text && text.trim()) {
+        if (!streaming && text && /^Folder kerja storage:/m.test(text)) {
+            const folderMatches = [];
+            const linesArr = String(text).split("\n");
+            let currentLoc = "";
+            for (const ln of linesArr) {
+                const locM = ln.match(/^Lokasi:\s*(.+?)\/\s*$/);
+                if (locM) currentLoc = locM[1].trim();
+                const dirM = ln.match(/^\s*\[folder\]\s+(.+?)\/\s+\((.+)\)\s*$/);
+                if (dirM) folderMatches.push({ path: dirM[1].trim(), meta: dirM[2].trim() });
+            }
+            if (folderMatches.length > 0 || currentLoc) {
+                const navWrap = document.createElement("div");
+                navWrap.className = "storage-bubble-nav";
+                for (const f of folderMatches) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "storage-folder-btn";
+                    const parts = f.path.split("/");
+                    btn.textContent = `📁 ${parts[parts.length - 1]}/ (${f.meta})`;
+                    btn.addEventListener("click", () => {
+                        if (busy || ending) return;
+                        input.value = `/storage list ${f.path}`;
+                        sendMessage();
+                    });
+                    navWrap.appendChild(btn);
+                }
+                const ctrlRow = document.createElement("div");
+                ctrlRow.className = "storage-bubble-controls";
+                if (currentLoc) {
+                    const backBtn = document.createElement("button");
+                    backBtn.type = "button";
+                    backBtn.className = "storage-ctrl-btn";
+                    const parent = currentLoc.includes("/")
+                        ? currentLoc.slice(0, currentLoc.lastIndexOf("/"))
+                        : "";
+                    backBtn.textContent = parent ? `⬆ ${parent}/` : "⬆ Root";
+                    backBtn.addEventListener("click", () => {
+                        if (busy || ending) return;
+                        input.value = parent ? `/storage list ${parent}` : "/storage list";
+                        sendMessage();
+                    });
+                    ctrlRow.appendChild(backBtn);
+                }
+                const allBtn = document.createElement("button");
+                allBtn.type = "button";
+                allBtn.className = "storage-ctrl-btn";
+                allBtn.textContent = "Semua file";
+                allBtn.addEventListener("click", () => {
+                    if (busy || ending) return;
+                    input.value = "/storage list all";
+                    sendMessage();
+                });
+                ctrlRow.appendChild(allBtn);
+                navWrap.appendChild(ctrlRow);
+                card.appendChild(navWrap);
+            }
+        }
+
+                if (!compact && !streaming && !notice && !hideCopy && text && text.trim()) {
             const actions = document.createElement("div");
             actions.className = "assistant-actions";
             const copyBtn = document.createElement("button");
@@ -1184,12 +1242,24 @@
 
     const activeConfirmDialogs = new Map();
 
-    function closeConfirmDialog(confirmId) {
-        const el = activeConfirmDialogs.get(String(confirmId || ""));
-        if (el && el.parentNode) {
-            el.parentNode.removeChild(el);
+    function closeConfirmDialog(confirmId, statusText = "") {
+        const key = String(confirmId || "");
+        const rec = activeConfirmDialogs.get(key);
+        if (!rec) return;
+        if (rec.timer) {
+            clearInterval(rec.timer);
+            rec.timer = null;
         }
-        activeConfirmDialogs.delete(String(confirmId || ""));
+        if (rec.actions) {
+            rec.actions.hidden = true;
+            rec.actions.style.display = "none";
+        }
+        if (rec.statusEl && !rec.resolved) {
+            rec.statusEl.textContent = statusText || "Selesai";
+            rec.statusEl.hidden = false;
+        }
+        rec.resolved = true;
+        activeConfirmDialogs.delete(key);
     }
 
     function showConfirmDialog(event) {
@@ -1197,70 +1267,102 @@
         if (!confirmId) return;
         closeConfirmDialog(confirmId);
 
-        const overlay = document.createElement("div");
-        overlay.style.cssText =
-            "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.65);" +
-            "display:flex;align-items:center;justify-content:center;padding:16px;";
+        const timeoutSec = Math.max(1, Number(event.timeout) || 60);
+        let remaining = timeoutSec;
 
-        const card = document.createElement("div");
-        card.style.cssText =
-            "max-width:460px;width:100%;background:#1e2028;color:#f3f4f6;" +
-            "border:1px solid #3a3f4b;border-radius:12px;padding:16px;" +
-            "box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:inherit;";
+        const bubble = document.createElement("div");
+        bubble.className = "confirm-bubble";
 
-        const title = document.createElement("div");
-        title.style.cssText = "font-weight:600;margin-bottom:8px;color:#fbbf24;";
-        title.textContent = "⚠ Konfirmasi Tool: " + (event.tool || "tool");
+        const header = document.createElement("div");
+        header.className = "confirm-bubble-header";
 
-        const pre = document.createElement("pre");
-        pre.style.cssText =
-            "white-space:pre-wrap;word-break:break-word;background:#111318;" +
-            "border:1px solid #2b2f3a;border-radius:8px;padding:10px;" +
-            "font-size:12px;max-height:220px;overflow:auto;margin:0 0 12px 0;";
-        pre.textContent = typeof event.preview === "string" ? event.preview : "";
+        const title = document.createElement("span");
+        title.className = "confirm-bubble-title";
+        title.textContent = "⚠ Konfirmasi: " + (event.tool || "tool");
+
+        const timerEl = document.createElement("span");
+        timerEl.className = "confirm-bubble-timer";
+        timerEl.textContent = `${remaining}d`;
+
+        header.appendChild(title);
+        header.appendChild(timerEl);
+        bubble.appendChild(header);
+
+        const previewText = typeof event.preview === "string" ? event.preview.trim() : "";
+        if (previewText) {
+            const pre = document.createElement("pre");
+            pre.className = "confirm-bubble-preview";
+            pre.textContent = previewText;
+            bubble.appendChild(pre);
+        }
 
         const actions = document.createElement("div");
-        actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
-
-        const denyBtn = document.createElement("button");
-        denyBtn.type = "button";
-        denyBtn.textContent = "Tolak";
-        denyBtn.style.cssText =
-            "padding:8px 14px;border-radius:8px;border:1px solid #4b5563;" +
-            "background:#272a34;color:#f3f4f6;cursor:pointer;";
+        actions.className = "confirm-bubble-actions";
 
         const allowBtn = document.createElement("button");
         allowBtn.type = "button";
-        allowBtn.textContent = "Izinkan";
-        allowBtn.style.cssText =
-            "padding:8px 14px;border-radius:8px;border:none;" +
-            "background:#10b981;color:#052e16;font-weight:600;cursor:pointer;";
+        allowBtn.className = "confirm-btn-yes";
+        allowBtn.textContent = "Ya";
+
+        const denyBtn = document.createElement("button");
+        denyBtn.type = "button";
+        denyBtn.className = "confirm-btn-no";
+        denyBtn.textContent = "Tidak";
+
+        const statusEl = document.createElement("div");
+        statusEl.className = "confirm-bubble-status";
+        statusEl.hidden = true;
+
+        const rec = { el: bubble, actions, statusEl, timer: null, resolved: false };
 
         async function sendChoice(allow) {
-            denyBtn.disabled = true;
+            if (rec.resolved) return;
             allowBtn.disabled = true;
+            denyBtn.disabled = true;
+            if (rec.timer) {
+                clearInterval(rec.timer);
+                rec.timer = null;
+            }
             try {
                 await fetch(endpoint("/api/confirm"), {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ confirm_id: confirmId, allow: allow }),
                 });
+                closeConfirmDialog(confirmId, allow ? "✅ Diizinkan" : "❌ Ditolak");
             } catch (_err) {
-            } finally {
-                closeConfirmDialog(confirmId);
+                closeConfirmDialog(confirmId, "⚠ Gagal mengirim konfirmasi");
             }
         }
 
-        denyBtn.addEventListener("click", () => sendChoice(false));
         allowBtn.addEventListener("click", () => sendChoice(true));
-        actions.appendChild(denyBtn);
+        denyBtn.addEventListener("click", () => sendChoice(false));
+
         actions.appendChild(allowBtn);
-        card.appendChild(title);
-        card.appendChild(pre);
-        card.appendChild(actions);
-        overlay.appendChild(card);
-        document.body.appendChild(overlay);
-        activeConfirmDialogs.set(confirmId, overlay);
+        actions.appendChild(denyBtn);
+        bubble.appendChild(actions);
+        bubble.appendChild(statusEl);
+
+        if (messages) {
+            ensureTurnSpacerAtEnd();
+            if (thinkingIndicator && !thinkingIndicator.hidden && thinkingIndicator.parentElement === messages) {
+                messages.insertBefore(bubble, thinkingIndicator);
+            } else {
+                messages.insertBefore(bubble, turnSpacer);
+            }
+        }
+
+        rec.timer = setInterval(() => {
+            remaining -= 1;
+            if (remaining <= 0) {
+                timerEl.textContent = "0d";
+                closeConfirmDialog(confirmId, "⏱ Waktu habis (ditolak otomatis)");
+            } else {
+                timerEl.textContent = `${remaining}d`;
+            }
+        }, 1000);
+
+        activeConfirmDialogs.set(confirmId, rec);
     }
 
     function openSidebar() {

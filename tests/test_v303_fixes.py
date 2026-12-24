@@ -236,3 +236,65 @@ def test_compact_request_for_profile_drops_oldest_history_when_needed():
     assert len(compacted.tool_history) >= 1
     assert "TURN_79_" in compacted.tool_history[-1]["results"][0]["output"]
     assert len(req.tool_history) == 80
+
+
+def test_storage_list_option_a_and_telegram_keyboard():
+    from types import SimpleNamespace
+    from cyhoedduss.app import NexusApplication
+    from cyhoedduss.commands import CommandProcessor
+    from cyhoedduss.errors import ValidationError
+
+    assert CommandProcessor().parse("/storage list").args == ("list",)
+    assert CommandProcessor().parse("/storage list all").args == ("list", "all")
+    assert CommandProcessor().parse("/storage list proyek/sub").args == ("list", "proyek/sub")
+
+    out_buf = []
+    fake_files = [
+        {"index": 1, "name": "catatan.md", "size_bytes": 100, "size_human": "100 B", "kind": "text"},
+        {"index": 2, "name": "proyek/a.py", "size_bytes": 500, "size_human": "500 B", "kind": "text"},
+        {"index": 3, "name": "proyek/sub/b.py", "size_bytes": 1500, "size_human": "1.5 KB", "kind": "text"},
+        {"index": 4, "name": "laporan/r1.txt", "size_bytes": 200, "size_human": "200 B", "kind": "text"},
+    ]
+    app = object.__new__(NexusApplication)
+    app.config = {"storage_agent_access": True}
+    app.file_storage = SimpleNamespace(root_dir="/tmp/storage", list_files=lambda: fake_files)
+    app.output = out_buf.append
+
+    app._handle_storage_command(("list",))
+    root_out = out_buf.pop()
+    assert "1. catatan.md" in root_out
+    assert "[folder] proyek/ (2 file, 1 subfolder," in root_out
+    assert "[folder] laporan/ (1 file," in root_out
+    assert "proyek/a.py" not in root_out
+
+    app._handle_storage_command(("list", "proyek"))
+    sub_out = out_buf.pop()
+    assert "Lokasi: proyek/" in sub_out
+    assert "2. a.py" in sub_out
+    assert "[folder] proyek/sub/ (1 file," in sub_out
+    assert "proyek/sub/b.py" not in sub_out
+
+    app._handle_storage_command(("list", "all"))
+    all_out = out_buf.pop()
+    assert "proyek/sub/b.py" in all_out and "catatan.md" in all_out
+
+    try:
+        app._handle_storage_command(("list", "../etc"))
+        raise AssertionError("Should reject path traversal")
+    except ValidationError:
+        pass
+
+    kb = app._build_telegram_reply_markup("/storage list proyek", sub_out)
+    flat_cbs = [btn["callback_data"] for row in kb["inline_keyboard"] for btn in row]
+    assert "cmd:/storage list proyek/sub" in flat_cbs
+    assert "cmd:/storage list" in flat_cbs
+    assert "cmd:/storage list all" in flat_cbs
+    assert "cmd:/start" in flat_cbs
+
+    from cyhoedduss.telegram_bot.client import translate_telegram_command
+    assert translate_telegram_command("/storage") == ("/storage list", None)
+    assert translate_telegram_command("/storage list") == ("/storage list", None)
+    assert translate_telegram_command("/storage list proyek") == ("/storage list proyek", None)
+    assert translate_telegram_command("/storage list proyek/sub") == ("/storage list proyek/sub", None)
+    assert translate_telegram_command("/storage list all") == ("/storage list all", None)
+    assert translate_telegram_command("/storage read 1") == ("/storage read 1", None)

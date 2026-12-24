@@ -3029,6 +3029,7 @@ class NexusApplication:
             build_main_menu_keyboard,
             build_memory_pending_keyboard,
             build_selection_keyboard,
+            build_storage_list_keyboard,
         )
 
         cmd = str(command_line or "").strip().lower()
@@ -3036,6 +3037,15 @@ class NexusApplication:
             return build_main_menu_keyboard()
         if cmd == "/help":
             return build_back_menu_keyboard()
+        if cmd == "/storage list" or cmd.startswith("/storage list "):
+            raw_arg = str(command_line or "").strip()[len("/storage list"):].strip()
+            is_all = raw_arg.lower() == "all"
+            folders = re.findall(r"(?m)^\s*\[folder\]\s+(.+?)/\s+\(", str(reply_text or ""))
+            return build_storage_list_keyboard(
+                folders,
+                current_path=("" if is_all else raw_arg),
+                is_all=is_all,
+            )
         if cmd == "/ingat daftar":
             ids = re.findall(r"(?m)^\s*\[?(\d+)\]?[.)\s]", str(reply_text or ""))
             return build_memory_pending_keyboard(ids) or build_back_menu_keyboard()
@@ -6248,16 +6258,77 @@ class NexusApplication:
     def _handle_storage_command(self, args):
         sub = args[0] if args else "list"
         if sub == "list":
+            from .storage.file_storage import format_size
+
+            raw_target = str(args[1]).strip() if len(args) > 1 else ""
+            target = raw_target.replace("\\", "/").strip("/")
+            if target and ".." in target.split("/"):
+                raise ValidationError("Path folder storage tidak valid.")
             files = self.file_storage.list_files()
             access = bool(self.config.get("storage_agent_access"))
             header = f"Folder kerja storage: {self.file_storage.root_dir} (Izin Agent: {'ON' if access else 'OFF'})"
             if not files:
                 self.output(header + "\nFolder storage masih kosong.")
                 return
-            lines = [header] + [
-                f"  {item['index']}. {item['name']} ({item['size_human']}, {item['kind']})"
-                for item in files
-            ]
+            if target.lower() == "all":
+                lines = [header] + [
+                    f"  {item['index']}. {item['name']} ({item['size_human']}, {item['kind']})"
+                    for item in files
+                ]
+                self.output("\n".join(lines))
+                return
+
+            prefix = f"{target}/" if target else ""
+            direct_files = []
+            folder_stats: dict[str, dict[str, Any]] = {}
+            for item in files:
+                rel = str(item.get("name") or "").replace("\\", "/")
+                if prefix and not rel.startswith(prefix):
+                    continue
+                rem = rel[len(prefix):] if prefix else rel
+                if "/" not in rem:
+                    direct_files.append((item, rem))
+                else:
+                    child_dir = rem.split("/", 1)[0]
+                    full_dir = f"{prefix}{child_dir}"
+                    st = folder_stats.setdefault(
+                        full_dir,
+                        {"count": 0, "size": 0, "subdirs": set()},
+                    )
+                    st["count"] += 1
+                    st["size"] += int(item.get("size_bytes") or 0)
+                    rest = rem.split("/", 1)[1]
+                    if "/" in rest:
+                        st["subdirs"].add(rest.split("/", 1)[0])
+
+            lines = [header]
+            if target:
+                lines.append(f"Lokasi: {target}/")
+            if not direct_files and not folder_stats:
+                lines.append("Folder tidak ditemukan atau kosong.")
+                if target:
+                    lines.append("Tip: /storage list untuk kembali ke root, /storage list all untuk semua file.")
+                self.output("\n".join(lines))
+                return
+            for item, disp_name in direct_files:
+                lines.append(
+                    f"  {item['index']}. {disp_name} ({item['size_human']}, {item['kind']})"
+                )
+            for full_dir in sorted(folder_stats.keys(), key=str.lower):
+                st = folder_stats[full_dir]
+                parts = [f"{st['count']} file"]
+                if st["subdirs"]:
+                    parts.append(f"{len(st['subdirs'])} subfolder")
+                parts.append(format_size(st["size"]))
+                lines.append(f"  [folder] {full_dir}/ ({', '.join(parts)})")
+            if target:
+                lines.append(
+                    "Tip: /storage list <folder> untuk buka subfolder, /storage list untuk kembali ke root, /storage list all untuk semua file."
+                )
+            else:
+                lines.append(
+                    "Tip: /storage list <folder> untuk buka isi, /storage list all untuk semua file."
+                )
             self.output("\n".join(lines))
             return
         if sub == "read":

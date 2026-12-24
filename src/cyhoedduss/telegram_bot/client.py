@@ -159,6 +159,9 @@ def translate_telegram_command(text):
             return target, None
         return None, f"Perintah ini butuh argumen. {usage_hint}"
 
+    if lowered_head == "/storage" and rest:
+        return f"/storage {rest}", None
+
     if lowered_head in _EXACT_COMMAND_MAP:
         mapped = _EXACT_COMMAND_MAP[lowered_head]
         return (f"{mapped} {rest}" if rest else mapped), None
@@ -660,3 +663,41 @@ def build_tool_confirm_keyboard(confirm_id):
             ]
         ]
     }
+
+
+def build_storage_list_keyboard(folders, *, current_path="", is_all=False, columns=2):
+    """Build inline folder navigation keyboard for /storage list."""
+    rows = []
+    current = []
+    for raw in list(folders or []):
+        folder = str(raw).strip().strip("/")
+        if not folder:
+            continue
+        callback = f"cmd:/storage list {folder}"
+        if len(callback.encode("utf-8")) > 64:
+            continue
+        short = folder.rsplit("/", 1)[-1]
+        label = f"📁 {short}" if len(short) <= 18 else f"📁 {short[:17]}…"
+        current.append({"text": label, "callback_data": callback})
+        if len(current) >= columns:
+            rows.append(current)
+            current = []
+    if current:
+        rows.append(current)
+
+    nav_row = []
+    cur_clean = str(current_path or "").strip().strip("/")
+    if cur_clean and not is_all:
+        parent = cur_clean.rsplit("/", 1)[0] if "/" in cur_clean else ""
+        back_cmd = f"cmd:/storage list {parent}" if parent else "cmd:/storage list"
+        if len(back_cmd.encode("utf-8")) > 64:
+            back_cmd = "cmd:/storage list"
+        nav_row.append({"text": "⬆ Kembali", "callback_data": back_cmd})
+    if not is_all:
+        nav_row.append({"text": "📋 Semua File", "callback_data": "cmd:/storage list all"})
+    else:
+        nav_row.append({"text": "📁 Ringkas", "callback_data": "cmd:/storage list"})
+    if nav_row:
+        rows.append(nav_row)
+    rows.append([{"text": "🏠 Menu Utama", "callback_data": "cmd:/start"}])
+    return {"inline_keyboard": rows}

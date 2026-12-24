@@ -387,10 +387,15 @@ class CommandProcessor:
                 return Command(name, ("list",))
             parsed = raw.split()
             sub = parsed[0].lower()
-            if sub in ("list", "info"):
+            if sub == "info":
                 if len(parsed) != 1:
-                    raise ValidationError(f"Gunakan /storage {sub}.")
+                    raise ValidationError("Gunakan /storage info.")
                 return Command(name, (sub,))
+            if sub == "list":
+                target = raw[len(parsed[0]):].strip()
+                if target:
+                    return Command(name, ("list", target))
+                return Command(name, ("list",))
             if sub == "read":
                 target = raw[len(parsed[0]):].strip()
                 if not target:

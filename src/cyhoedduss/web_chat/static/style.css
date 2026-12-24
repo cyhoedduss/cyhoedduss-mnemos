@@ -1532,3 +1532,101 @@ html, body {
     border-top: 1px solid #2D2518;
     margin: 12px 0;
 }
+
+.storage-bubble-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+}
+.storage-folder-btn {
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid #2D2518;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text, #f3efe6);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.storage-folder-btn:hover {
+    background: rgba(212, 168, 75, 0.12);
+    border-color: rgba(212, 168, 75, 0.45);
+}
+.storage-bubble-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+}
+.storage-ctrl-btn {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #2D2518;
+    background: transparent;
+    color: var(--muted, #b5ae9e);
+    font-size: 12px;
+    cursor: pointer;
+}
+.storage-ctrl-btn:hover {
+    color: var(--text, #f3efe6);
+    border-color: rgba(212, 168, 75, 0.45);
+}
+
+.confirm-bubble {
+    align-self: flex-end;
+    margin-left: auto;
+    max-width: min(88%, 360px);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin: 6px 0;
+    color: var(--text, #f3efe6);
+    font-size: 13px;
+}
+.confirm-bubble-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+.confirm-bubble-title { font-weight: 600; color: #fbbf24; }
+.confirm-bubble-timer {
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--muted, #b5ae9e);
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+    padding: 1px 8px;
+}
+.confirm-bubble-preview {
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid #2D2518;
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 12px;
+    max-height: 140px;
+    overflow: auto;
+    margin: 0 0 8px 0;
+}
+.confirm-bubble-actions { display: flex; gap: 8px; }
+.confirm-bubble-actions[hidden] { display: none !important; }
+.confirm-bubble-status[hidden] { display: none !important; }
+.confirm-btn-yes, .confirm-btn-no {
+    flex: 1;
+    padding: 7px 14px;
+    border-radius: 8px;
+    border: none;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.confirm-btn-yes { background: #10b981; color: #052e16; }
+.confirm-btn-no { background: #ef4444; color: #ffffff; }
+.confirm-btn-yes:disabled, .confirm-btn-no:disabled { opacity: 0.6; cursor: default; }
+.confirm-bubble-status { font-size: 12px; color: var(--muted, #b5ae9e); margin-top: 2px; }
