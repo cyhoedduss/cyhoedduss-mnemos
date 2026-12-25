@@ -8432,6 +8432,8 @@ class NexusApplication:
         elif command.name == "new":
             self._active_conversation_id = None
             self._active_conversation_provider = None
+            self._skill_nudge_cooldown = 0
+            self._skill_nudge_count = 0
             self.output("Sesi percakapan baru siap dimulai.")
         elif command.name == "project":
             self._project_command(*args)

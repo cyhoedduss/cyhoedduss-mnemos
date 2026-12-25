@@ -216,3 +216,26 @@ def test_skill_nudge_0_token_rules(tmp_path=None):
     assert ev("   ") is None
     app._active_skill_name = "riset-web-terverifikasi"
     assert ev("Selesai") is None
+
+
+def test_skill_nudge_reset_on_new(tmp_path=None):
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as td:
+            return test_skill_nudge_reset_on_new(Path(td))
+
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    app = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=lambda _: None,
+        engine=CoreEngine(vault_session_manager=vault),
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        database=SQLiteDatabase(tmp_path / "nexus.db"),
+        color=False,
+    )
+    app._skill_nudge_cooldown = 7
+    app._skill_nudge_count = 2
+    app.handle_line("/new")
+    assert app._skill_nudge_cooldown == 0
+    assert app._skill_nudge_count == 0

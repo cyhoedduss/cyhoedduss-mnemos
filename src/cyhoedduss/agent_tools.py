@@ -499,7 +499,7 @@ def build_readonly_agent_registry(
         ))
         registry.register(ToolSpec(
             name="skill_propose",
-            description="Mengajukan skill baru ke antrean persetujuan pengguna (tidak langsung aktif).",
+            description="Mengajukan skill baru ke antrean persetujuan pengguna (tidak langsung aktif). Buat nama dan instruksi yang umum agar bisa dipakai untuk topik lain.",
             parameters={
                 "type": "object",
                 "properties": {
