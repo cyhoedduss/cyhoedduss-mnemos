@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.3.0] - 2026-12-26
+- Merombak `BUILTIN_SKILLS` menjadi **12 skill default** berbasis riset standar `agentskills.io`/Anthropic & 25 tool asli MNEMOS (`riset-web-terverifikasi`, `cari-konteks-lama`, `otomasi-skrip-python`, `debug-dan-audit-kode`, `edit-bedah-file`, `olah-dokumen-storage`, `rapikan-struktur-storage`, `verifikasi-sebelum-selesai`, `klarifikasi-sebelum-eksekusi`, `rencana-eksekusi-bertahap`, `bandingkan-opsi-paralel`, `diagnosa-sistem-lokal`).
+- Menambah saklar **`/skill nudge [on|off|status]`** (`skill_nudge_enabled` di `config.json`), terdaftar di `/help`, autocomplete Plain/Hermes UI, saklar **Nudge Skill** di Settings Web UI, dan alias cepat Telegram (`/skill_nudge`, `/skill_nudge_on`, `/skill_nudge_off`, termasuk dukungan argumen spasi `/skill_nudge on|off`).
+- Menambah filter **anti-duplikat 0 token** di `SkillManager.propose()` terhadap skill bawaan, skill custom tersimpan, dan antrean `/skill pending` (dengan pengecualian *exact slug* custom untuk `[TIMPA]`).
+- Mengunci batas **`MAX_TOTAL_SKILLS = 25`** (12 bawaan + hingga 13 custom) dengan penghitung `Daftar Skill (X/25):`, sambil tetap mengizinkan `[TIMPA]` dan menjaga `nudge`/usulan skill baru tetap masuk `/skill pending`.
+- Memperbaiki `_cross_provider_candidates` agar memprioritaskan model **`[utama]` (`preferred`)** milik provider cadangan sebelum `active`/`promoted` (tetap menjaga urutan `gemini → groq → openrouter → cloudflare → zai`, `deepseek_web` dikecualikan).
+- Meningkatkan `HistoryManager.search_messages()` ke pencarian **multi-kata + skor relevansi di memori** (dengan filter *stopword*, tanpa FTS5 plaintext di disk — enkripsi Vault tetap 100% utuh).
+- Full test suite: `1007 passed, 3 skipped`.
+
 ## [3.2.0] - 2026-12-25
 - Menambah `nudge 0 token` lokal untuk usulan skill setelah giliran Agent ON dengan `>= 5` panggilan tool efektif (mengecualikan `muat_tool`) dan `>= 3` jenis tool berbeda, cooldown `10` giliran, serta batas `2` kali per sesi (aktif di Plain, Hermes, Web UI, dan Telegram).
 - `/new` mereset `_skill_nudge_cooldown` dan `_skill_nudge_count` ke `0`; pemanggilan `skill_propose` langsung mengisi jeda penuh.
