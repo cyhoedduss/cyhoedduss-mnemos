@@ -31,7 +31,7 @@ from .model_discovery import SUPPORTED_DISCOVERY_PROVIDERS, normalize_model_id
 
 PROMOTED_TTL_SECONDS = 7 * 86_400.0   # 7 days
 CHAT_ONLY_TTL_SECONDS = 3 * 86_400.0  # 3 days
-FAILED_TTL_SECONDS = 86_400.0         # 24 hours
+FAILED_TTL_SECONDS = 7 * 86_400.0     # 7 days
 
 PREFERRED_MIN_SUCCESSES = 10
 PREFERRED_MIN_TOOL_OK = 2
@@ -151,9 +151,6 @@ def _is_expired(entry: Mapping[str, Any], now: float) -> bool:
     if updated_at <= 0.0:
         return True
     if status in ("promoted", "preferred"):
-        return False
-    # Entries failed under the old rule have no failure_days: keep their TTL.
-    if status == "failed" and entry.get("failure_days"):
         return False
     return (now - updated_at) >= ttl
 

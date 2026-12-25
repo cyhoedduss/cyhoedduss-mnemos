@@ -5745,17 +5745,19 @@ class NexusApplication:
         )
         if isinstance(entry, dict) and entry.get("status") == "failed":
             return True
-        try:
-            from .providers.model_discovery import get_cached_verified_models
+        catalog = self._catalog_ids(provider_id)
+        return catalog is not None and model_name not in catalog
 
-            dcache = getattr(self, "_discovery_cache_path", None)
-            if dcache is not None or getattr(self, "_use_discovery_cache", True):
-                raw_known = get_cached_verified_models(provider_id, cache_path=dcache)
-                if raw_known is not None and model_name not in raw_known:
-                    return True
+    def _catalog_ids(self, provider_id: str):
+        dcache = getattr(self, "_discovery_cache_path", None)
+        if dcache is None and not getattr(self, "_use_discovery_cache", True):
+            return None
+        try:
+            from .providers.model_discovery import get_cached_catalog_ids
+
+            return get_cached_catalog_ids(provider_id, cache_path=dcache)
         except Exception:
-            pass
-        return False
+            return None
 
     def _handle_model_status_transition(
         self,
@@ -5789,7 +5791,12 @@ class NexusApplication:
         elif new_status == "failed" and prev_status != "failed":
             if current_active == model_name:
                 preferred, _ = self._promoted_candidate_models_for(provider_id)
-                replacement = next((m for m in preferred if m != model_name), None)
+                catalog = self._catalog_ids(provider_id)
+                replacement = next(
+                    (m for m in preferred
+                     if m != model_name and (catalog is None or m in catalog)),
+                    None,
+                )
                 if replacement:
                     if self.selected_provider == provider_id:
                         self.selected_model = replacement
@@ -5984,7 +5991,8 @@ class NexusApplication:
                 force_refresh=force_refresh,
                 cache_path=getattr(self, "_discovery_cache_path", None),
             )
-            return result is not None
+            # Saat force_refresh, hasil dari cache berarti fetch gagal.
+            return result is not None and not (force_refresh and result.from_cache)
         except Exception:
             return False
 
@@ -6103,6 +6111,10 @@ class NexusApplication:
             verified = self._verified_models_for(provider_id) or ()
             base = tuple(verified)
         preferred, promoted = self._promoted_candidate_models_for(provider_id)
+        catalog = self._catalog_ids(provider_id)
+        if catalog is not None:
+            preferred = tuple(m for m in preferred if m in catalog)
+            promoted = tuple(m for m in promoted if m in catalog)
         seen = set()
         ordered = []
         for m in (*preferred, *base, *promoted):

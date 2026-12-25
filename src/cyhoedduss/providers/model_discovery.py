@@ -16,12 +16,15 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from urllib.parse import quote
 
 import httpx
 
 from .transport import create_secure_ssl_context
 
 DISCOVERY_CACHE_TTL_SECONDS = 86_400.0  # 24 hours
+MAX_CATALOG_PAGES = 20
+_PAGINATED = ("gemini", "cloudflare")
 SUPPORTED_DISCOVERY_PROVIDERS = frozenset({"gemini", "openrouter", "groq", "zai", "cloudflare"})
 
 _COMMON_EXCLUDED_TOKENS = (
@@ -55,6 +58,10 @@ _PROVIDER_EXCLUDED_TOKENS: dict[str, tuple[str, ...]] = {
         "tuning",
         "native-audio",
         "nano-banana",
+        "antigravity",
+        "deep-research",
+        "gemini-live",
+        "genie",
     ),
     "openrouter": _COMMON_EXCLUDED_TOKENS + ("image",),
     "groq": _COMMON_EXCLUDED_TOKENS + (
@@ -81,12 +88,12 @@ _PROVIDER_EXCLUDED_TOKENS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-_GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+_GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
 _OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 _GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 _ZAI_MODELS_URL = "https://api.z.ai/api/paas/v4/models"
 _CLOUDFLARE_MODELS_URL_TEMPLATE = (
-    "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search"
+    "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search?per_page=100"
 )
 _CLOUDFLARE_ACCOUNT_ID_RE = re.compile(r"^[a-fA-F0-9]{16,64}$")
 
@@ -319,18 +326,27 @@ async def fetch_provider_models(
         follow_redirects=False,
         trust_env=False,
     ) as client:
-        resp = await client.get(url, headers=headers)
-        if not 200 <= resp.status_code < 300:
-            raise RuntimeError(f"{prov} /models HTTP {resp.status_code}")
-        payload = resp.json()
+        collected: list[dict[str, Any]] = []
+        page_url = url
+        for page in range(1, MAX_CATALOG_PAGES + 1):
+            resp = await client.get(page_url, headers=headers)
+            if not 200 <= resp.status_code < 300:
+                raise RuntimeError(f"{prov} /models HTTP {resp.status_code}")
+            payload = resp.json()
+            if not isinstance(payload, Mapping):
+                return collected
+            key = {"gemini": "models", "cloudflare": "result"}.get(prov, "data")
+            items = payload.get(key) or []
+            collected.extend(dict(i) for i in items if isinstance(i, Mapping))
 
-    if prov == "gemini":
-        items = payload.get("models") if isinstance(payload, Mapping) else []
-    elif prov == "cloudflare":
-        items = payload.get("result") if isinstance(payload, Mapping) else []
-    else:
-        items = payload.get("data") if isinstance(payload, Mapping) else []
-    return [dict(item) for item in (items or []) if isinstance(item, Mapping)]
+            if prov == "gemini" and payload.get("nextPageToken"):
+                page_url = f"{url}&pageToken={quote(str(payload['nextPageToken']), safe='')}"
+            elif prov == "cloudflare" and len(items) >= 100:
+                page_url = f"{url}&page={page + 1}"
+            else:
+                return collected
+    # Katalog terpotong tidak boleh dipakai untuk menentukan model pensiun.
+    raise RuntimeError(f"{prov} /models melebihi {MAX_CATALOG_PAGES} halaman")
 
 
 async def discover_models_with_cache(
@@ -379,7 +395,11 @@ async def discover_models_with_cache(
     if items:
         slim = [
             {
-                "id": normalize_model_id(prov, str(it.get("id") or it.get("name") or "")),
+                "id": normalize_model_id(prov, str(
+                    (it.get("name") or it.get("id"))
+                    if prov == "cloudflare"
+                    else (it.get("id") or it.get("name"))
+                )),
                 **(
                     {"supportedGenerationMethods": it["supportedGenerationMethods"]}
                     if "supportedGenerationMethods" in it
@@ -399,7 +419,7 @@ async def discover_models_with_cache(
             for it in items
             if (it.get("id") or it.get("name"))
         ]
-        cache[prov] = {"fetched_at": now, "models": slim}
+        cache[prov] = {"fetched_at": now, "models": slim, "complete": True}
         save_discovery_cache(cache, cache_path)
         from .model_probe import purge_retired_models
 
@@ -458,6 +478,30 @@ def get_cached_verified_models(
         return fallback
     verified, _ = partition_models(prov, raw_models, fallback)
     return verified if verified else fallback
+
+
+def get_cached_catalog_ids(
+    provider_id: str,
+    *,
+    cache_path: Path | None = None,
+) -> frozenset[str] | None:
+    """Semua ID di katalog cache; None berarti tidak bisa dipastikan."""
+    prov = str(provider_id or "").strip().lower()
+    entry = load_discovery_cache(cache_path).get(prov)
+    if not isinstance(entry, Mapping):
+        return None
+    # Cache lama gemini/cloudflare bisa terpotong atau berisi UUID.
+    if prov in _PAGINATED and not entry.get("complete"):
+        return None
+    models = entry.get("models")
+    if not isinstance(models, list):
+        return None
+    ids = frozenset(
+        normalize_model_id(prov, str(m.get("id") or ""))
+        for m in models
+        if isinstance(m, Mapping) and m.get("id")
+    )
+    return ids or None
 
 
 def get_cached_new_candidates(

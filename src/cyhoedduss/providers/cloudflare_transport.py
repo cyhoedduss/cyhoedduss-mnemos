@@ -90,7 +90,9 @@ class CloudflareHTTPTransport:
             raise ProviderError("Invalid Cloudflare request payload.")
 
         model = payload.get("model")
-        if model not in CLOUDFLARE_MODELS:
+        if not isinstance(model, str) or not re.fullmatch(
+            r"@(?:cf|hf)/[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*", model
+        ):
             raise ProviderError("Unsupported Cloudflare model.")
 
         messages = payload.get("messages")

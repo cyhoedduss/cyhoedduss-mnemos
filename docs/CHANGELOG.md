@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+- Discovery: nama model Cloudflare dibaca benar; katalog Gemini/Cloudflare dipaginasi.
+- Model pensiun dideteksi dari katalog lengkap dan disaring dari fallback.
+- Refresh katalog yang gagal tidak lagi dilaporkan berhasil.
+- `[gagal]` kedaluwarsa setelah 7 hari; model Cloudflare hasil discovery bisa dipakai.
+
 ## [3.1.4] - 2026-12-25
 - Status: `/status` selalu menyegarkan kuota harian OpenRouter (`force_refresh=True`).
 - Discovery & Probe (Opsi A): fallback default `limit=5`, ambang `[gagal]` 3x error permanen berturut-turut, notifikasi transisi `[utama]`, dan alih otomatis `default_model` hanya jika model aktif `[gagal]` atau pensiun.
