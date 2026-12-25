@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v3.1.3}"
+REF_TAG="${CYHOEDDUSS_REF:-v3.1.4}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v3.1.3 Installer"
+echo "  CYHOEDDUSS-MNEMOS v3.1.4 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -39,7 +39,7 @@ if [ ! -d "$VENV_DIR" ]; then
 fi
 "$VENV_DIR/bin/python" -m pip install --upgrade pip setuptools wheel
 "$VENV_DIR/bin/pip" install --retries 5 --timeout 60 -e "$INSTALL_DIR"
-"$VENV_DIR/bin/python" -c "import httpx, cryptography, prompt_toolkit, cyhoedduss.app"
+"$VENV_DIR/bin/python" -c "import httpx, cryptography, prompt_toolkit, cyhoedduss.app, cyhoedduss.hermes_terminal_ui, cyhoedduss.providers.model_discovery, cyhoedduss.providers.model_probe"
 
 echo "[4/4] Memasang launcher ke $PREFIX_BIN/cyhoedduss..."
 mkdir -p "$PREFIX_BIN"
@@ -50,7 +50,8 @@ LAUNCHER
 chmod 755 "$PREFIX_BIN/cyhoedduss"
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v3.1.3 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v3.1.4 selesai!"
+echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Jalankan : cyhoedduss"
 echo "Setup    : cyhoedduss setup"
 echo "Opsional : termux-setup-storage (untuk akses /sdcard/Download/cyhoedduss-storage)"

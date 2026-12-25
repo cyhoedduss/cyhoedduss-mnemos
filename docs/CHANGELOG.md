@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.4] - 2026-12-25
+- Status: `/status` selalu menyegarkan kuota harian OpenRouter (`force_refresh=True`).
+- Discovery & Probe (Opsi A): fallback default `limit=5`, ambang `[gagal]` 3x error permanen berturut-turut, notifikasi transisi `[utama]`, dan alih otomatis `default_model` hanya jika model aktif `[gagal]` atau pensiun.
+- Menu Bantuan: subfolder tampil langsung di bawah kategori utama tanpa clear screen; layar dibersihkan saat kembali (`0`).
+- Installer: verifikasi impor `hermes_terminal_ui`, `model_discovery`, dan `model_probe` serta tampilkan commit SHA terpasang.
+- Tes: perbarui 6 tes lama di `tests/test_app.py` (termasuk infinite loop menu Bantuan) dan isolasi cache di `tests/test_provider_resilience.py`.
+
 ## [3.1.3] - 2026-12-25
 - Discovery: saring kandidat OpenRouter berbayar atau tanpa tool.
 - Aturan gagal: 5 kegagalan nyata di 2 hari; error sementara diabaikan.
