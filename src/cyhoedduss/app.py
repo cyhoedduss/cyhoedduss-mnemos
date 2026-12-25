@@ -5854,15 +5854,12 @@ class NexusApplication:
             return ("rate_limited" if is_429 else "failed"), diag_text
 
         ping_tool = {
-            "type": "function",
-            "function": {
-                "name": "ping",
-                "description": "Echo a short token to verify tool calling support.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"value": {"type": "string"}},
-                    "required": ["value"],
-                },
+            "name": "ping",
+            "description": "Echo a short token to verify tool calling support.",
+            "parameters": {
+                "type": "object",
+                "properties": {"value": {"type": "string"}},
+                "required": ["value"],
             },
         }
         tool_ok = False

@@ -239,6 +239,9 @@ class CoreEngine:
                     exc.status_code,
                     retry_after=getattr(exc, "retry_after", None),
                 ) from None
+            error_log.capture_error(
+                exc, f"provider.{resolved_id}.http",
+                f"{request.model}: HTTP {exc.status_code}")
             raise ProviderError(
                 f"Request to provider '{resolved_id}' failed."
             ) from None
