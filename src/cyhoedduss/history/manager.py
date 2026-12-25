@@ -227,28 +227,63 @@ class HistoryManager:
         ]
 
     def search_messages(self, query, *, limit=20, session_limit=50):
+        import re as _re
+        import sqlite3 as _sqlite3
+
         query = _required_text(query, "Kata kunci pencarian", 200).casefold()
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
             raise ValidationError("Batas hasil pencarian tidak valid.")
+
+        _stopwords = {
+            "yang", "dan", "atau", "di", "ke", "dari", "untuk", "dengan",
+            "ini", "itu", "pada", "saat", "ada", "bisa", "juga", "saya",
+            "the", "and", "for", "with", "from", "of", "in", "on", "to",
+        }
+        raw_tokens = [t for t in _re.findall(r"[a-z0-9]+", query) if len(t) >= 2]
+        filtered = [t for t in raw_tokens if t not in _stopwords]
+        tokens = list(dict.fromkeys(filtered or raw_tokens))
+
         with self._database.connection() as db:
-            db.row_factory = __import__("sqlite3").Row
+            db.row_factory = _sqlite3.Row
             sessions = db.execute(
                 "SELECT id, title, updated_at FROM conversations ORDER BY updated_at DESC LIMIT ?",
                 (session_limit,),
             ).fetchall()
-            matches = []
+            scored = []
             for sess in sessions:
                 sess_id = sess["id"]
                 sess_title = self._cipher.decrypt(sess["title"])
+                title_cf = sess_title.casefold()
+                title_exact = query in title_cf
                 rows = db.execute(
-                    "SELECT role, content, provider, model, created_at FROM messages "
+                    "SELECT rowid, role, content, provider, model, created_at FROM messages "
                     "WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC",
                     (sess_id,),
                 ).fetchall()
                 for row in rows:
                     content = self._cipher.decrypt(row["content"])
-                    if query in content.casefold() or query in sess_title.casefold():
-                        matches.append({
+                    content_cf = content.casefold()
+                    content_exact = query in content_cf
+
+                    if content_exact or title_exact:
+                        score = (3.0 if content_exact else 0.0) + (2.0 if title_exact else 0.0)
+                    elif tokens:
+                        combined = content_cf + " " + title_cf
+                        if not all(tok in combined for tok in tokens):
+                            continue
+                        score = sum(
+                            (1.0 if tok in content_cf else 0.0)
+                            + (0.5 if tok in title_cf else 0.0)
+                            for tok in tokens
+                        )
+                    else:
+                        continue
+
+                    scored.append((
+                        score,
+                        row["created_at"] or "",
+                        row["rowid"] or 0,
+                        {
                             "session_id": sess_id,
                             "session_title": sess_title,
                             "role": row["role"],
@@ -256,10 +291,10 @@ class HistoryManager:
                             "provider": row["provider"],
                             "model": row["model"],
                             "created_at": row["created_at"],
-                        })
-                        if len(matches) >= limit:
-                            return matches
-            return matches
+                        },
+                    ))
+            scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+            return [item[3] for item in scored[:limit]]
 
     def latest_model(self, conversation_id):
         conversation_id = _required_text(

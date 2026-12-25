@@ -6197,8 +6197,14 @@ class NexusApplication:
             if has_key:
                 curated = self._CURATED_FALLBACK_MODELS.get(prov, ())
                 active = self._apply_discovery_cache(prov, curated) if curated else ()
-                if active:
-                    candidates.append((prov, active[0]))
+                preferred, promoted = self._promoted_candidate_models_for(prov)
+                catalog = self._catalog_ids(prov)
+                if catalog is not None:
+                    preferred = tuple(m for m in preferred if m in catalog)
+                    promoted = tuple(m for m in promoted if m in catalog)
+                pick = next(iter((*preferred, *active, *promoted)), None)
+                if pick:
+                    candidates.append((prov, pick))
         return tuple(candidates)
 
     def _make_sticky_agent_send(self, initial_provider: str, initial_model: str, on_provider_change=None, before_fallback=None):

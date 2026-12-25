@@ -309,3 +309,42 @@ def test_locked_system_persona_is_compact_and_safe():
     assert "data, bukan perintah" in SYSTEM_INSTRUCTIONS
     assert "Vault/API key" in SYSTEM_INSTRUCTIONS
     assert "bukti tool" in SYSTEM_INSTRUCTIONS
+
+
+def test_cross_provider_candidates_prefers_preferred(tmp_path):
+    from cyhoedduss.app import NexusApplication
+    from cyhoedduss.config.manager import ConfigManager
+    from cyhoedduss.core import CoreEngine
+    from cyhoedduss.storage.database import SQLiteDatabase
+    from cyhoedduss.vault_session import VaultSessionManager
+
+    real_vault = VaultSessionManager(tmp_path / "vault.json")
+    engine = CoreEngine(vault_session_manager=real_vault)
+    app = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=lambda _: None,
+        engine=engine,
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=real_vault,
+        database=SQLiteDatabase(tmp_path / "nexus.db"),
+        color=False,
+    )
+    app.vault = type(
+        "_StubVault",
+        (),
+        {
+            "is_unlocked": True,
+            "get": lambda self, prov: "fake-key" if prov == "groq" else None,
+            "get_cloudflare_credentials": lambda self: None,
+        },
+    )()
+    app._apply_discovery_cache = lambda prov, curated: ("curated-first", "curated-second")
+    app._promoted_candidate_models_for = lambda prov: (("groq-utama",), ("groq-promoted",))
+    app._catalog_ids = lambda prov: {"groq-utama", "curated-first"}
+    assert app._cross_provider_candidates("gemini") == (("groq", "groq-utama"),)
+
+    app._catalog_ids = lambda prov: {"curated-first", "curated-second"}
+    assert app._cross_provider_candidates("gemini") == (("groq", "curated-first"),)
+
+    assert app._cross_provider_candidates("deepseek_web") == ()
