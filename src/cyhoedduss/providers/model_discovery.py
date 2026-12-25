@@ -171,6 +171,22 @@ def is_compatible_model(
     return True
 
 
+def _is_free_tool_candidate(metadata: Mapping[str, Any]) -> bool:
+    """OpenRouter: reject new candidates known to be paid or without tools."""
+    pricing = metadata.get("pricing")
+    if isinstance(pricing, Mapping):
+        for key in ("prompt", "completion", "request"):
+            try:
+                if float(pricing.get(key) or 0) != 0:
+                    return False
+            except (TypeError, ValueError):
+                return False
+    params = metadata.get("supported_parameters")
+    if isinstance(params, (list, tuple)) and "tools" not in params:
+        return False
+    return True
+
+
 def partition_models(
     provider_id: str,
     discovered_items: Sequence[str | Mapping[str, Any]],
@@ -192,6 +208,13 @@ def partition_models(
             meta = None
         norm = normalize_model_id(prov, str(raw_id))
         if is_compatible_model(prov, norm, meta):
+            if (
+                prov == "openrouter"
+                and meta is not None
+                and norm not in curated_priority
+                and not _is_free_tool_candidate(meta)
+            ):
+                continue
             compatible_set.add(norm)
 
     verified_active = tuple(m for m in curated_priority if m in compatible_set)
@@ -367,6 +390,11 @@ async def discover_models_with_cache(
                     if prov == "cloudflare" and "task" in it
                     else {}
                 ),
+                **{
+                    key: it[key]
+                    for key in ("pricing", "architecture", "supported_parameters")
+                    if prov == "openrouter" and key in it
+                },
             }
             for it in items
             if (it.get("id") or it.get("name"))
