@@ -401,6 +401,16 @@ async def discover_models_with_cache(
         ]
         cache[prov] = {"fetched_at": now, "models": slim}
         save_discovery_cache(cache, cache_path)
+        from .model_probe import purge_retired_models
+
+        purge_retired_models(
+            prov,
+            [m["id"] for m in slim],
+            cache_path=(
+                cache_path.with_name("model_probe_cache.json") if cache_path else None
+            ),
+            now=now,
+        )
         verified, new_cands = partition_models(prov, slim, curated_priority)
         return DiscoveryResult(
             provider=prov,

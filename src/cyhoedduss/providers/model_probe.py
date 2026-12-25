@@ -36,7 +36,11 @@ FAILED_TTL_SECONDS = 86_400.0         # 24 hours
 PREFERRED_MIN_SUCCESSES = 10
 PREFERRED_MIN_TOOL_OK = 2
 PREFERRED_MIN_SUCCESS_RATE = 0.95
-DEMOTE_CONSECUTIVE_FAILURES = 3
+DEMOTE_CONSECUTIVE_FAILURES = 5
+DEMOTE_MIN_FAILURE_DAYS = 2
+RETIRED_PURGE_SECONDS = 30 * 86_400.0
+# Only these count as real failures; busy, timeout, 429, 5xx never do.
+_PERMANENT_REASONS = ("provider_rejected", "http_404", "http_410")
 
 _TTL_BY_STATUS = {
     "preferred": PROMOTED_TTL_SECONDS,
@@ -146,11 +150,37 @@ def _is_expired(entry: Mapping[str, Any], now: float) -> bool:
     updated_at = _safe_float(entry.get("updated_at") or entry.get("probed_at"), 0.0)
     if updated_at <= 0.0:
         return True
+    if status in ("promoted", "preferred"):
+        return False
+    # Entries failed under the old rule have no failure_days: keep their TTL.
+    if status == "failed" and entry.get("failure_days"):
+        return False
     return (now - updated_at) >= ttl
 
 
+def _count_failure(entry: dict[str, Any], ts: float) -> None:
+    entry["failure_count"] = _safe_int(entry.get("failure_count"), 0) + 1
+    entry["consecutive_failures"] = _safe_int(entry.get("consecutive_failures"), 0) + 1
+    days = entry.get("failure_days")
+    days = list(days) if isinstance(days, list) else []
+    day = int(ts // 86_400)
+    if day not in days:
+        days.append(day)
+    entry["failure_days"] = days[-DEMOTE_MIN_FAILURE_DAYS:]
+
+
+def _clear_failures(entry: dict[str, Any]) -> None:
+    entry["consecutive_failures"] = 0
+    entry.pop("failure_days", None)
+
+
 def _resolve_status(entry: Mapping[str, Any]) -> str:
-    if _safe_int(entry.get("consecutive_failures"), 0) >= DEMOTE_CONSECUTIVE_FAILURES:
+    days = entry.get("failure_days")
+    if (
+        _safe_int(entry.get("consecutive_failures"), 0) >= DEMOTE_CONSECUTIVE_FAILURES
+        and isinstance(days, list)
+        and len(days) >= DEMOTE_MIN_FAILURE_DAYS
+    ):
         return "failed"
     chat_ok = bool(entry.get("chat_ok"))
     tool_ok = bool(entry.get("tool_ok"))
@@ -274,14 +304,15 @@ def record_probe_result(
     existing = prov_map.get(mid)
     entry = dict(existing) if isinstance(existing, Mapping) else {}
 
-    if rate_limited:
-        # Preserve existing verified status; HTTP 429 never demotes a model.
+    if rate_limited or (not chat_ok and reason not in _PERMANENT_REASONS):
+        # Temporary trouble never changes the stored status.
         return entry or None
 
     prev_tool_ok = bool(entry.get("tool_ok"))
     preserve_tool = bool(prev_tool_ok and reason == "tool_not_called")
-    entry["chat_ok"] = bool(chat_ok)
-    entry["tool_ok"] = bool(chat_ok and (tool_ok or preserve_tool))
+    if chat_ok:
+        entry["chat_ok"] = True
+        entry["tool_ok"] = bool(tool_ok or preserve_tool)
     entry["probed_at"] = ts
     entry["updated_at"] = ts
     if latency_ms is not None:
@@ -290,13 +321,12 @@ def record_probe_result(
         entry["reason"] = _sanitize_reason(reason)
 
     if chat_ok:
-        entry["consecutive_failures"] = 0
+        _clear_failures(entry)
         entry["success_count"] = max(1, _safe_int(entry.get("success_count"), 0))
         if tool_ok:
             entry["tool_ok_count"] = max(1, _safe_int(entry.get("tool_ok_count"), 0))
     else:
-        entry["consecutive_failures"] = DEMOTE_CONSECUTIVE_FAILURES
-        entry["failure_count"] = _safe_int(entry.get("failure_count"), 0) + 1
+        _count_failure(entry, ts)
 
     entry["status"] = _resolve_status(entry)
     prov_map[mid] = entry
@@ -329,7 +359,9 @@ def record_usage_outcome(
     cache = load_probe_cache(cache_path)
     prov_map = cache.get(prov)
     existing = prov_map.get(mid) if isinstance(prov_map, Mapping) else None
-    if rate_limited:
+    if rate_limited or (
+        not (chat_ok or tool_ok) and reason not in _PERMANENT_REASONS
+    ):
         return dict(existing) if isinstance(existing, Mapping) else None
 
     if not isinstance(prov_map, dict):
@@ -348,12 +380,46 @@ def record_usage_outcome(
     if chat_ok:
         entry["chat_ok"] = True
         entry["success_count"] = _safe_int(entry.get("success_count"), 0) + 1
-        entry["consecutive_failures"] = 0
-    elif not tool_ok:
-        entry["failure_count"] = _safe_int(entry.get("failure_count"), 0) + 1
-        entry["consecutive_failures"] = _safe_int(entry.get("consecutive_failures"), 0) + 1
+    if chat_ok or tool_ok:
+        _clear_failures(entry)
+    else:
+        _count_failure(entry, ts)
 
     entry["status"] = _resolve_status(entry)
     prov_map[mid] = entry
     save_probe_cache(cache, cache_path)
     return dict(entry)
+
+
+def purge_retired_models(
+    provider_id: str,
+    catalog_ids: Sequence[str],
+    *,
+    cache_path: Path | None = None,
+    now: float | None = None,
+) -> None:
+    """Drop history of models missing from the catalog for 30 days."""
+    prov = str(provider_id or "").strip().lower()
+    cache = load_probe_cache(cache_path)
+    prov_map = cache.get(prov)
+    if not isinstance(prov_map, dict) or not catalog_ids:
+        return
+    ts = float(now if now is not None else time.time())
+    listed = {normalize_model_id(prov, m) for m in catalog_ids}
+    changed = False
+    for mid in list(prov_map):
+        entry = prov_map[mid]
+        if not isinstance(entry, dict):
+            continue
+        if mid in listed:
+            changed = entry.pop("missing_since", None) is not None or changed
+            continue
+        since = _safe_float(entry.get("missing_since"), 0.0)
+        if since <= 0.0:
+            entry["missing_since"] = ts
+            changed = True
+        elif ts - since >= RETIRED_PURGE_SECONDS:
+            del prov_map[mid]
+            changed = True
+    if changed:
+        save_probe_cache(cache, cache_path)

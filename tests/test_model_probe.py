@@ -84,13 +84,21 @@ def test_passive_usage_promotes_to_promoted_then_preferred_and_demotes_on_3_fail
     e_429 = record_usage_outcome("openrouter", model, chat_ok=False, rate_limited=True, cache_path=cache, now=now + 30)
     assert e_429["status"] == "preferred"
 
-    # 2 consecutive non-429 failures keep it alive; 3rd demotes to failed.
-    record_usage_outcome("openrouter", model, chat_ok=False, cache_path=cache, now=now + 31)
-    record_usage_outcome("openrouter", model, chat_ok=False, cache_path=cache, now=now + 32)
-    e_demoted = record_usage_outcome("openrouter", model, chat_ok=False, cache_path=cache, now=now + 33)
+    def fail(reason, at):
+        return record_usage_outcome(
+            "openrouter", model, chat_ok=False, reason=reason, cache_path=cache, now=at
+        )
+
+    # Temporary errors never count, however often they happen.
+    for i in range(9):
+        assert fail("http_500", now + 31 + i)["status"] == "preferred"
+    # 5 real failures on one day are not enough; a second day is required.
+    for i in range(5):
+        assert fail("http_404", now + 50 + i)["status"] != "failed"
+    e_demoted = fail("http_404", now + 86_400)
     assert e_demoted["status"] == "failed"
 
-    preferred2, promoted2 = get_promoted_models("openrouter", cache_path=cache, now=now + 40)
+    preferred2, promoted2 = get_promoted_models("openrouter", cache_path=cache, now=now + 86_500)
     assert preferred2 == ()
     assert promoted2 == ()
 
@@ -104,7 +112,7 @@ def test_ttl_expiration_and_corrupt_cache_fail_closed(tmp_path):
     record_probe_result("gemini", "gemini-dead", chat_ok=False, tool_ok=False, cache_path=cache, now=now)
 
     assert get_probe_entry("gemini", "gemini-3.0-exp", cache_path=cache, now=now + PROMOTED_TTL_SECONDS - 1) is not None
-    assert get_probe_entry("gemini", "gemini-3.0-exp", cache_path=cache, now=now + PROMOTED_TTL_SECONDS + 1) is None
+    assert get_probe_entry("gemini", "gemini-3.0-exp", cache_path=cache, now=now + PROMOTED_TTL_SECONDS + 1) is not None
     assert get_probe_entry("gemini", "gemini-chat-only", cache_path=cache, now=now + CHAT_ONLY_TTL_SECONDS + 1) is None
     assert get_probe_entry("gemini", "gemini-dead", cache_path=cache, now=now + FAILED_TTL_SECONDS + 1) is None
 
