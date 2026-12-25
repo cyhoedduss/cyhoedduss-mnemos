@@ -77,13 +77,13 @@ def test_menu_model_manual_p_probe_updates_badge(tmp_path):
         ("promoted", "confirmed"),
     )[1]
 
-    inputs = iter(["p", "", "0"])
+    inputs = iter(["p", "", "y", "0"])
     app.input_fn = lambda _p="": next(inputs)
     app._menu_model()
 
     assert any("P. Probe kandidat baru" in line for line in outputs)
     assert any("Hasil probe vendor/try-probe:free: PROMOTED" in line for line in outputs)
-    assert any("vendor/try-probe:free [promoted]" in line for line in outputs)
+    assert any("vendor/try-probe:free [terverifikasi]" in line for line in outputs)
 
 
 def test_passive_outcome_ignores_verified_models_and_429(tmp_path):

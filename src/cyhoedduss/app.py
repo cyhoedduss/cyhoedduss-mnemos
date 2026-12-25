@@ -1856,6 +1856,9 @@ class NexusApplication:
 
                 if new_candidates:
                     self.output("P. Probe kandidat baru (chat + tool calling)")
+                if self._failed_candidates(provider_id):
+                    verb = "Sembunyikan" if getattr(self, "_show_failed", False) else "Tampilkan"
+                    self.output(f"F. {verb} yang gagal")
                 self.output("D. Pindai katalog model (uji API opsional)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
@@ -1863,6 +1866,16 @@ class NexusApplication:
 
                 if choice == "0":
                     return "back"
+
+                if choice.lower() == "f":
+                    self._show_failed = not getattr(self, "_show_failed", False)
+                    new_candidates = self._visible_new_candidates(provider_id)
+                    new_candidate_set = set(new_candidates)
+                    menu_models = tuple(models) + new_candidates
+                    for m in menu_models:
+                        statuses.setdefault(m, "BELUM DIUJI")
+                        diagnostics.setdefault(m, "not_tested")
+                    continue
 
                 if choice.lower() == "d":
                     new_candidates, new_candidate_set, menu_models = self._scan_and_filter_candidates(
@@ -1885,9 +1898,11 @@ class NexusApplication:
                         self.output("Pilih nomor model kandidat baru yang valid.")
                         self._pause_menu_result()
                         continue
+                    if not self._confirm_probe(provider_id):
+                        continue
                     self.output(f"Mem-probe {target} (chat + tool calling)...")
                     p_status, p_reason = self._probe_model_capabilities(provider_id, target)
-                    statuses[target] = f"{p_status.upper()} ({p_reason})" if p_reason else p_status.upper()
+                    statuses[target] = self._probe_result_text(p_status, p_reason)
                     diagnostics[target] = p_reason
                     self.output(f"Hasil probe {target}: {statuses[target]}")
                     self._pause_menu_result()
@@ -1977,6 +1992,9 @@ class NexusApplication:
 
                 if new_candidates:
                     self.output("P. Probe kandidat baru (chat + tool calling)")
+                if self._failed_candidates(provider_id):
+                    verb = "Sembunyikan" if getattr(self, "_show_failed", False) else "Tampilkan"
+                    self.output(f"F. {verb} yang gagal")
                 self.output("D. Pindai katalog model (uji API opsional)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
@@ -1984,6 +2002,16 @@ class NexusApplication:
 
                 if choice == "0":
                     return "back"
+
+                if choice.lower() == "f":
+                    self._show_failed = not getattr(self, "_show_failed", False)
+                    new_candidates = self._visible_new_candidates(provider_id)
+                    new_candidate_set = set(new_candidates)
+                    menu_models = tuple(models) + new_candidates
+                    for m in menu_models:
+                        statuses.setdefault(m, "BELUM DIUJI")
+                        diagnostics.setdefault(m, "not_tested")
+                    continue
 
                 if choice.lower() == "d":
                     new_candidates, new_candidate_set, menu_models = self._scan_and_filter_candidates(
@@ -2006,9 +2034,11 @@ class NexusApplication:
                         self.output("Pilih nomor model kandidat baru yang valid.")
                         self._pause_menu_result()
                         continue
+                    if not self._confirm_probe(provider_id):
+                        continue
                     self.output(f"Mem-probe {target} (chat + tool calling)...")
                     p_status, p_reason = self._probe_model_capabilities(provider_id, target)
-                    statuses[target] = f"{p_status.upper()} ({p_reason})" if p_reason else p_status.upper()
+                    statuses[target] = self._probe_result_text(p_status, p_reason)
                     diagnostics[target] = p_reason
                     self.output(f"Hasil probe {target}: {statuses[target]}")
                     self._pause_menu_result()
@@ -5586,14 +5616,50 @@ class NexusApplication:
         status = str(entry.get("status") or "")
         mapping = {
             "preferred": ("[utama]", MINT),
-            "promoted": ("[promoted]", MINT),
-            "chat_only": ("[chat-only]", BRONZE_GOLD),
+            "promoted": ("[terverifikasi]", MINT),
+            "chat_only": ("[chat saja]", BRONZE_GOLD),
             "failed": ("[gagal]", "\033[38;2;220;110;110m"),
         }
         text, color = mapping.get(status, ("[baru]", AMBER_GOLD))
         if getattr(self, "color", False):
             return self._paint(text, color)
         return text
+
+    def _failed_candidates(self, provider_id):
+        from .providers.model_probe import get_probe_entry
+
+        path = getattr(self, "_probe_cache_path", None)
+        return [
+            m for m in self._new_candidate_models_for(provider_id)
+            if (get_probe_entry(provider_id, m, cache_path=path) or {}).get("status") == "failed"
+        ]
+
+    def _confirm_probe(self, provider_id):
+        if provider_id != "openrouter":
+            return True
+        remaining = None
+        try:
+            from .providers.openrouter import fetch_openrouter_rate_info
+
+            info = fetch_openrouter_rate_info(self.vault.get("openrouter"), force_refresh=True)
+            remaining = int(info["free_model_daily_requests"]["remaining"])
+        except Exception:
+            pass
+        if remaining is not None and remaining < 15:
+            self.output(f"Uji dibatalkan: sisa jatah {remaining}, cadangan minimal 15.")
+            self._pause_menu_result()
+            return False
+        left = "tidak diketahui" if remaining is None else remaining
+        answer = self.input_fn(f"Uji memakai hingga 2 request, sisa jatah {left}. Lanjut? (y/n): ")
+        return answer.strip().lower() in ("y", "ya")
+
+    @staticmethod
+    def _probe_result_text(status, reason):
+        if status in ("failed", "rate_limited"):
+            if reason in ("provider_rejected", "http_404", "http_410"):
+                return f"GAGAL ({reason}), disembunyikan setelah 5 kali di 2 hari"
+            return f"SIBUK/GANGGUAN ({reason}), coba lagi nanti"
+        return f"{status.upper()} ({reason})" if reason else status.upper()
 
     def _promoted_candidate_models_for(self, provider_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         if not getattr(self, "_use_discovery_cache", True):
@@ -5788,8 +5854,8 @@ class NexusApplication:
     def _visible_new_candidates(self, provider_id: str) -> tuple[str, ...]:
         """Return new candidates excluding those already marked failed in probe cache."""
         cands = self._new_candidate_models_for(provider_id)
-        if not cands:
-            return ()
+        if not cands or getattr(self, "_show_failed", False):
+            return cands
         try:
             from .providers.model_probe import get_probe_entry
             cache_path = getattr(self, "_probe_cache_path", None)
@@ -5911,7 +5977,7 @@ class NexusApplication:
                     is_long_429 = int(sec_part) >= 3600
                 except ValueError:
                     is_long_429 = False
-            is_busy = (diag_str == "busy_503") or (diag_str.startswith("rate_limited") and not is_long_429)
+            is_busy = diag_str not in ("provider_rejected", "http_404", "http_410")
             if available:
                 record_probe_result(
                     provider_id,
@@ -5952,7 +6018,7 @@ class NexusApplication:
 
         visible_after = self._visible_new_candidates(provider_id)
         menu_after = tuple(models) + visible_after
-        self.output(f"Selesai: {ok_cnt} lolos, {busy_cnt} sibuk (429/503), {fail_cnt} dieliminasi.")
+        self.output(f"Selesai: {ok_cnt} lolos, {busy_cnt} sibuk/gangguan (status tetap), {fail_cnt} gagal.")
         self._pause_menu_result()
         return visible_after, set(visible_after), menu_after
 

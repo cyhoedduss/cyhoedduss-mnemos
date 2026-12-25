@@ -349,9 +349,9 @@ class PlainTerminalConversationUI:
         badge_colors = {
             "[terverifikasi]": f"{BOLD}{SAGE}",
             "[utama]": f"{BOLD}{SAGE}",
-            "[promoted]": f"{BOLD}{SAGE}",
+            "[terverifikasi]": f"{BOLD}{SAGE}",
             "[baru]": f"{BOLD}{GOLD}",
-            "[chat-only]": f"{BOLD}{BRONZE}",
+            "[chat saja]": f"{BOLD}{BRONZE}",
             "[gagal]": f"{BOLD}{RED}",
         }
         out = text

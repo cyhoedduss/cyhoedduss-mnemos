@@ -309,7 +309,7 @@ def record_probe_result(
         return entry or None
 
     prev_tool_ok = bool(entry.get("tool_ok"))
-    preserve_tool = bool(prev_tool_ok and reason == "tool_not_called")
+    preserve_tool = prev_tool_ok
     if chat_ok:
         entry["chat_ok"] = True
         entry["tool_ok"] = bool(tool_ok or preserve_tool)
