@@ -18,6 +18,7 @@ Rate-limit (HTTP 429) responses never penalize reputation or demote a model.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -27,7 +28,11 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .model_discovery import SUPPORTED_DISCOVERY_PROVIDERS, normalize_model_id
+from .model_discovery import (
+    SUPPORTED_DISCOVERY_PROVIDERS,
+    cache_lock,
+    normalize_model_id,
+)
 
 PROMOTED_TTL_SECONDS = 7 * 86_400.0   # 7 days
 CHAT_ONLY_TTL_SECONDS = 3 * 86_400.0  # 3 days
@@ -133,6 +138,15 @@ def save_probe_cache(data: Mapping[str, Any], cache_path: Path | None = None) ->
             except OSError:
                 pass
         return
+
+
+def _locked(func):
+    @functools.wraps(func)
+    def wrapper(*args, cache_path: Path | None = None, **kwargs):
+        with cache_lock(cache_path or default_probe_cache_path()):
+            return func(*args, cache_path=cache_path, **kwargs)
+
+    return wrapper
 
 
 def _compute_success_rate(entry: Mapping[str, Any]) -> float:
@@ -273,6 +287,7 @@ def get_promoted_models(
     return tuple(m for _, m in preferred), tuple(m for _, m in promoted)
 
 
+@_locked
 def record_probe_result(
     provider_id: str,
     model_id: str,
@@ -331,6 +346,7 @@ def record_probe_result(
     return dict(entry)
 
 
+@_locked
 def record_usage_outcome(
     provider_id: str,
     model_id: str,
@@ -388,6 +404,7 @@ def record_usage_outcome(
     return dict(entry)
 
 
+@_locked
 def purge_retired_models(
     provider_id: str,
     catalog_ids: Sequence[str],

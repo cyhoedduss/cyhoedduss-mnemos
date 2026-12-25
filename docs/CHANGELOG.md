@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- Status HTTP provider disimpan, sehingga 404 saat pemakaian ikut dihitung.
+- Cache discovery dan probe dikunci antarproses.
+- Format tool uji autoprobe diperbaiki.
 - Discovery: nama model Cloudflare dibaca benar; katalog Gemini/Cloudflare dipaginasi.
 - Model pensiun dideteksi dari katalog lengkap dan disaring dari fallback.
 - Refresh katalog yang gagal tidak lagi dilaporkan berhasil.

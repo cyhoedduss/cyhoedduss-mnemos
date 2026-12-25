@@ -242,8 +242,9 @@ class CoreEngine:
             error_log.capture_error(
                 exc, f"provider.{resolved_id}.http",
                 f"{request.model}: HTTP {exc.status_code}")
-            raise ProviderError(
-                f"Request to provider '{resolved_id}' failed."
+            raise ProviderHTTPError(
+                f"Request to provider '{resolved_id}' failed.",
+                exc.status_code,
             ) from None
         except ProviderError as exc:
             detail = " ".join(str(exc).split())[:140]

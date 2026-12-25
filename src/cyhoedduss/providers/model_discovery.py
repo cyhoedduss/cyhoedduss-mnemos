@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 import re
 import tempfile
 import time
@@ -230,6 +231,25 @@ def partition_models(
     return verified_active, new_candidates
 
 
+@contextmanager
+def cache_lock(path: Path):
+    """Antrean antarproses untuk baca-ubah-tulis cache."""
+    handle = None
+    try:
+        import fcntl
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(f"{path}.lock", "a")
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    except (ImportError, OSError):
+        pass
+    try:
+        yield
+    finally:
+        if handle is not None:
+            handle.close()
+
+
 def load_discovery_cache(cache_path: Path | None = None) -> dict[str, Any]:
     path = cache_path or default_discovery_cache_path()
     try:
@@ -419,8 +439,11 @@ async def discover_models_with_cache(
             for it in items
             if (it.get("id") or it.get("name"))
         ]
-        cache[prov] = {"fetched_at": now, "models": slim, "complete": True}
-        save_discovery_cache(cache, cache_path)
+        with cache_lock(cache_path or default_discovery_cache_path()):
+            # Muat ulang: proses lain bisa menulis selama fetch berlangsung.
+            cache = load_discovery_cache(cache_path)
+            cache[prov] = {"fetched_at": now, "models": slim, "complete": True}
+            save_discovery_cache(cache, cache_path)
         from .model_probe import purge_retired_models
 
         purge_retired_models(
