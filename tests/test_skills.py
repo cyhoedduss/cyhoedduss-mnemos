@@ -160,3 +160,57 @@ def test_builtin_skills_present_and_readonly(tmp_path=None):
             assert False, "Skill bawaan seharusnya tidak bisa diubah atau dihapus"
         except ValidationError:
             pass
+
+
+def test_skill_nudge_0_token_rules(tmp_path=None):
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as td:
+            return test_skill_nudge_0_token_rules(Path(td))
+
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    engine = CoreEngine(vault_session_manager=vault)
+    app = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=lambda _: None,
+        engine=engine,
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        database=SQLiteDatabase(tmp_path / "nexus.db"),
+        color=False,
+    )
+
+    # 1. Kurang dari 5 langkah tool efektif -> tidak memicu nudge
+    app._turn_tool_log = [
+        {"tool": "web_search"},
+        {"tool": "web_fetch"},
+        {"tool": "web_fetch"},
+        {"tool": "storage_write"},
+        {"tool": "muat_tool"},  # overhead kategori tidak dihitung
+    ]
+    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None
+
+    # 2. >= 5 tool call tanpa skill_propose -> tepat 1 baris saran
+    app._turn_tool_log = [{"tool": f"tool_{i}"} for i in range(5)]
+    nudge = app._evaluate_skill_nudge("Selesai", ran_agent=True)
+    assert nudge is not None
+    assert "5 langkah tool" in nudge
+    assert "ajukan alur tadi jadi skill" in nudge
+    assert "\n" not in nudge
+
+    # 3. Cooldown mencegah spam di giliran berikutnya
+    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None
+    # Setelah jeda 1 giliran lewat, nudge boleh muncul lagi
+    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is not None
+
+    # 4. Sudah memanggil skill_propose -> tidak memicu & reset cooldown
+    app._turn_tool_log = [{"tool": f"tool_{i}"} for i in range(5)] + [{"tool": "skill_propose"}]
+    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None
+    assert app._skill_nudge_cooldown == 0
+
+    # 5. Guard: Agent OFF, skill manual aktif, atau respons kosong
+    app._turn_tool_log = [{"tool": f"tool_{i}"} for i in range(6)]
+    assert app._evaluate_skill_nudge("Selesai", ran_agent=False) is None
+    assert app._evaluate_skill_nudge("   ", ran_agent=True) is None
+    app._active_skill_name = "riset-web-terverifikasi"
+    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None

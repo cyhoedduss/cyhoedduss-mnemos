@@ -194,6 +194,7 @@ class NexusApplication:
         from .skills import SkillManager
         self.skill_manager = SkillManager(self.config.path.parent / "skills", include_builtins=True)
         self._active_skill_name = None
+        self._skill_nudge_cooldown = 0
         self._pending_python_exec = None
         self._deep_agent_enabled = bool(self.config.get("agent_deep_mode"))
         self._agent_activity_log = []
@@ -5356,6 +5357,34 @@ class NexusApplication:
             ui.update_activity(f"Tool: {name}")
         self.output(f"⚙ Menjalankan tool: {name}")
 
+    _SKILL_NUDGE_MIN_TOOL_CALLS = 5
+    _SKILL_NUDGE_COOLDOWN_TURNS = 1
+
+    def _evaluate_skill_nudge(self, response_content, *, ran_agent: bool = True) -> str | None:
+        if not ran_agent:
+            return None
+        turn_log = getattr(self, "_turn_tool_log", None) or []
+        tools = [str(item.get("tool") or "").strip() for item in turn_log if isinstance(item, dict)]
+        if "skill_propose" in tools:
+            self._skill_nudge_cooldown = 0
+            return None
+        cooldown = int(getattr(self, "_skill_nudge_cooldown", 0) or 0)
+        if cooldown > 0:
+            self._skill_nudge_cooldown = cooldown - 1
+            return None
+        if getattr(self, "_active_skill_name", None):
+            return None
+        if not str(response_content or "").strip():
+            return None
+        effective_calls = [t for t in tools if t and t != "muat_tool"]
+        if len(effective_calls) < self._SKILL_NUDGE_MIN_TOOL_CALLS:
+            return None
+        self._skill_nudge_cooldown = self._SKILL_NUDGE_COOLDOWN_TURNS
+        return (
+            f"💡 Alur ini memakai {len(effective_calls)} langkah tool. "
+            "Mau disimpan jadi skill? Ketik: ajukan alur tadi jadi skill."
+        )
+
     @staticmethod
     def _format_tool_confirm_preview(spec, arguments) -> str:
         import json as _json
@@ -6976,6 +7005,7 @@ class NexusApplication:
             and not self._agent_enabled
         )
         stream_started = False
+        turn_ran_agent = False
         ui = getattr(self, "_conversation_ui", None)
 
         try:
@@ -7120,6 +7150,7 @@ class NexusApplication:
                 sys.stdout.write("\n")
                 sys.stdout.flush()
             elif self._agent_enabled:
+                turn_ran_agent = True
                 from .agent_loop import AgentLoopRunner
 
                 if not isinstance(getattr(self, "_agent_todos", None), list):
@@ -7403,6 +7434,9 @@ class NexusApplication:
             self.output(history_warning)
         if smart_memory_warning:
             self.output(smart_memory_warning)
+        skill_nudge = self._evaluate_skill_nudge(response.content, ran_agent=turn_ran_agent)
+        if skill_nudge:
+            self.output(skill_nudge)
         metrics = [f"Waktu respons: {elapsed:.2f} detik"]
 
         usage = getattr(response, "usage", None)
