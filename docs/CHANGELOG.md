@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.2.0] - 2026-12-25
+- Menambah `nudge 0 token` lokal untuk usulan skill setelah giliran Agent ON dengan `>= 5` panggilan tool efektif (mengecualikan `muat_tool`) dan `>= 3` jenis tool berbeda, cooldown `10` giliran, serta batas `2` kali per sesi (aktif di Plain, Hermes, Web UI, dan Telegram).
+- `/new` mereset `_skill_nudge_cooldown` dan `_skill_nudge_count` ke `0`; pemanggilan `skill_propose` langsung mengisi jeda penuh.
+- Memperjelas deskripsi tool `skill_propose` agar mengusulkan nama dan instruksi yang umum/reusable.
+- Menampilkan label `[BARU]` atau `[TIMPA]` pada `/skill pending` agar mudah membedakan skill baru vs menimpa skill custom.
+- `installer.sh` kini memasang `nodejs` di Termux (serta memberi catatan ringan di non-Termux bila `node` belum tersedia) untuk mendukung provider `deepseek_web`.
+- Full test suite: `1001 passed, 3 skipped`.
+
 ## [3.1.6] - 2026-12-25
 - Log error `_send_logged` menyertakan `[HTTP <status>]` tanpa membuka pesan sensitif di exception.
 - Diagnostik probe memisahkan `auth_http_401`/`auth_http_403` dari `credentials` dan `http_<kode>` dari `provider_error`.
