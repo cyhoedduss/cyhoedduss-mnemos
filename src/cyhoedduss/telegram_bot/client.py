@@ -64,6 +64,9 @@ _EXACT_COMMAND_MAP = {
     "/skill_list": "/skill list",
     "/skill_clear": "/skill clear",
     "/skill_pending": "/skill pending",
+    "/skill_nudge": "/skill nudge status",
+    "/skill_nudge_on": "/skill nudge on",
+    "/skill_nudge_off": "/skill nudge off",
     "/schedule": "/schedule list",
     "/schedule_list": "/schedule list",
     "/schedule_tick": "/schedule tick",
@@ -161,6 +164,9 @@ def translate_telegram_command(text):
 
     if lowered_head == "/storage" and rest:
         return f"/storage {rest}", None
+
+    if lowered_head == "/skill_nudge" and rest:
+        return f"/skill nudge {rest}", None
 
     if lowered_head in _EXACT_COMMAND_MAP:
         mapped = _EXACT_COMMAND_MAP[lowered_head]

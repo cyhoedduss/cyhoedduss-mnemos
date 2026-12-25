@@ -109,6 +109,7 @@ class CursesConversationUI:
         "/skill pending": "Daftar usulan skill tertunda",
         "/skill approve": "Setujui usulan skill",
         "/skill reject": "Tolak usulan skill",
+        "/skill nudge": "Saklar pengingat usulan skill (on/off/status)",
         "/schedule": "Kelola jadwal otomatis ke Telegram",
         "/schedule list": "Daftar jadwal aktif",
         "/schedule add": "Buat jadwal baru",

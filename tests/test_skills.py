@@ -417,3 +417,47 @@ def test_max_total_skills_25_keeps_pending_and_overwrite(tmp_path=None):
     approved = sm.approve(cand.candidate_id)
     assert approved.name == "pola-rajut"
     assert len(sm.list_skills()) == 25
+
+
+def test_skill_pending_dedup_and_telegram_aliases(tmp_path=None):
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as td:
+            return test_skill_pending_dedup_and_telegram_aliases(Path(td))
+
+    from cyhoedduss.telegram_bot.client import _EXACT_COMMAND_MAP, translate_telegram_command
+
+    assert translate_telegram_command("/skill_nudge") == ("/skill nudge status", None)
+    assert translate_telegram_command("/skill_nudge on") == ("/skill nudge on", None)
+    assert translate_telegram_command("/skill_nudge off") == ("/skill nudge off", None)
+    assert translate_telegram_command("/skill_nudge_on") == ("/skill nudge on", None)
+    assert translate_telegram_command("/skill_nudge_off") == ("/skill nudge off", None)
+
+    assert _EXACT_COMMAND_MAP["/skill_nudge"] == "/skill nudge status"
+    assert _EXACT_COMMAND_MAP["/skill_nudge_on"] == "/skill nudge on"
+    assert _EXACT_COMMAND_MAP["/skill_nudge_off"] == "/skill nudge off"
+
+    sm = SkillManager(tmp_path / "skills", include_builtins=True)
+    sm.propose(
+        "resep-kopi-manual",
+        "Menghitung rasio seduh kopi V60 dan AeroPress berdasarkan gram biji.",
+        "1. Hitung rasio air.",
+    )
+    try:
+        sm.propose(
+            "resep-kopi-manual",
+            "Menghitung rasio seduh kopi V60 dan AeroPress.",
+            "1. Hitung air.",
+        )
+        assert False, "Duplikat slug di pending seharusnya ditolak"
+    except ValidationError as exc:
+        assert "sudah ada di antrean" in str(exc)
+
+    try:
+        sm.propose(
+            "rasio-seduh-kopi",
+            "Menghitung rasio seduh kopi V60 dan AeroPress berdasarkan gram biji.",
+            "1. Hitung air.",
+        )
+        assert False, "Usulan mirip di pending seharusnya ditolak"
+    except ValidationError as exc:
+        assert "usulan tertunda" in str(exc)

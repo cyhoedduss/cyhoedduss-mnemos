@@ -2645,6 +2645,7 @@ class NexusApplication:
                     "storage": bool(self.config.get("storage_agent_access")),
                     "active_skill": getattr(self, "_active_skill_name", None),
                     "deep_agent": bool(getattr(self, "_deep_agent_enabled", False)),
+                    "skill_nudge": bool(self._is_skill_nudge_enabled()),
                 },
             }
 
@@ -2716,6 +2717,10 @@ class NexusApplication:
                     elif key == "deep_agent":
                         self._deep_agent_enabled = value
                         self.config.update(agent_deep_mode=value)
+                    elif key == "skill_nudge":
+                        self.config.update(skill_nudge_enabled=value)
+                        if not value:
+                            self._skill_nudge_cooldown = 0
                     else:
                         raise ValueError("Setelan tidak dikenal.")
                 elif action == "get_agent_activity":
@@ -4291,6 +4296,7 @@ class NexusApplication:
             ("/skill create NAMA|DESK|ISI", "Buat skill baru"),
             ("/skill show NOMOR", "Lihat isi detail skill"),
             ("/skill pending", "Lihat usulan skill"),
+            ("/skill nudge on|off|status", "Atur pengingat usulan skill"),
             ("/skill approve NOMOR", "Setujui usulan skill"),
             ("/skill reject NOMOR", "Tolak usulan skill"),
             ("/skill delete NOMOR", "Hapus skill"),

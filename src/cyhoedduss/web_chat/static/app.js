@@ -62,6 +62,7 @@
     const manageActivityBtn = document.getElementById("manage-activity");
     const settingMemory = document.getElementById("setting-memory");
     const settingStorage = document.getElementById("setting-storage");
+    const settingSkillNudge = document.getElementById("setting-skill-nudge");
 
     if (
         !status || !messages || !form || !input ||
@@ -1616,6 +1617,7 @@
             if (settingDeepAgent) settingDeepAgent.checked = Boolean(state.settings.deep_agent);
             if (settingMemory) settingMemory.checked = Boolean(state.settings.smart_memory);
             if (settingStorage) settingStorage.checked = Boolean(state.settings.storage);
+            if (settingSkillNudge) settingSkillNudge.checked = Boolean(state.settings.skill_nudge);
         }
     }
 
@@ -1705,6 +1707,12 @@
     if (settingStorage) {
         settingStorage.addEventListener("change", () => {
             runAction({ action: "toggle_setting", key: "storage", value: settingStorage.checked });
+        });
+    }
+
+    if (settingSkillNudge) {
+        settingSkillNudge.addEventListener("change", () => {
+            runAction({ action: "toggle_setting", key: "skill_nudge", value: settingSkillNudge.checked });
         });
     }
 

@@ -141,6 +141,9 @@ _SIMILARITY_STOPWORDS = frozenset({
     "cek", "periksa", "memeriksa", "ubah", "mengubah", "bahas", "menjadi",
     "the", "and", "for", "with", "from", "when", "use", "using", "into",
     "that", "this", "your", "file", "data",
+    "baru", "lama", "versi", "alur", "langkah", "proses", "cara", "contoh",
+    "hasil", "info", "umum", "khusus", "utama", "penting", "ringkas",
+    "singkat", "lengkap", "detail", "tugas", "kerja",
 })
 
 
@@ -186,7 +189,7 @@ def _find_similar_skill(
             a_inter = len(cand_all & ref_all)
             a_union = len(cand_all | ref_all)
             a_min = min(len(cand_all), len(ref_all))
-            if (a_union and (a_inter / a_union) >= 0.40) or (a_min >= 4 and (a_inter / a_min) >= 0.55):
+            if a_min >= 4 and ((a_union and (a_inter / a_union) >= 0.40) or (a_inter / a_min) >= 0.55):
                 return spec
 
     return None
@@ -433,6 +436,27 @@ class SkillManager:
             raise ValidationError(
                 f"Usulan skill '{slug}' terlalu mirip dengan skill '{similar.name}'. "
                 "Gunakan nama yang sama bila ingin memperbarui, atau buat alur yang benar-benar berbeda."
+            )
+        for pending_cand in self._pending.values():
+            if pending_cand.name == slug:
+                raise ValidationError(
+                    f"Usulan skill '{slug}' sudah ada di antrean '/skill pending'."
+                )
+        pending_specs = tuple(
+            SkillSpec(
+                name=c.name,
+                description=c.description,
+                body=c.body,
+                path=Path(f"<pending:{c.name}>"),
+                builtin=False,
+            )
+            for c in self._pending.values()
+        )
+        similar_pending = _find_similar_skill(slug, desc, pending_specs)
+        if similar_pending is not None:
+            raise ValidationError(
+                f"Usulan skill '{slug}' terlalu mirip dengan usulan tertunda '{similar_pending.name}' "
+                "di '/skill pending'."
             )
         cid = f"skc_{uuid4().hex[:12]}"
         candidate = SkillCandidate(
