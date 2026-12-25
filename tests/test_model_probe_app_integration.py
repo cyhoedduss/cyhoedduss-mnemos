@@ -105,3 +105,45 @@ def test_passive_outcome_ignores_verified_models_and_429(tmp_path):
     app._record_passive_model_outcome("openrouter", "vendor/live-new:free", exc=err_429)
     entry_after = get_probe_entry("openrouter", "vendor/live-new:free", cache_path=pcache)
     assert entry_after["status"] == "promoted"
+
+
+def test_option_a_notifies_on_preferred_and_replaces_failed_default(tmp_path):
+    app, outputs, pcache = _make_stub(
+        tmp_path,
+        "openrouter",
+        discovery_models=[
+            {"id": "openrouter/free"},
+            {"id": "vendor/utama:free"},
+            {"id": "vendor/dead:free"},
+        ],
+    )
+    app.selected_model = "openrouter/free"
+    app.config.get.side_effect = lambda k, d=None: {
+        "default_provider": "openrouter",
+        "default_model": "openrouter/free",
+    }.get(k, d)
+
+    # Healthy default model stays untouched when candidate reaches [utama].
+    for i in range(12):  # 2 tool calls + 10 chat replies
+        app._record_passive_model_outcome(
+            "openrouter",
+            "vendor/utama:free",
+            response=SimpleNamespace(tool_calls=({"id": str(i)},) if i < 2 else (), content="ok"),
+        )
+    assert app.selected_model == "openrouter/free"
+    assert any("naik ke [utama]" in line for line in outputs)
+
+    # When active/default model hits 3 real permanent failures, Option A swaps to [utama].
+    app.selected_model = "vendor/dead:free"
+    app.config.get.side_effect = lambda k, d=None: {
+        "default_provider": "openrouter",
+        "default_model": "vendor/dead:free",
+    }.get(k, d)
+    err_404 = RuntimeError("not found")
+    err_404.status_code = 404
+    for _ in range(3):
+        app._record_passive_model_outcome("openrouter", "vendor/dead:free", exc=err_404)
+
+    assert app.selected_model == "vendor/utama:free"
+    app.config.update.assert_called_with(default_model="vendor/utama:free")
+    assert any("otomatis dialihkan ke vendor/utama:free [utama]" in line for line in outputs)

@@ -92,10 +92,10 @@ def test_passive_usage_promotes_to_promoted_then_preferred_and_demotes_on_3_fail
     # Temporary errors never count, however often they happen.
     for i in range(9):
         assert fail("http_500", now + 31 + i)["status"] == "preferred"
-    # 5 real failures on one day are not enough; a second day is required.
-    for i in range(5):
-        assert fail("http_404", now + 50 + i)["status"] != "failed"
-    e_demoted = fail("http_404", now + 86_400)
+    # 3 consecutive real failures demote immediately (even on the same day).
+    assert fail("http_404", now + 50)["status"] != "failed"
+    assert fail("http_404", now + 51)["status"] != "failed"
+    e_demoted = fail("http_404", now + 52)
     assert e_demoted["status"] == "failed"
 
     preferred2, promoted2 = get_promoted_models("openrouter", cache_path=cache, now=now + 86_500)

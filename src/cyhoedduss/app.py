@@ -5657,7 +5657,7 @@ class NexusApplication:
     def _probe_result_text(status, reason):
         if status in ("failed", "rate_limited"):
             if reason in ("provider_rejected", "http_404", "http_410"):
-                return f"GAGAL ({reason}), disembunyikan setelah 5 kali di 2 hari"
+                return f"GAGAL ({reason}), disembunyikan setelah 3 kali gagal"
             return f"SIBUK/GANGGUAN ({reason}), coba lagi nanti"
         return f"{status.upper()} ({reason})" if reason else status.upper()
 
@@ -5687,13 +5687,16 @@ class NexusApplication:
         if model_name in verified:
             return
         try:
-            from .providers.model_probe import record_usage_outcome
+            from .providers.model_probe import get_probe_entry, record_usage_outcome
 
             cache_path = getattr(self, "_probe_cache_path", None)
+            prev_entry = get_probe_entry(prov, model_name, cache_path=cache_path)
+            prev_status = str((prev_entry or {}).get("status") or "")
+            updated = None
             if exc is not None:
                 is_429 = self._is_rate_limit_error(exc)
                 reason_code = "rate_limited" if is_429 else self._classify_probe_error(exc)
-                record_usage_outcome(
+                updated = record_usage_outcome(
                     prov,
                     model_name,
                     chat_ok=False,
@@ -5701,28 +5704,102 @@ class NexusApplication:
                     reason=reason_code,
                     cache_path=cache_path,
                 )
-                return
-            has_tool_call = bool(getattr(response, "tool_calls", None))
-            if has_tool_call:
-                record_usage_outcome(
-                    prov,
-                    model_name,
-                    chat_ok=False,
-                    tool_ok=True,
-                    cache_path=cache_path,
-                )
             else:
-                content = str(getattr(response, "content", "") or "").strip()
-                if content:
-                    record_usage_outcome(
+                has_tool_call = bool(getattr(response, "tool_calls", None))
+                if has_tool_call:
+                    updated = record_usage_outcome(
                         prov,
                         model_name,
-                        chat_ok=True,
-                        tool_ok=False,
+                        chat_ok=False,
+                        tool_ok=True,
                         cache_path=cache_path,
                     )
+                else:
+                    content = str(getattr(response, "content", "") or "").strip()
+                    if content:
+                        updated = record_usage_outcome(
+                            prov,
+                            model_name,
+                            chat_ok=True,
+                            tool_ok=False,
+                            cache_path=cache_path,
+                        )
+            new_status = str((updated or {}).get("status") or "")
+            if new_status and new_status != prev_status:
+                self._handle_model_status_transition(prov, model_name, prev_status, new_status)
         except Exception:
             return
+
+    def _active_model_is_unhealthy(self, provider_id: str, model_name: str | None) -> bool:
+        if not model_name:
+            return True
+        from .providers.model_probe import get_probe_entry
+
+        entry = get_probe_entry(
+            provider_id,
+            model_name,
+            cache_path=getattr(self, "_probe_cache_path", None),
+        )
+        if isinstance(entry, dict) and entry.get("status") == "failed":
+            return True
+        try:
+            from .providers.model_discovery import get_cached_verified_models
+
+            dcache = getattr(self, "_discovery_cache_path", None)
+            if dcache is not None or getattr(self, "_use_discovery_cache", True):
+                raw_known = get_cached_verified_models(provider_id, cache_path=dcache)
+                if raw_known is not None and model_name not in raw_known:
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _handle_model_status_transition(
+        self,
+        provider_id: str,
+        model_name: str,
+        prev_status: str,
+        new_status: str,
+    ) -> None:
+        """Option A: notify on [utama], auto-replace default_model only if active is failed/retired."""
+        cfg = getattr(self, "config", None)
+        default_prov = cfg.get("default_provider") if cfg is not None else None
+        current_default = cfg.get("default_model") if cfg is not None else None
+        current_active = self.selected_model if self.selected_provider == provider_id else (
+            current_default if default_prov == provider_id else None
+        )
+        if new_status == "preferred" and prev_status != "preferred":
+            if current_active != model_name and self._active_model_is_unhealthy(provider_id, current_active):
+                if self.selected_provider == provider_id:
+                    self.selected_model = model_name
+                if cfg is not None and default_prov == provider_id:
+                    cfg.update(default_model=model_name)
+                self.output(
+                    f"Model {current_active or '-'} tidak aktif/pensiun; "
+                    f"model utama {provider_id} otomatis dialihkan ke {model_name} [utama]."
+                )
+            elif current_active != model_name:
+                self.output(
+                    f"Kandidat {model_name} naik ke [utama]. "
+                    f"Gunakan /model select {model_name} untuk menjadikannya model aktif."
+                )
+        elif new_status == "failed" and prev_status != "failed":
+            if current_active == model_name:
+                preferred, _ = self._promoted_candidate_models_for(provider_id)
+                replacement = next((m for m in preferred if m != model_name), None)
+                if replacement:
+                    if self.selected_provider == provider_id:
+                        self.selected_model = replacement
+                    if cfg is not None and default_prov == provider_id:
+                        cfg.update(default_model=replacement)
+                    self.output(
+                        f"Model {model_name} berstatus [gagal]; "
+                        f"model utama {provider_id} otomatis dialihkan ke {replacement} [utama]."
+                    )
+                else:
+                    self.output(
+                        f"Model {model_name} berstatus [gagal] dan disembunyikan (buka menu F untuk coba ulang)."
+                    )
 
     @staticmethod
     def _is_rate_limit_error(exc: Exception) -> bool:
@@ -5970,13 +6047,6 @@ class NexusApplication:
             self.output(f"[{idx}/{total}] Mengecek {cand}...")
             available, diag = self._probe_model_availability(provider_id, cand)
             diag_str = str(diag or "")
-            is_long_429 = False
-            if diag_str.startswith("rate_limited (retry "):
-                try:
-                    sec_part = diag_str.split("retry ", 1)[1].split("s", 1)[0]
-                    is_long_429 = int(sec_part) >= 3600
-                except ValueError:
-                    is_long_429 = False
             is_busy = diag_str not in ("provider_rejected", "http_404", "http_410")
             if available:
                 record_probe_result(
@@ -6022,7 +6092,7 @@ class NexusApplication:
         self._pause_menu_result()
         return visible_after, set(visible_after), menu_after
 
-    def _fallback_models_for(self, provider_id, active_model, *, limit=3):
+    def _fallback_models_for(self, provider_id, active_model, *, limit=5):
         base = self._CURATED_FALLBACK_MODELS.get(provider_id)
         if base is not None:
             base = self._apply_discovery_cache(provider_id, base)

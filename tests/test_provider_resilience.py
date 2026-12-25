@@ -94,6 +94,7 @@ def test_send_with_resilience_does_not_retry_auth_error():
 
 def test_fallback_models_cover_all_multi_model_providers():
     app, _logs = _make_stub_app()
+    app._use_discovery_cache = False
     assert app._fallback_models_for("gemini", "gemini-4-hydrogen") == (
         "gemini-3.5-flash-lite",
         "gemini-3-flash-preview",
@@ -105,7 +106,7 @@ def test_fallback_models_cover_all_multi_model_providers():
         "@cf/google/gemma-4-26b-a4b-it",
     )
     assert "openrouter/free" not in app._fallback_models_for("openrouter", "openrouter/free")
-    assert len(app._fallback_models_for("aihorde", "koboldcpp/Qwen3-14B")) == 3
+    assert len(app._fallback_models_for("aihorde", "koboldcpp/Qwen3-14B")) == 5
     assert app._fallback_models_for("powerbrain", "gpt-5") == ()
     assert app._fallback_models_for("deepseek_web", "deepseek-web") == ()
 
