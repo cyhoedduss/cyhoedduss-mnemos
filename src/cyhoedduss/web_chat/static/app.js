@@ -725,7 +725,7 @@
         messages.style.paddingBottom = "";
         if (!lastUserEl || !messages.contains(lastUserEl)) {
             turnSpacer.style.height = "0px";
-            return;
+            return 0;
         }
         ensureTurnSpacerAtEnd();
         const viewH = messages.clientHeight;
@@ -734,9 +734,10 @@
         const usedH = Math.max(lastUserEl.offsetHeight, spacerTop - userTop) + 24;
         const needed = Math.max(0, Math.floor(viewH - usedH));
         const prev = parseInt(turnSpacer.style.height || "0", 10) || 0;
-        if (Math.abs(needed - prev) >= 8) {
+        if (Math.abs(needed - prev) >= 8 || (needed === 0 && prev !== 0)) {
             turnSpacer.style.height = `${needed}px`;
         }
+        return needed;
     }
     syncTurnSpace = () => updateTurnBottomSpace();
 
@@ -983,7 +984,7 @@
         const blocks = container.querySelectorAll(":scope > p, :scope > h1, :scope > h2, :scope > h3, :scope > ul > li, :scope > ol > li, :scope > .code-block");
         blocks.forEach((el, idx) => {
             el.classList.add("cascade-line");
-            const delayMs = Math.min(idx * 105, 2100);
+            const delayMs = Math.min(idx * 60, 1200);
             el.style.animationDelay = `${delayMs}ms`;
         });
     }
@@ -1016,7 +1017,7 @@
             card.appendChild(actions);
         }
         updateThinking();
-        window.requestAnimationFrame(() => updateTurnBottomSpace(card));
+        updateTurnBottomSpace(card);
 
     }
 
@@ -1072,7 +1073,7 @@
         const tick = (now = performance.now()) => {
             if (activeStream !== stream) return;
             stream.rafId = null;
-            if (stream.lastTickAt && now - stream.lastTickAt < 105) {
+            if (stream.lastTickAt && now - stream.lastTickAt < 60) {
                 stream.rafId = window.requestAnimationFrame(tick);
                 return;
             }
@@ -1099,7 +1100,14 @@
                     appendLiveMarkdownLine(stream.body, lineText);
                 }
                 stream.flushedLiveLines = true;
-                scrollToBottom(false);
+                if (activePinTimer) {
+                    window.clearTimeout(activePinTimer);
+                    activePinTimer = null;
+                }
+                updateTurnBottomSpace(stream.card);
+                if (scrollBottomButton) {
+                    scrollBottomButton.hidden = isNearBottom();
+                }
 
             }
             if (target.indexOf("\n", stream.shownLen) !== -1) {
