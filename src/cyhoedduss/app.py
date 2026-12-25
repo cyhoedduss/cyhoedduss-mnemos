@@ -6520,9 +6520,13 @@ class NexusApplication:
             if not cands:
                 self.output("Tidak ada usulan skill yang tertunda.")
                 return
+            existing_custom = {
+                s.name for s in self.skill_manager.list_skills() if not s.builtin
+            }
             self.output("Usulan Skill Tertunda:")
             for idx, c in enumerate(cands, 1):
-                self.output(f"[{idx}] {c.name} — {c.description}")
+                label = "TIMPA" if c.name in existing_custom else "BARU"
+                self.output(f"[{idx}] [{label}] {c.name} — {c.description}")
             self.output("Gunakan '/skill approve NOMOR' atau '/skill reject NOMOR'.")
             return
 
