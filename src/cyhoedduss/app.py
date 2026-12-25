@@ -4347,8 +4347,11 @@ class NexusApplication:
     def _run_help_selection(self, entries, title=None):
         import shutil
 
+        first_render = True
         while self.running:
-            self._clear_screen()
+            if first_render:
+                self.output("")
+                first_render = False
             if title is None:
                 self._help()
             else:
