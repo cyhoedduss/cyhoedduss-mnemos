@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.3] - 2026-12-25
+- Discovery: saring kandidat OpenRouter berbayar atau tanpa tool.
+- Aturan gagal: 5 kegagalan nyata di 2 hari; error sementara diabaikan.
+- Menu model: lencana baru, konfirmasi jatah probe, tampilkan model gagal.
+- Installer: berhenti jika versi tidak bisa diambil, dan cek dependensi.
+
 ## [3.1.2] - 2026-12-24
 
 ### Fixed & Changed
