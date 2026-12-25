@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v3.3.0}"
+REF_TAG="${CYHOEDDUSS_REF:-v3.3.1}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v3.3.0 Installer"
+echo "  CYHOEDDUSS-MNEMOS v3.3.1 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -56,9 +56,18 @@ LAUNCHER
 fi
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v3.3.0 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v3.3.1 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Jalankan : cyhoedduss"
 echo "Setup    : cyhoedduss setup"
 echo "Opsional : termux-setup-storage (untuk akses /sdcard/Download/cyhoedduss-storage)"
 echo "Jadwal   : cyhoedduss --install-scheduler (opsional, butuh termux-api)"
+echo "Web UI   : Pasang WebView Kiosk (opsional, uk.nktnet.webviewkiosk) untuk tampilan fullscreen otomatis."
+echo ""
+echo "Atur fullscreen WebView Kiosk:"
+echo "Masuk ke:"
+echo "Settings → Appearance"
+echo "  * Address Bar Mode = Hidden"
+echo "  * Immersive Mode = Always On"
+echo "  * Floating Toolbar Mode = Hidden"
+echo "  * Show Loading Progress Bar = Off"

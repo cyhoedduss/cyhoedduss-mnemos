@@ -48,6 +48,87 @@ CYAN = "\033[38;2;215;135;0m"
 RESET = "\033[0m"
 
 
+_DEFAULT_WEBVIEW_KIOSK_PKG = "uk.nktnet.webviewkiosk"
+_AM_FAILURE_MARKERS = (
+    "error:",
+    "exception",
+    "activity not started",
+    "does not exist",
+    "unable to resolve",
+)
+
+
+def _open_web_ui_url(url: str) -> bool:
+    """Buka URL Web UI lokal via WebView Kiosk bila terpasang, lalu fallback default."""
+    import os
+    import shutil
+
+    if shutil.which("am"):
+        kiosk_pkg = os.environ.get(
+            "CYHOEDDUSS_WEB_BROWSER_PKG", _DEFAULT_WEBVIEW_KIOSK_PKG
+        ).strip()
+        if kiosk_pkg:
+            try:
+                proc = subprocess.run(
+                    [
+                        "am",
+                        "start",
+                        "-a",
+                        "android.intent.action.VIEW",
+                        "-p",
+                        kiosk_pkg,
+                        "-d",
+                        url,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                out = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+                if proc.returncode == 0 and not any(
+                    marker in out for marker in _AM_FAILURE_MARKERS
+                ):
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                pass
+        try:
+            proc = subprocess.run(
+                [
+                    "am",
+                    "start",
+                    "--user",
+                    "0",
+                    "-a",
+                    "android.intent.action.VIEW",
+                    "-d",
+                    url,
+                    "--es",
+                    "com.android.browser.application_id",
+                    "com.cyhoedduss.mnemos",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    try:
+        subprocess.Popen(
+            ["termux-open-url", url],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True
+    except OSError:
+        return False
+
+
 class NexusApplication:
     """Small provider-testing shell; not the final NEXUS interface."""
 
@@ -2977,47 +3058,12 @@ class NexusApplication:
             url = server.start()
             previous_output("Web Chat lokal sedang berjalan.")
 
-            import shutil
-
-            opened = False
-            if shutil.which("am"):
-                try:
-                    proc = subprocess.run(
-                        [
-                            "am",
-                            "start",
-                            "--user",
-                            "0",
-                            "-a",
-                            "android.intent.action.VIEW",
-                            "-d",
-                            url,
-                            "--es",
-                            "com.android.browser.application_id",
-                            "com.cyhoedduss.mnemos",
-                        ],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=5,
-                        check=False,
-                    )
-                    opened = proc.returncode == 0
-                except (OSError, subprocess.SubprocessError):
-                    opened = False
-            if not opened:
-                try:
-                    subprocess.Popen(
-                        ["termux-open-url", url],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        start_new_session=True,
-                    )
-                except OSError:
-                    previous_output(
-                        "Browser tidak dapat dibuka otomatis. "
-                        "Buka alamat berikut secara manual:"
-                    )
-                    previous_output(url)
+            if not _open_web_ui_url(url):
+                previous_output(
+                    "Browser tidak dapat dibuka otomatis. "
+                    "Buka alamat berikut secara manual:"
+                )
+                previous_output(url)
 
             try:
                 while self.running and not session.exit_requested:

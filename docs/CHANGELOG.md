@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.3.1] - 2026-12-26
+
+### Diperbaiki
+- **Web UI Setelan (`index.html`, `style.css`):** memisahkan baris `Nudge Skill` dari `Akses Storage`, mengganti *spacer* inline dengan class CSS yang patuh `Content-Security-Policy: style-src 'self'`, dan menyeragamkan lebar tombol kanan (`60px`) agar kelima *toggle* sejajar lurus vertikal.
+
+### Ditambahkan
+- **WebView Kiosk auto-detect (`app.py`, `tests/test_web_browser_open.py`):** `_open_web_ui_url()` memprioritaskan `uk.nktnet.webviewkiosk` (dapat di-*override* atau dinonaktifkan lewat `CYHOEDDUSS_WEB_BROWSER_PKG`) dengan validasi *stdout/stderr* `am start`, lalu otomatis *fallback* ke browser default Android (Chrome) dan `termux-open-url`.
+- **Panduan instalasi (`installer.sh`):** menambahkan rekomendasi pemasangan WebView Kiosk beserta panduan 4 setelan *fullscreen* (`Settings → Appearance`).
+
 ## [3.3.0] - 2026-12-26
 - Merombak `BUILTIN_SKILLS` menjadi **12 skill default** berbasis riset standar `agentskills.io`/Anthropic & 25 tool asli MNEMOS (`riset-web-terverifikasi`, `cari-konteks-lama`, `otomasi-skrip-python`, `debug-dan-audit-kode`, `edit-bedah-file`, `olah-dokumen-storage`, `rapikan-struktur-storage`, `verifikasi-sebelum-selesai`, `klarifikasi-sebelum-eksekusi`, `rencana-eksekusi-bertahap`, `bandingkan-opsi-paralel`, `diagnosa-sistem-lokal`).
 - Menambah saklar **`/skill nudge [on|off|status]`** (`skill_nudge_enabled` di `config.json`), terdaftar di `/help`, autocomplete Plain/Hermes UI, saklar **Nudge Skill** di Settings Web UI, dan alias cepat Telegram (`/skill_nudge`, `/skill_nudge_on`, `/skill_nudge_off`, termasuk dukungan argumen spasi `/skill_nudge on|off`).
