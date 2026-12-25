@@ -88,8 +88,12 @@ class CoreEngine:
             return await self._send(provider_id, request, on_chunk)
         except Exception as exc:
             model = getattr(request, "model", None)
+            status = getattr(exc, "status_code", None)
+            msg = f"{model}: {exc}"
+            if isinstance(status, int) and not isinstance(status, bool) and f"HTTP {status}" not in msg:
+                msg = f"{msg} [HTTP {status}]"
             error_log.capture_error(
-                exc, f"provider.{provider_id or 'default'}", f"{model}: {exc}")
+                exc, f"provider.{provider_id or 'default'}", msg)
             raise
 
     async def _send(

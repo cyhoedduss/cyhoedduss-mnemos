@@ -41,13 +41,18 @@ fi
 "$VENV_DIR/bin/pip" install --retries 5 --timeout 60 -e "$INSTALL_DIR"
 "$VENV_DIR/bin/python" -c "import httpx, cryptography, prompt_toolkit, cyhoedduss.app, cyhoedduss.hermes_terminal_ui, cyhoedduss.providers.model_discovery, cyhoedduss.providers.model_probe"
 
-echo "[4/4] Memasang launcher ke $PREFIX_BIN/cyhoedduss..."
-mkdir -p "$PREFIX_BIN"
-cat << LAUNCHER > "$PREFIX_BIN/cyhoedduss"
+DEFAULT_PREFIX="/data/data/com.termux/files/usr"
+if [ -n "${CYHOEDDUSS_DIR:-}" ] && [ "$INSTALL_DIR" != "$HOME/MNEMOS" ] && [ "${PREFIX:-$DEFAULT_PREFIX}" = "$DEFAULT_PREFIX" ] && [ "${CYHOEDDUSS_WRITE_LAUNCHER:-0}" != "1" ]; then
+    echo "[4/4] Melewati launcher $PREFIX_BIN/cyhoedduss (CYHOEDDUSS_DIR terisolasi; set PREFIX atau CYHOEDDUSS_WRITE_LAUNCHER=1 untuk menulis)."
+else
+    echo "[4/4] Memasang launcher ke $PREFIX_BIN/cyhoedduss..."
+    mkdir -p "$PREFIX_BIN"
+    cat << LAUNCHER > "$PREFIX_BIN/cyhoedduss"
 #!/usr/bin/env bash
 exec "$VENV_DIR/bin/cyhoedduss" "\$@"
 LAUNCHER
-chmod 755 "$PREFIX_BIN/cyhoedduss"
+    chmod 755 "$PREFIX_BIN/cyhoedduss"
+fi
 
 echo ""
 echo "Instalasi CYHOEDDUSS-MNEMOS v3.1.5 selesai!"

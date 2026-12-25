@@ -361,8 +361,28 @@ async def fetch_provider_models(
 
             if prov == "gemini" and payload.get("nextPageToken"):
                 page_url = f"{url}&pageToken={quote(str(payload['nextPageToken']), safe='')}"
-            elif prov == "cloudflare" and len(items) >= 100:
-                page_url = f"{url}&page={page + 1}"
+            elif prov == "cloudflare" and items:
+                info = payload.get("result_info")
+                has_more = False
+                if isinstance(info, Mapping):
+                    total = info.get("total_count")
+                    cur_page = info.get("page")
+                    per_page = info.get("per_page")
+                    if (
+                        isinstance(total, int)
+                        and isinstance(cur_page, int)
+                        and isinstance(per_page, int)
+                        and per_page > 0
+                    ):
+                        has_more = cur_page * per_page < total
+                    elif isinstance(per_page, int) and per_page > 0:
+                        has_more = len(items) >= per_page
+                else:
+                    has_more = len(items) >= 100
+                if has_more:
+                    page_url = f"{url}&page={page + 1}"
+                else:
+                    return collected
             else:
                 return collected
     # Katalog terpotong tidak boleh dipakai untuk menentukan model pensiun.

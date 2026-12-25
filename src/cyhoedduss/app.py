@@ -1752,7 +1752,7 @@ class NexusApplication:
             if exc.status_code == 404:
                 return False, "provider_rejected"
             if exc.status_code in (401, 403):
-                return False, "credentials"
+                return False, f"auth_http_{exc.status_code}"
             if exc.status_code == 429:
                 retry_after = getattr(exc, "retry_after", None)
                 parts = []
@@ -1778,7 +1778,7 @@ class NexusApplication:
                 return False, "busy_503"
             if 500 <= exc.status_code <= 599:
                 return False, "server_error"
-            return False, "provider_error"
+            return False, f"http_{exc.status_code}"
         except asyncio.TimeoutError:
             return False, "network_or_timeout"
         except ProviderError:
