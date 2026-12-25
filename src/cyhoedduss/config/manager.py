@@ -22,6 +22,7 @@ DEFAULTS = {
     "agent_deep_mode": False,
     "smart_memory_providers": [],
     "storage_agent_access": False,
+    "skill_nudge_enabled": True,
     "web_search_engine": "auto",
 }
 
@@ -210,6 +211,9 @@ class ConfigManager:
 
         if not isinstance(result["storage_agent_access"], bool):
             raise ConfigError("Invalid storage_agent_access setting.")
+
+        if not isinstance(result["skill_nudge_enabled"], bool):
+            raise ConfigError("Invalid skill_nudge_enabled setting.")
 
         return result
 

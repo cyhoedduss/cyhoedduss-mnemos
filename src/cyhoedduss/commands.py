@@ -41,6 +41,7 @@ class CommandProcessor:
             "approve": 1,
             "reject": 1,
             "create": 1,
+            "nudge": 0,
         },
         "status": None,
         "logs": {"": 0, "clear": 0},
@@ -293,6 +294,12 @@ class CommandProcessor:
                 if len(parsed) != 2:
                     raise ValidationError(f"Gunakan /skill {sub} NOMOR_ATAU_NAMA.")
                 return Command(name, (sub, parsed[1]))
+            if sub == "nudge":
+                if len(parsed) == 1:
+                    return Command(name, ("nudge", "status"))
+                if len(parsed) == 2 and parsed[1].lower() in ("on", "off", "status"):
+                    return Command(name, ("nudge", parsed[1].lower()))
+                raise ValidationError("Gunakan /skill nudge [on|off|status].")
             if sub == "create":
                 if len(parsed) < 2:
                     raise ValidationError("Gunakan /skill create NAMA|DESKRIPSI|ISI.")

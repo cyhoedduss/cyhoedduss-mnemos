@@ -139,21 +139,30 @@ def test_builtin_skills_present_and_readonly(tmp_path=None):
 
     sm = SkillManager(tmp_path / "skills", include_builtins=True)
     names = [s.name for s in sm.list_skills()]
-    for expected in (
+    expected_builtins = (
         "riset-web-terverifikasi",
-        "tinjau-kode-dan-bug",
-        "ringkas-dokumen-storage",
-        "susun-rencana-harian",
-        "buat-draf-pesan-profesional",
-    ):
+        "cari-konteks-lama",
+        "otomasi-skrip-python",
+        "debug-dan-audit-kode",
+        "edit-bedah-file",
+        "olah-dokumen-storage",
+        "rapikan-struktur-storage",
+        "verifikasi-sebelum-selesai",
+        "klarifikasi-sebelum-eksekusi",
+        "rencana-eksekusi-bertahap",
+        "bandingkan-opsi-paralel",
+        "diagnosa-sistem-lokal",
+    )
+    assert len(expected_builtins) == 12
+    for expected in expected_builtins:
         assert expected in names
         spec = sm.get(expected)
         assert spec.builtin is True
 
     for fn in (
         lambda: sm.create("riset-web-terverifikasi", "ubah", "ubah", overwrite=True),
-        lambda: sm.propose("tinjau-kode-dan-bug", "ubah", "ubah"),
-        lambda: sm.delete("susun-rencana-harian"),
+        lambda: sm.propose("debug-dan-audit-kode", "ubah", "ubah"),
+        lambda: sm.delete("rencana-eksekusi-bertahap"),
     ):
         try:
             fn()
@@ -266,3 +275,145 @@ def test_skill_pending_labels_baru_and_timpa(tmp_path=None):
     app.handle_line("/skill pending")
     assert any("[BARU] alur-baru" in line for line in output)
     assert any("[TIMPA] alur-lama" in line for line in output)
+
+
+def test_skill_nudge_toggle_on_off(tmp_path=None):
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as td:
+            return test_skill_nudge_toggle_on_off(Path(td))
+
+    from cyhoedduss.commands import CommandProcessor
+
+    cp = CommandProcessor()
+    assert cp.parse("/skill nudge").args == ("nudge", "status")
+    assert cp.parse("/skill nudge off").args == ("nudge", "off")
+    assert cp.parse("/skill nudge on").args == ("nudge", "on")
+
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    engine = CoreEngine(vault_session_manager=vault)
+    app = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=lambda _t: None,
+        engine=engine,
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        database=SQLiteDatabase(tmp_path / "nexus.db"),
+        color=False,
+    )
+    assert app._is_skill_nudge_enabled() is True
+
+    app._turn_tool_log = [
+        {"tool": "web_search"}, {"tool": "read_url"},
+        {"tool": "read_storage_file"}, {"tool": "web_search"}, {"tool": "read_url"},
+    ]
+    app._handle_skill_command(("nudge", "off"))
+    assert app._is_skill_nudge_enabled() is False
+    assert app._evaluate_skill_nudge("Selesai.", ran_agent=True) is None
+
+    app._handle_skill_command(("nudge", "on"))
+    assert app._is_skill_nudge_enabled() is True
+    nudge = app._evaluate_skill_nudge("Selesai.", ran_agent=True)
+    assert nudge is not None and "💡" in nudge
+
+
+def test_skill_propose_rejects_similar_to_builtin_and_custom(tmp_path=None):
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as td:
+            return test_skill_propose_rejects_similar_to_builtin_and_custom(Path(td))
+
+    sm = SkillManager(tmp_path / "skills", include_builtins=True)
+
+    for bad_name, bad_desc in (
+        ("riset-web", "Cari berita terbaru dan cek sumber utama di web."),
+        ("audit-kode-python", "Review kode dan temukan bug serta edge case keamanan."),
+        ("rapikan-folder-storage", "Merapikan, memindahkan, dan menghapus file di cyhoedduss-storage."),
+    ):
+        try:
+            sm.propose(bad_name, bad_desc, "1. Langkah contoh.")
+            assert False, f"Seharusnya ditolak karena mirip bawaan: {bad_name}"
+        except ValidationError as exc:
+            assert "terlalu mirip" in str(exc)
+
+    cand = sm.propose(
+        "konversi-resep-kopi",
+        "Menghitung rasio seduh kopi manual V60, AeroPress, dan French Press berdasarkan berat biji.",
+        "1. Tanya metode seduh dan gram biji kopi.\n2. Hitung rasio air dan suhu.\n3. Sajikan jadwal tuang ringkas.",
+    )
+    assert cand.name == "konversi-resep-kopi"
+    sm.approve(cand.candidate_id)
+
+    upd = sm.propose(
+        "konversi-resep-kopi",
+        "Menghitung rasio seduh kopi manual dan jadwal tuang berdasarkan metode.",
+        "1. Hitung rasio air dan gram kopi.\n2. Tampilkan suhu dan waktu seduh.",
+    )
+    assert upd.name == "konversi-resep-kopi"
+
+    try:
+        sm.propose(
+            "rasio-seduh-kopi",
+            "Menghitung rasio seduh kopi manual V60 dan AeroPress berdasarkan berat biji.",
+            "1. Hitung air.",
+        )
+        assert False, "Seharusnya ditolak karena mirip skill custom"
+    except ValidationError as exc:
+        assert "terlalu mirip" in str(exc)
+
+
+def test_max_total_skills_25_keeps_pending_and_overwrite(tmp_path=None):
+    if tmp_path is None:
+        with tempfile.TemporaryDirectory() as td:
+            return test_max_total_skills_25_keeps_pending_and_overwrite(Path(td))
+
+    from cyhoedduss.skills import MAX_TOTAL_SKILLS
+
+    assert MAX_TOTAL_SKILLS == 25
+    sm = SkillManager(tmp_path / "skills", include_builtins=True)
+    assert len(sm.list_skills()) == 12
+
+    topics = (
+        ("resep-kopi", "Rasio seduh manual V60 dan AeroPress berdasarkan gram biji."),
+        ("jadwal-tanam", "Kalender penyiraman dan pemupukan hidroponik selada rumahan."),
+        ("kalkulator-akuarium", "Menghitung volume tangki ikan hias dan dosis penjernih air."),
+        ("panduan-gitar", "Progresi akor dan pola genjrengan akustik pemula."),
+        ("servis-sepeda", "Checklist perawatan rantai, rem, dan tekanan ban sepeda lipat."),
+        ("manajemen-pantry", "Rotasi tanggal kedaluwarsa bahan dapur kering dan bumbu."),
+        ("ekspor-subtitle", "Membersihkan timestamp dan format file SRT terjemahan video."),
+        ("catatan-olahraga", "Pola repetisi beban tubuh dan istirahat mingguan."),
+        ("inventaris-buku", "Mengelompokkan koleksi novel berdasarkan penulis dan rak."),
+        ("rangkai-origami", "Urutan lipatan kertas origami bangau dan kotak mini."),
+        ("arsip-foto", "Penamaan kronologis album liburan berdasarkan bulan dan kota."),
+        ("pantau-baterai", "Mencatat siklus pengisian daya laptop dan tips awet baterai."),
+        ("glosarium-musik", "Istilah tempo, dinamika, dan tangga nada klasik."),
+    )
+    for slug, desc in topics:
+        sm.create(slug, desc, "1. Ikuti langkah.")
+    assert len(sm.list_skills()) == 25
+
+    try:
+        sm.create("pola-rajut", "Menghitung tusukan benang rajut syal musim dingin.", "1. Hitung rantai.")
+        assert False, "Seharusnya ditolak karena sudah 25/25"
+    except ValidationError as exc:
+        assert "25/25" in str(exc)
+
+    updated = sm.create("resep-kopi", "Rasio seduh manual V60 versi baru.", "1. Timbang biji.", overwrite=True)
+    assert updated.description == "Rasio seduh manual V60 versi baru."
+
+    cand = sm.propose(
+        "pola-rajut",
+        "Menghitung tusukan benang rajut syal dan kupluk wol.",
+        "1. Hitung rantai awal.",
+    )
+    assert len(sm.pending()) == 1
+
+    try:
+        sm.approve(cand.candidate_id)
+        assert False, "Approve [BARU] seharusnya ditolak saat 25/25"
+    except ValidationError as exc:
+        assert "25/25" in str(exc)
+
+    sm.delete("glosarium-musik")
+    approved = sm.approve(cand.candidate_id)
+    assert approved.name == "pola-rajut"
+    assert len(sm.list_skills()) == 25

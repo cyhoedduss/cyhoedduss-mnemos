@@ -5363,8 +5363,20 @@ class NexusApplication:
     _SKILL_NUDGE_MIN_DISTINCT_TOOLS = 3
     _SKILL_NUDGE_MAX_PER_SESSION = 2
 
+    def _is_skill_nudge_enabled(self) -> bool:
+        cfg = getattr(self, "config", None)
+        if cfg is None:
+            return True
+        try:
+            val = cfg.get("skill_nudge_enabled")
+        except Exception:
+            return True
+        return True if val is None else bool(val)
+
     def _evaluate_skill_nudge(self, response_content, *, ran_agent: bool = True) -> str | None:
         if not ran_agent:
+            return None
+        if not self._is_skill_nudge_enabled():
             return None
         turn_log = getattr(self, "_turn_tool_log", None) or []
         tools = [str(item.get("tool") or "").strip() for item in turn_log if isinstance(item, dict)]
@@ -6502,7 +6514,8 @@ class NexusApplication:
             if not skills:
                 self.output("Belum ada skill tersimpan. Gunakan '/skill create NAMA|DESKRIPSI|ISI'.")
                 return
-            self.output("Daftar Skill:")
+            from .skills import MAX_TOTAL_SKILLS
+            self.output(f"Daftar Skill ({len(skills)}/{MAX_TOTAL_SKILLS}):")
             for idx, s in enumerate(skills, 1):
                 mark = " (aktif)" if s.name == self._active_skill_name else ""
                 tag = " [bawaan]" if getattr(s, "builtin", False) else ""
@@ -6512,6 +6525,20 @@ class NexusApplication:
         if sub == "clear":
             self._active_skill_name = None
             self.output("Skill aktif dilepas.")
+            return
+
+        if sub == "nudge":
+            mode = (args[1] if len(args) > 1 else "status").lower()
+            if mode == "status":
+                state = "AKTIF" if self._is_skill_nudge_enabled() else "NONAKTIF"
+                self.output(f"Nudge skill: {state}. Gunakan '/skill nudge on' atau '/skill nudge off'.")
+                return
+            enabled = mode == "on"
+            self.config.update(skill_nudge_enabled=enabled)
+            if not enabled:
+                self._skill_nudge_cooldown = 0
+            state = "AKTIF" if enabled else "NONAKTIF"
+            self.output(f"Nudge skill diubah menjadi: {state}.")
             return
 
         if sub == "pending":
@@ -6527,6 +6554,13 @@ class NexusApplication:
             for idx, c in enumerate(cands, 1):
                 label = "TIMPA" if c.name in existing_custom else "BARU"
                 self.output(f"[{idx}] [{label}] {c.name} — {c.description}")
+            from .skills import MAX_TOTAL_SKILLS
+            total_now = len(self.skill_manager.list_skills())
+            if total_now >= MAX_TOTAL_SKILLS:
+                self.output(
+                    f"Catatan: Slot skill penuh ({total_now}/{MAX_TOTAL_SKILLS}). "
+                    "Hapus skill custom dengan '/skill delete NAMA' sebelum menyetujui [BARU]."
+                )
             self.output("Gunakan '/skill approve NOMOR' atau '/skill reject NOMOR'.")
             return
 
