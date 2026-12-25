@@ -59,6 +59,8 @@ _PROVIDER_EXCLUDED_TOKENS: dict[str, tuple[str, ...]] = {
         "tuning",
         "native-audio",
         "nano-banana",
+        # Verifikasi cache 25 Des 2026: gemini-live & genie tanpa generateContent (methods: None);
+        # antigravity & deep-research mendukung generateContent tapi dikecualikan sebagai model khusus.
         "antigravity",
         "deep-research",
         "gemini-live",

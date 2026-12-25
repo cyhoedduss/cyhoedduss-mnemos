@@ -1859,7 +1859,7 @@ class NexusApplication:
                 if self._failed_candidates(provider_id):
                     verb = "Sembunyikan" if getattr(self, "_show_failed", False) else "Tampilkan"
                     self.output(f"F. {verb} yang gagal")
-                self.output("D. Pindai katalog model (uji API opsional)")
+                self.output("D. Pindai katalog model (uji chat opsional)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
                 choice = self.input_fn("Model > ").strip()
@@ -1995,7 +1995,7 @@ class NexusApplication:
                 if self._failed_candidates(provider_id):
                     verb = "Sembunyikan" if getattr(self, "_show_failed", False) else "Tampilkan"
                     self.output(f"F. {verb} yang gagal")
-                self.output("D. Pindai katalog model (uji API opsional)")
+                self.output("D. Pindai katalog model (uji chat opsional)")
                 self.output("R. Refresh ketersediaan model")
                 self.output("0. Kembali")
                 choice = self.input_fn("Model > ").strip()

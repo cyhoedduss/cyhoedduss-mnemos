@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.6] - 2026-12-25
+- Log error `_send_logged` menyertakan `[HTTP <status>]` tanpa membuka pesan sensitif di exception.
+- Diagnostik probe memisahkan `auth_http_401`/`auth_http_403` dari `credentials` dan `http_<kode>` dari `provider_error`.
+- Pagination Cloudflare memakai metadata `result_info` bila tersedia (dengan fallback `len(items) >= 100`).
+- `installer.sh` melewati penimpaan launcher aktif saat `CYHOEDDUSS_DIR` terisolasi dan `PREFIX` tidak di-override.
+- Label menu `D` diperjelas menjadi `(uji chat opsional)` dan alasan pengecualian model Gemini didokumentasikan dari cache.
+
 ## [3.1.5] - 2026-12-25
 - Status HTTP provider disimpan, sehingga 404 saat pemakaian ikut dihitung.
 - Cache discovery dan probe dikunci antarproses.
