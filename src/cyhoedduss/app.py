@@ -195,6 +195,7 @@ class NexusApplication:
         self.skill_manager = SkillManager(self.config.path.parent / "skills", include_builtins=True)
         self._active_skill_name = None
         self._skill_nudge_cooldown = 0
+        self._skill_nudge_count = 0
         self._pending_python_exec = None
         self._deep_agent_enabled = bool(self.config.get("agent_deep_mode"))
         self._agent_activity_log = []
@@ -5358,7 +5359,9 @@ class NexusApplication:
         self.output(f"⚙ Menjalankan tool: {name}")
 
     _SKILL_NUDGE_MIN_TOOL_CALLS = 5
-    _SKILL_NUDGE_COOLDOWN_TURNS = 1
+    _SKILL_NUDGE_COOLDOWN_TURNS = 10
+    _SKILL_NUDGE_MIN_DISTINCT_TOOLS = 3
+    _SKILL_NUDGE_MAX_PER_SESSION = 2
 
     def _evaluate_skill_nudge(self, response_content, *, ran_agent: bool = True) -> str | None:
         if not ran_agent:
@@ -5366,7 +5369,7 @@ class NexusApplication:
         turn_log = getattr(self, "_turn_tool_log", None) or []
         tools = [str(item.get("tool") or "").strip() for item in turn_log if isinstance(item, dict)]
         if "skill_propose" in tools:
-            self._skill_nudge_cooldown = 0
+            self._skill_nudge_cooldown = self._SKILL_NUDGE_COOLDOWN_TURNS
             return None
         cooldown = int(getattr(self, "_skill_nudge_cooldown", 0) or 0)
         if cooldown > 0:
@@ -5379,6 +5382,12 @@ class NexusApplication:
         effective_calls = [t for t in tools if t and t != "muat_tool"]
         if len(effective_calls) < self._SKILL_NUDGE_MIN_TOOL_CALLS:
             return None
+        if len(set(effective_calls)) < self._SKILL_NUDGE_MIN_DISTINCT_TOOLS:
+            return None
+        count = int(getattr(self, "_skill_nudge_count", 0) or 0)
+        if count >= self._SKILL_NUDGE_MAX_PER_SESSION:
+            return None
+        self._skill_nudge_count = count + 1
         self._skill_nudge_cooldown = self._SKILL_NUDGE_COOLDOWN_TURNS
         return (
             f"💡 Alur ini memakai {len(effective_calls)} langkah tool. "

@@ -180,37 +180,39 @@ def test_skill_nudge_0_token_rules(tmp_path=None):
         color=False,
     )
 
-    # 1. Kurang dari 5 langkah tool efektif -> tidak memicu nudge
-    app._turn_tool_log = [
-        {"tool": "web_search"},
-        {"tool": "web_fetch"},
-        {"tool": "web_fetch"},
-        {"tool": "storage_write"},
-        {"tool": "muat_tool"},  # overhead kategori tidak dihitung
-    ]
-    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None
+    ev = app._evaluate_skill_nudge
+    ragam = [{"tool": f"tool_{i}"} for i in range(5)]
 
-    # 2. >= 5 tool call tanpa skill_propose -> tepat 1 baris saran
-    app._turn_tool_log = [{"tool": f"tool_{i}"} for i in range(5)]
-    nudge = app._evaluate_skill_nudge("Selesai", ran_agent=True)
-    assert nudge is not None
-    assert "5 langkah tool" in nudge
-    assert "ajukan alur tadi jadi skill" in nudge
-    assert "\n" not in nudge
+    # Overhead muat_tool tidak dihitung ke ambang 5
+    app._turn_tool_log = [{"tool": f"t{i}"} for i in range(4)] + [{"tool": "muat_tool"}]
+    assert ev("Selesai") is None
 
-    # 3. Cooldown mencegah spam di giliran berikutnya
-    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None
-    # Setelah jeda 1 giliran lewat, nudge boleh muncul lagi
-    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is not None
+    # Satu jenis tool berulang tidak memicu
+    app._turn_tool_log = [{"tool": "web_fetch"}] * 6
+    assert ev("Selesai") is None
 
-    # 4. Sudah memanggil skill_propose -> tidak memicu & reset cooldown
-    app._turn_tool_log = [{"tool": f"tool_{i}"} for i in range(5)] + [{"tool": "skill_propose"}]
-    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None
-    assert app._skill_nudge_cooldown == 0
+    # Alur beragam memicu satu baris, lalu jeda 10 giliran
+    app._turn_tool_log = ragam
+    nudge = ev("Selesai")
+    assert nudge and "5 langkah tool" in nudge and "\n" not in nudge
+    for _ in range(10):
+        assert ev("Selesai") is None
+    assert ev("Selesai") is not None
 
-    # 5. Guard: Agent OFF, skill manual aktif, atau respons kosong
-    app._turn_tool_log = [{"tool": f"tool_{i}"} for i in range(6)]
-    assert app._evaluate_skill_nudge("Selesai", ran_agent=False) is None
-    assert app._evaluate_skill_nudge("   ", ran_agent=True) is None
+    # Maksimal 2 per sesi
+    app._skill_nudge_cooldown = 0
+    assert ev("Selesai") is None
+
+    # skill_propose mengisi jeda penuh
+    app._skill_nudge_count = 0
+    app._turn_tool_log = ragam + [{"tool": "skill_propose"}]
+    assert ev("Selesai") is None
+    assert app._skill_nudge_cooldown == 10
+
+    # Guard: Agent OFF, respons kosong, skill manual aktif
+    app._skill_nudge_cooldown = 0
+    app._turn_tool_log = ragam
+    assert ev("Selesai", ran_agent=False) is None
+    assert ev("   ") is None
     app._active_skill_name = "riset-web-terverifikasi"
-    assert app._evaluate_skill_nudge("Selesai", ran_agent=True) is None
+    assert ev("Selesai") is None
