@@ -72,6 +72,7 @@ def test_help_advertises_history_and_persona_but_not_memory(tmp_path):
 
 def test_model_list_shows_only_verified_models_without_unlocking_vault(tmp_path):
     app, output = make_app(tmp_path)
+    app._use_discovery_cache = False
     app.handle_line("/provider select gemini")
     app.handle_line("/model list")
 
@@ -678,14 +679,16 @@ def test_groq_chat_rejects_unverified_legacy_model(tmp_path):
 
 def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
     app_probe, _ = make_app(tmp_path)
+    show_all_idx = str(len(app_probe._help_groups()) + 1)
     status_idx = str(next(i for i, (cmd, _) in enumerate(app_probe._help_entries(), 1) if cmd == "/status"))
     app, output = make_app(
         tmp_path,
-        lines=("12", status_idx, "", "/back", "0"),
+        lines=("12", show_all_idx, status_idx, "", "/back", "/back", "0"),
     )
     app.run()
     rendered = "\n".join(output)
 
+    assert "Bantuan CYHOEDDUSS-MNEMOS" in rendered
     assert "Daftar Perintah CYHOEDDUSS-MNEMOS:" in rendered
     assert "Status MNEMOS:" in rendered
     assert "Provider terdaftar" in rendered
@@ -695,10 +698,11 @@ def test_help_menu_executes_commands_and_returns_to_main_menu(tmp_path):
 
 def test_help_menu_executes_history_list_command(tmp_path):
     app_probe, _ = make_app(tmp_path)
+    show_all_idx = str(len(app_probe._help_groups()) + 1)
     hist_idx = str(next(i for i, (cmd, _) in enumerate(app_probe._help_entries(), 1) if cmd == "/history list"))
     app, output = make_app(
         tmp_path,
-        lines=("12", hist_idx, "", "/back", "0"),
+        lines=("12", show_all_idx, hist_idx, "", "/back", "/back", "0"),
     )
 
     app.run()
@@ -708,8 +712,10 @@ def test_help_menu_executes_history_list_command(tmp_path):
 
 
 def test_help_menu_exit_command_stops_application(tmp_path):
-    app, output = make_app(tmp_path)
-    app.input_fn = lambda prompt: str(len(app._help_entries()))
+    app_probe, _ = make_app(tmp_path)
+    show_all_idx = str(len(app_probe._help_groups()) + 1)
+    exit_idx = str(next(i for i, (cmd, _) in enumerate(app_probe._help_entries(), 1) if cmd == "/exit"))
+    app, _ = make_app(tmp_path, lines=(show_all_idx, exit_idx))
 
     app._help_menu()
 
@@ -1207,7 +1213,7 @@ def test_web_search_is_consumed_after_one_message_and_displays_sources(
 
     app.handle_line("Pertanyaan biasa")
     assert captured[1][1].web_search is False
-    assert captured[1][1].system_instruction is None
+    assert "[CYHOEDDUSS WEB SEARCH RESULTS]" not in (captured[1][1].system_instruction or "")
     assert app._search_pending is False
 
 
@@ -1272,7 +1278,8 @@ def test_noninteractive_help_menu_keeps_text_help(tmp_path):
     app._help_menu()
 
     rendered = "\n".join(output)
-    assert "Daftar Perintah CYHOEDDUSS-MNEMOS:" in rendered
+    assert "Bantuan CYHOEDDUSS-MNEMOS" in rendered
+    assert "Pilih kategori perintah:" in rendered
 
 
 
