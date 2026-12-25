@@ -4621,7 +4621,7 @@ class NexusApplication:
                     from .providers.openrouter import fetch_openrouter_rate_info
 
                     or_key = self.vault.get("openrouter")
-                    info = fetch_openrouter_rate_info(or_key) if or_key else None
+                    info = fetch_openrouter_rate_info(or_key, force_refresh=True) if or_key else None
                     if isinstance(info, dict):
                         rem = info.get("limit_remaining")
                         lim = info.get("limit")
