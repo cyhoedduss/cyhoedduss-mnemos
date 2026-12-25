@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.1.5] - 2026-12-25
 - Status HTTP provider disimpan, sehingga 404 saat pemakaian ikut dihitung.
 - Cache discovery dan probe dikunci antarproses.
 - Format tool uji autoprobe diperbaiki.

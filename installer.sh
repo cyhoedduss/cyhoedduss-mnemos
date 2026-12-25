@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v3.1.4}"
+REF_TAG="${CYHOEDDUSS_REF:-v3.1.5}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v3.1.4 Installer"
+echo "  CYHOEDDUSS-MNEMOS v3.1.5 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -50,7 +50,7 @@ LAUNCHER
 chmod 755 "$PREFIX_BIN/cyhoedduss"
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v3.1.4 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v3.1.5 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Jalankan : cyhoedduss"
 echo "Setup    : cyhoedduss setup"
