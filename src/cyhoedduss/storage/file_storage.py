@@ -644,6 +644,10 @@ class FileStorageManager:
                 backup_trash_id = self._backup_to_trash(dest, root)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(payload)
+        try:
+            os.chmod(dest, 0o600)
+        except OSError:
+            pass
 
         final_size = dest.stat().st_size
         result = {
@@ -709,6 +713,10 @@ class FileStorageManager:
         root = self.ensure_ready().resolve()
         backup_trash_id = self._backup_to_trash(target, root)
         target.write_bytes(payload)
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
         return {
             "name": target.name,
             "replacements": replacements,
@@ -1049,7 +1057,10 @@ class FileStorageManager:
             raise ValidationError(
                 f"Backend proot wajib tidak tersedia untuk distro '{distro}': {reason}"
             )
-        return "termux-native"
+        raise ValidationError(
+            f"Backend proot tidak tersedia untuk distro '{distro}': {reason}. "
+            "Set CYHOEDDUSS_PY_BACKEND=native jika memang ingin memakai termux-native."
+        )
 
     @staticmethod
     def _build_python_audit_wrapper(*, force_home_tmp: bool = False) -> str:

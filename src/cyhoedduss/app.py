@@ -9095,6 +9095,10 @@ def main(argv=None):
             print("  cyhoedduss --run-due-jobs        Jalankan jadwal jatuh tempo sekali")
             print("  cyhoedduss --install-scheduler   Pasang ke termux-job-scheduler (min 15 menit)")
             print("  cyhoedduss --uninstall-scheduler Cabut dari termux-job-scheduler")
+            print("")
+            print("Variabel lingkungan (opsional):")
+            print("  CYHOEDDUSS_ALLOW_PY=1            Aktifkan eksekusi Python (normalnya lewat /python on)")
+            print("  CYHOEDDUSS_PY_BACKEND=proot      Backend: proot (aman) | native (opt-in, tanpa isolasi)")
             return
 
     unknown = " ".join(args)

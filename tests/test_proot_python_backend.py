@@ -33,13 +33,12 @@ def test_backend_auto_uses_proot_when_probe_ok(tmp_path, monkeypatch):
     assert pending["proot_distro"] == "debian"
 
 
-def test_backend_auto_falls_back_when_probe_fails(tmp_path, monkeypatch):
+def test_backend_auto_rejects_when_probe_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("CYHOEDDUSS_PY_BACKEND", "auto")
     mgr = _make_storage(tmp_path)
     monkeypatch.setattr(mgr, "_probe_proot_python", lambda distro: (False, "missing"))
-    pending = mgr.prepare_python_run("hello.py")
-    assert pending["backend"] == "termux-native"
-    assert "proot_distro" not in pending
+    with pytest.raises(ValidationError, match="Backend proot tidak tersedia"):
+        mgr.prepare_python_run("hello.py")
 
 
 def test_backend_proot_required_raises_when_missing(tmp_path, monkeypatch):
@@ -286,3 +285,14 @@ def test_queue_python_exec_shows_inbox_only_when_nonempty():
         "inbox": [],
     })
     assert "File inbox" not in outputs[-1]
+
+
+def test_write_and_edit_for_agent_chmod_0600(tmp_path):
+    import stat
+    from pathlib import Path as _P
+
+    mgr = _make_storage(tmp_path)
+    res = mgr.write_for_agent("secret.txt", "halo", mode="create")
+    assert stat.S_IMODE(_P(res["path"]).stat().st_mode) == 0o600
+    mgr.edit_for_agent("secret.txt", "halo", "halo2")
+    assert stat.S_IMODE(_P(res["path"]).stat().st_mode) == 0o600
