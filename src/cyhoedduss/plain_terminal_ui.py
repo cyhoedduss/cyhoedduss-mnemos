@@ -149,10 +149,50 @@ class PlainTerminalConversationUI:
             sys.stdout.write("\r\033[K")
             sys.stdout.flush()
 
+    def _truncate_text(self, text, max_len):
+        if max_len <= 0:
+            return ""
+        if len(text) <= max_len:
+            return text
+        if max_len <= 3:
+            return text[:max_len]
+        return text[: max_len - 3] + "..."
+
     def _format_activity_line_locked(self, frame):
-        base = f"{BRONZE}{frame} {self._activity_label}{RESET}"
-        if self._activity_tool_text:
-            return f"{base} {DIM}{MUTED}│{RESET} {TEAL}{self._activity_tool_text}{RESET}"
+        # Margin aman 2 kolom agar spinner tidak auto-wrap di layar sempit
+        # (karakter ⚙ pada sebagian font mobile bisa memakan >1 kolom).
+        max_cols = max(16, shutil.get_terminal_size(fallback=(64, 24)).columns - 2)
+        prefix_len = len(f"{frame} ")
+        label = self._activity_label
+        tool_text = self._activity_tool_text
+
+        if tool_text:
+            sep = " │ "
+            full_len = prefix_len + len(label) + len(sep) + len(tool_text)
+            if full_len > max_cols and " (Ctrl+C: stop)" in label:
+                label = label.replace(" (Ctrl+C: stop)", "").strip()
+                full_len = prefix_len + len(label) + len(sep) + len(tool_text)
+            if full_len > max_cols:
+                avail_for_tool = max_cols - prefix_len - len(label) - len(sep)
+                if avail_for_tool >= 12:
+                    tool_text = self._truncate_text(tool_text, avail_for_tool)
+                else:
+                    short_label = self._truncate_text(
+                        label, max(8, (max_cols - prefix_len - len(sep)) // 2)
+                    )
+                    avail_for_tool = max_cols - prefix_len - len(short_label) - len(sep)
+                    if avail_for_tool >= 8:
+                        label = short_label
+                        tool_text = self._truncate_text(tool_text, avail_for_tool)
+                    else:
+                        label = self._truncate_text(label, max_cols - prefix_len)
+                        tool_text = ""
+        else:
+            label = self._truncate_text(label, max_cols - prefix_len)
+
+        base = f"{BRONZE}{frame} {label}{RESET}"
+        if tool_text:
+            return f"{base} {DIM}{MUTED}│{RESET} {TEAL}{tool_text}{RESET}"
         return base
 
     def begin_activity(self, label="Agent berpikir..."):

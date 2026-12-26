@@ -83,3 +83,28 @@ def test_play_diamond_loader_tty_and_non_tty(monkeypatch):
     monkeypatch.setattr(sys, "stdout", non_tty)
     app._play_diamond_loader("Skip...", duration=0.1, interval=0.01)
     assert non_tty.getvalue() == ""
+
+
+def test_plain_ui_activity_line_fits_narrow_terminal(monkeypatch) -> None:
+    import os
+    import re
+    from cyhoedduss.plain_terminal_ui import PlainTerminalConversationUI
+
+    ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+    ui = PlainTerminalConversationUI(color=True)
+    ui._activity_label = "Agent berpikir... (Ctrl+C: stop)"
+    ui._activity_tool_text = "⚙ tool #3: read_storage_file"
+
+    for cols in (80, 54, 40, 24, 16):
+        monkeypatch.setattr(
+            "cyhoedduss.plain_terminal_ui.shutil.get_terminal_size",
+            lambda fallback=(64, 24), c=cols: os.terminal_size((c, 24)),
+        )
+        plain = ansi_re.sub("", ui._format_activity_line_locked("⋮"))
+        assert len(plain) <= max(16, cols - 2), f"cols={cols} got len={len(plain)}: {plain!r}"
+        if cols == 80:
+            assert "(Ctrl+C: stop)" in plain
+            assert "read_storage_file" in plain
+        elif cols == 54:
+            assert "read_storage_file" in plain
+            assert "(Ctrl+C: stop)" not in plain
