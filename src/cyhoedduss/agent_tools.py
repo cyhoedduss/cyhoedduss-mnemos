@@ -1,6 +1,7 @@
 """Built-in Termux-safe read-only tools for the Agent Tool Loop."""
 
 from __future__ import annotations
+import os
 
 import re
 
@@ -24,6 +25,31 @@ _MAX_WORKSPACE_READ_BYTES = 2 * 1024 * 1024
 _SENSITIVE_PREFIXES = (".env.",)
 _SENSITIVE_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".key", ".pem", ".p12", ".pfx")
 _IGNORED_DIRS = {".git", "__pycache__", ".venv", ".venv-next", "venv", "node_modules", "build"}
+
+
+_FORBIDDEN_WORKSPACE_ROOTS = frozenset({
+    Path("/"),
+    Path("/sdcard"),
+    Path("/storage/emulated/0"),
+})
+
+
+def _default_workspace_root() -> Path:
+    env_root = os.environ.get("CYHOEDDUSS_WORKSPACE_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).expanduser().resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+def _is_forbidden_workspace_root(root: Path) -> bool:
+    try:
+        resolved = root.resolve()
+        home_resolved = Path.home().resolve()
+    except OSError:
+        return True
+    if resolved == home_resolved:
+        return True
+    return resolved in _FORBIDDEN_WORKSPACE_ROOTS
 
 
 def _is_sensitive_path(path: Path) -> bool:
@@ -188,7 +214,7 @@ def build_readonly_agent_registry(
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
-    root = (workspace_root or Path.cwd()).resolve()
+    root = (workspace_root.resolve() if workspace_root is not None else _default_workspace_root())
 
     def _get_current_time(_args: dict[str, Any]) -> str:
         return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -342,6 +368,8 @@ def build_readonly_agent_registry(
         ]
 
     def _list_workspace_files(args: dict[str, Any]) -> Any:
+        if _is_forbidden_workspace_root(root):
+            return "Akses workspace ditolak: root mengarah ke folder home/sistem."
         subdir = str(args.get("subdir", ".")).strip() or "."
         target = _resolve_safe_path(root, subdir)
         if not target.is_dir():
@@ -358,6 +386,8 @@ def build_readonly_agent_registry(
         return items or ["Tidak ada file yang ditemukan."]
 
     def _read_workspace_file(args: dict[str, Any]) -> str:
+        if _is_forbidden_workspace_root(root):
+            return "Akses workspace ditolak: root mengarah ke folder home/sistem."
         raw_path = str(args.get("path", "")).strip()
         target = _resolve_safe_path(root, raw_path)
         if not target.is_file():
