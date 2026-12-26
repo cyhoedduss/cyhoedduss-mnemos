@@ -784,6 +784,8 @@ class FileStorageManager:
             raise ValidationError("Kata kunci pencarian wajib diisi.")
         pattern = None
         if use_regex:
+            if len(needle) > 200 or re.search(r"\([^()]*[+*{][^()]*\)\s*[+*{]", needle):
+                raise ValidationError("Pola regex terlalu rumit.")
             try:
                 pattern = re.compile(needle, re.IGNORECASE)
             except re.error as exc:
@@ -802,7 +804,7 @@ class FileStorageManager:
 
         def _match(text: str) -> bool:
             if pattern is not None:
-                return pattern.search(text) is not None
+                return pattern.search(text[:2000]) is not None
             return needle_low in text.lower()
 
         for item in self.list_files():
@@ -990,6 +992,8 @@ class FileStorageManager:
             raise ValidationError("File script harus berupa teks UTF-8.") from exc
 
         self._guard_python_source(code)
+        if len(code) > 12_000:
+            raise ValidationError("Script terlalu panjang untuk ditinjau penuh (maksimal 12000 karakter).")
         sha256 = hashlib.sha256(code.encode("utf-8")).hexdigest()
 
         if isinstance(args, str):
@@ -1013,12 +1017,17 @@ class FileStorageManager:
             "args": raw_args,
             "timeout_sec": timeout,
             "sha256": sha256,
-            "preview": code[:1500],
+            "preview": code,
         }
 
     def execute_prepared_python(self, pending: dict) -> dict:
         if not isinstance(pending, dict) or not pending.get("script"):
             raise ValidationError("Permintaan eksekusi Python tidak valid.")
+        if os.environ.get("CYHOEDDUSS_ALLOW_PY") != "1":
+            raise ValidationError(
+                "Eksekusi Python nonaktif. Sandbox bukan batas keamanan; "
+                "aktifkan sadar risiko dengan: export CYHOEDDUSS_ALLOW_PY=1"
+            )
         root = self.ensure_ready().resolve()
         target = self.resolve_file(str(pending["script"]))
         if target.suffix.lower() != ".py":

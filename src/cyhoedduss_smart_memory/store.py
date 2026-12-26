@@ -13,7 +13,8 @@ _SECRET_ASSIGNMENT = re.compile(
 )
 _SECRET_TOKEN = re.compile(
     r"(?i)\b(?:bearer\s+[A-Za-z0-9._~+/-]{12,}|"
-    r"(?:sk|ghp|gho|ghu|ghs|github_pat|glpat|xox[baprs]|npm_)-?[-A-Za-z0-9_]{12,}|"
+    r"sk-[-A-Za-z0-9_]{12,}|(?:ghp|gho|ghu|ghs|github_pat|npm)_[A-Za-z0-9_]{12,}|"
+    r"(?:glpat|xox[baprs])-[-A-Za-z0-9_]{12,}|"
     r"AIza[0-9A-Za-z_-]{30,}|(?:AKIA|ASIA)[0-9A-Z]{16})"
 )
 _SECRET_PRIVATE_KEY = re.compile(

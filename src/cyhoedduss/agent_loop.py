@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import contextvars
 import inspect
 import json
 import re
@@ -14,6 +15,9 @@ from .models import ProviderRequest, ProviderResponse
 
 
 ToolHandler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
+
+
+_WEB_TAINT: contextvars.ContextVar[bool] = contextvars.ContextVar("web_taint", default=False)
 
 
 @dataclass(frozen=True)
@@ -357,7 +361,7 @@ class AgentLoopRunner:
     """Executes multi-turn tool calling on top of a single-turn send_fn."""
 
     MAX_TOOL_OUTPUT_CHARS = 6_000
-    DEFAULT_WEB_READ_TOOLS = frozenset({"web_search", "read_url"})
+    DEFAULT_WEB_READ_TOOLS = frozenset({"web_search", "read_url", "delegate_task", "delegate_tasks"})
     DEFAULT_CACHEABLE_TOOLS = frozenset({"web_search", "read_url", "memory_search", "history_search", "list_storage_files", "read_storage_file", "search_storage"})
     DEFAULT_FILE_CACHE_TOOLS = frozenset({"list_storage_files", "read_storage_file", "search_storage"})
     DEFAULT_MUTATING_TOOLS = frozenset({
@@ -397,6 +401,8 @@ class AgentLoopRunner:
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or not 1 <= max_steps <= 20:
             raise ValidationError("max_steps must be between 1 and 20.")
         self.send_fn = send_fn
+        self.initial_tainted = False
+        self.used_web = False
         self.registry = registry
         self.max_steps = max_steps
         self.confirm_fn = confirm_fn
@@ -596,6 +602,13 @@ class AgentLoopRunner:
         return f"{base}\n\n{extra[:available]}"
 
     async def run(self, request: ProviderRequest) -> ProviderResponse:
+        token = _WEB_TAINT.set(self.initial_tainted or _WEB_TAINT.get())
+        try:
+            return await self._run_loop(request)
+        finally:
+            _WEB_TAINT.reset(token)
+
+    async def _run_loop(self, request: ProviderRequest) -> ProviderResponse:
         tool_prompt = self.registry.format_prompt()
         if not tool_prompt:
             return await self.send_fn(request)
@@ -612,7 +625,7 @@ class AgentLoopRunner:
         repeat_count = 0
         seen_calls: dict[str, int] = {}
         storage_search_count = 0
-        web_tainted = False
+        web_tainted = _WEB_TAINT.get()
         cumulative_tokens = 0
         native_hint = (
             "[CYHOEDDUSS AGENT]\n"
@@ -853,6 +866,8 @@ class AgentLoopRunner:
                                 pass
                         if tool_name in self.DEFAULT_WEB_READ_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
                             web_tainted = True
+                            self.used_web = True
+                            _WEB_TAINT.set(True)
                         if (
                             tool_name in self.mutating_tools
                             and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]"))

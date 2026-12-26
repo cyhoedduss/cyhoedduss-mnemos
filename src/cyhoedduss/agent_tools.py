@@ -46,7 +46,8 @@ def _resolve_safe_path(root: Path, raw_path: str) -> Path:
         candidate.relative_to(resolved_root)
     except ValueError as exc:
         raise ValueError("Akses di luar folder kerja ditolak.") from exc
-    if _is_sensitive_path(candidate):
+    hidden = any(part.startswith(".") for part in candidate.relative_to(resolved_root).parts)
+    if hidden or _is_sensitive_path(candidate):
         raise ValueError("Akses ke file sensitif ditolak.")
     return candidate
 
@@ -183,6 +184,7 @@ def build_readonly_agent_registry(
     todo_state: list[dict[str, Any]] | None = None,
     provider_id: str | None = None,
     tool_cache: dict[str, str] | None = None,
+    delegate_confirm_fn: Any = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -233,7 +235,10 @@ def build_readonly_agent_registry(
         else:
             from .web_search import DuckDuckGoWebSearchClient
             client = DuckDuckGoWebSearchClient()
-        title, content = await client.fetch_page(url)
+        try:
+            title, content = await client.fetch_page(url, max_chars=60_000)
+        except TypeError:
+            title, content = await client.fetch_page(url)
         if not content:
             return "Halaman tidak dapat dibaca atau diblokir oleh proteksi SSRF."
         if sources_out is not None:
@@ -543,6 +548,9 @@ def build_readonly_agent_registry(
                 file_storage=file_storage,
                 storage_access_checker=storage_access_checker,
             )
+            for _name in ("write_storage_file", "edit_storage_file", "move_storage_file",
+                          "copy_storage_file", "trash_storage_file", "create_storage_dir", "skill_propose"):
+                child_registry._tools.pop(_name, None)
             _child_ref: dict[str, Any] = {"obj": None, "prov": provider_id}
 
             async def _child_send(req, _ref=_child_ref):
@@ -595,6 +603,7 @@ def build_readonly_agent_registry(
             from .agent_loop import AgentLoopRunner
             from .models import ProviderRequest
 
+            web_used = [False]
             _WRITER_KEYWORDS = (
                 "penulis", "writer", "editor", "simpan", "tulis",
                 "write_storage_file", "edit_storage_file", "save",
@@ -674,6 +683,9 @@ def build_readonly_agent_registry(
                     tool_cache=tool_cache,
                 )
                 _child_ref["obj"] = child_runner
+                # Konteks riset web membuat aksi tulis subagent wajib dikonfirmasi.
+                child_runner.initial_tainted = bool(extra_context) and web_used[0]
+                child_runner.confirm_fn = delegate_confirm_fn
                 child_runner.apply_provider_profile(provider_id, selected_model)
                 child_req = ProviderRequest(
                     message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
@@ -688,6 +700,7 @@ def build_readonly_agent_registry(
                         child_runner.run(child_req),
                         timeout=max(0.01, float(subagent_timeout_sec)),
                     )
+                    web_used[0] = web_used[0] or child_runner.used_web
                     return {"index": idx, "role": role, "ok": True, "result": resp.content}
                 except asyncio.TimeoutError:
                     return {
@@ -699,6 +712,7 @@ def build_readonly_agent_registry(
                 except Exception as exc:
                     return {"index": idx, "role": role, "ok": False, "error": str(exc)}
 
+            web_used[0] = False
             indexed = list(enumerate(tasks, 1))
             stage1 = [(i, t) for i, t in indexed if not _is_writer_task(t)]
             stage2 = [(i, t) for i, t in indexed if _is_writer_task(t)]
@@ -1006,7 +1020,7 @@ def build_readonly_agent_registry(
                     f"MENUNGGU KONFIRMASI USER: Jelaskan secara singkat tujuan script "
                     f"'{pending['script']}' (argumen: {pending['args'] or '-'}, batas waktu: {pending['timeout_sec']}s), "
                     f"tampilkan cuplikan kode berikut kepada user, lalu minta user mengetik 'ya' untuk menjalankannya.\n"
-                    f"Cuplikan kode:\n{pending.get('preview', '')}"
+                    f"Cuplikan kode:\n{pending.get('preview', '')[:1500]}"
                 )
             return "Eksekusi Python ditolak: callback konfirmasi user tidak tersedia di jalur ini."
 

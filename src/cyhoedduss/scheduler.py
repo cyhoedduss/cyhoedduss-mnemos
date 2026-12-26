@@ -54,6 +54,8 @@ def parse_schedule_spec(spec: str, *, now: datetime | None = None) -> tuple[str,
             target = ref.replace(year=year, month=month, day=day, hour=hour, minute=minute, second=0, microsecond=0)
         except ValueError as exc:
             raise ValidationError("Tanggal once@YYYY-MM-DD HH:MM tidak valid.") from exc
+        if target <= ref:
+            raise ValidationError("Waktu once@ sudah lewat.")
         return f"once@{date_part} {hour:02d}:{minute:02d}", target
 
     raise ValidationError(
@@ -95,9 +97,11 @@ class ScheduleManager:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except Exception:
-            return []
+            data = None
         if not isinstance(data, list):
-            return []
+            backup = self.path.with_name(f"{self.path.name}.{uuid4().hex[:6]}.bak")
+            os.replace(self.path, backup)
+            raise ValidationError(f"File jadwal rusak, dipindahkan ke {backup.name}.")
         jobs: list[ScheduledJob] = []
         for item in data:
             if not isinstance(item, dict):
@@ -206,6 +210,19 @@ class ScheduleManager:
                 continue
         return tuple(due)
 
+    def _finish_job(self, job_id: str, status: str, ref: datetime) -> None:
+        # Muat ulang agar perubahan selama job berjalan tidak tertimpa.
+        jobs = self._load_raw()
+        current = next((j for j in jobs if j.job_id == job_id), None)
+        if current is None:
+            return
+        still_on, nxt_iso = compute_next_after_run(current.schedule, now=ref)
+        current.last_status = status
+        current.last_run_at = ref.isoformat(timespec="seconds")
+        current.enabled = current.enabled and still_on
+        current.next_run_at = nxt_iso
+        self._save_raw(jobs)
+
     async def execute_job(
         self,
         job_id: str,
@@ -228,19 +245,10 @@ class ScheduleManager:
                 delivered = "telegram"
             target.last_status = f"ok ({delivered})"
         except Exception as exc:
-            target.last_status = f"error: {exc}"
-            target.last_run_at = ref.isoformat(timespec="seconds")
-            still_on, nxt_iso = compute_next_after_run(target.schedule, now=ref)
-            target.enabled = still_on
-            target.next_run_at = nxt_iso
-            self._save_raw(jobs)
+            self._finish_job(job_id, f"error: {exc}", ref)
             raise
 
-        target.last_run_at = ref.isoformat(timespec="seconds")
-        still_on, nxt_iso = compute_next_after_run(target.schedule, now=ref)
-        target.enabled = still_on
-        target.next_run_at = nxt_iso
-        self._save_raw(jobs)
+        self._finish_job(job_id, target.last_status, ref)
         return {
             "job_id": target.job_id,
             "name": target.name,

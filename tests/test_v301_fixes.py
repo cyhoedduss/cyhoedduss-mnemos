@@ -48,7 +48,7 @@ def test_ui1_web_confirm_allow_deny_timeout():
         assert wui.resolve_confirm(ev["confirm_id"], choice) is True
         t.join(timeout=3.0)
         assert box["ok"] is choice
-    assert wui.confirm("write_storage_file", "timeout", timeout=0.15) is False
+    assert wui.confirm("write_storage_file", "timeout", timeout=0.15) is None
 
 
 def test_ui1_telegram_confirm_handler_and_keyboard():

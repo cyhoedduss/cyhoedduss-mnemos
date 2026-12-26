@@ -35,6 +35,11 @@ class WebChatSession:
         )
 
     @property
+    def busy(self):
+        with self._lock:
+            return self._outstanding > 0
+
+    @property
     def exit_requested(self):
         return self._exit_requested.is_set()
 

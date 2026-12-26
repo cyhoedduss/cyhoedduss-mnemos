@@ -256,7 +256,7 @@ class WebChatConversationUI:
                     "allowed": False,
                     "reason": "timeout",
                 })
-                return False
+                return None
             return bool(entry["allowed"])
 
     def resolve_confirm(self, confirm_id, allow):

@@ -73,7 +73,8 @@ class WebSearchResult:
 
 def _is_disallowed_ip(addr) -> bool:
     return (
-        addr.is_private
+        not addr.is_global
+        or addr.is_private
         or addr.is_loopback
         or addr.is_link_local
         or addr.is_multicast
@@ -82,24 +83,27 @@ def _is_disallowed_ip(addr) -> bool:
     )
 
 
-def _is_safe_public_url(raw_url: str) -> bool:
+def _resolve_safe_public_url(raw_url: str) -> tuple[bool, str | None]:
     if not isinstance(raw_url, str) or not raw_url.strip():
-        return False
+        return False, None
     parsed = urlparse(raw_url.strip())
     if parsed.scheme not in ("http", "https"):
-        return False
+        return False, None
     if parsed.username is not None or parsed.password is not None:
-        return False
+        return False, None
     host = (parsed.hostname or "").strip().lower()
     if not host or host in ("localhost", "localhost.localdomain"):
-        return False
+        return False, None
     if host.endswith(".local") or host.endswith(".internal") or host.endswith(".localhost"):
-        return False
+        return False, None
     try:
         addr = ipaddress.ip_address(host)
-        return not _is_disallowed_ip(addr)
+        if _is_disallowed_ip(addr):
+            return False, None
+        return True, str(addr)
     except ValueError:
         pass
+    first_ip: str | None = None
     try:
         infos = socket.getaddrinfo(host, None)
         for info in infos:
@@ -109,10 +113,18 @@ def _is_safe_public_url(raw_url: str) -> bool:
             except ValueError:
                 continue
             if _is_disallowed_ip(resolved):
-                return False
-    except OSError:
-        pass
-    return True
+                return False, None
+            if first_ip is None:
+                first_ip = str(resolved)
+    except (OSError, UnicodeError):
+        return False, None
+    if first_ip is None:
+        return False, None
+    return True, first_ip
+
+
+def _is_safe_public_url(raw_url: str) -> bool:
+    return _resolve_safe_public_url(raw_url)[0]
 
 
 def _unwrap_duckduckgo_url(raw_url: str) -> str:
@@ -311,7 +323,8 @@ class DuckDuckGoWebSearchClient:
         self._httpx_transport = httpx_transport
 
     async def fetch_page(self, url: str, *, max_chars: int | None = None) -> tuple[str, str]:
-        if not _is_safe_public_url(url):
+        safe_ok, pinned_ip = _resolve_safe_public_url(url)
+        if not safe_ok:
             return "", ""
         limit = (
             int(max_chars)
@@ -328,6 +341,14 @@ class DuckDuckGoWebSearchClient:
             "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-NEXUS/1.0",
             "Accept": "text/html,text/plain,application/xhtml+xml",
         }
+        request_url = url
+        if self._httpx_transport is None and pinned_ip:
+            parsed_u = urlparse(url)
+            if parsed_u.scheme == "http" and parsed_u.hostname:
+                ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+                port_part = f":{parsed_u.port}" if parsed_u.port else ""
+                request_url = parsed_u._replace(netloc=f"{ip_host}{port_part}").geturl()
+                headers["Host"] = parsed_u.netloc
         try:
             async with httpx.AsyncClient(
                 verify=create_secure_ssl_context(),
@@ -336,7 +357,7 @@ class DuckDuckGoWebSearchClient:
                 follow_redirects=False,
                 trust_env=False,
             ) as client:
-                async with client.stream("GET", url, headers=headers) as response:
+                async with client.stream("GET", request_url, headers=headers) as response:
                     if response.status_code != 200:
                         return "", ""
                     content_type = (response.headers.get("content-type") or "").lower()

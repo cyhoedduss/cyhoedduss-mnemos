@@ -2732,6 +2732,11 @@ class NexusApplication:
 
         def apply_web_action(payload):
             action = payload.get("action")
+            if action in ("new_session", "select_session", "delete_session",
+                          "select_provider", "select_model") and getattr(session, "busy", False):
+                raise ValueError("Tunggu jawaban selesai sebelum mengganti sesi atau model.")
+            if action in ("new_session", "select_session", "delete_session"):
+                self._pending_python_exec = None
             with state_lock:
                 if action == "new_session":
                     self._active_conversation_id = None
@@ -4016,7 +4021,22 @@ class NexusApplication:
                 "Tekan Ctrl+C di Termux untuk menghentikan bot dan kembali ke menu."
             )
 
-            offset = None
+            offset_file = None
+            try:
+                import hashlib
+                from pathlib import Path
+                bot_id = str(getattr(client, "_token", "")).partition(":")[0]
+                if bot_id:
+                    digest = hashlib.sha256(bot_id.encode()).hexdigest()[:12]
+                    offset_file = Path(self.config.path).parent / f"telegram_offset_{digest}"
+                    # Kedaluwarsa 6 hari: Telegram dapat mengulang penomoran update.
+                    if time.time() - offset_file.stat().st_mtime < 6 * 86400:
+                        self._tg_next_offset = max(
+                            int(offset_file.read_text()), getattr(self, "_tg_next_offset", 0) or 0
+                        )
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+            offset = getattr(self, "_tg_next_offset", None)
             polls = 0
             if not hasattr(self, "_pending_updates"):
                 self._pending_updates = []
@@ -4049,7 +4069,12 @@ class NexusApplication:
                 for update in updates:
                     update_id = update.get("update_id")
                     if isinstance(update_id, int):
-                        offset = update_id + 1
+                        offset = max(offset or 0, update_id + 1)
+                        if offset_file is not None:
+                            try:
+                                offset_file.write_text(str(offset))
+                            except OSError:
+                                pass
                     try:
                         self._process_telegram_update(
                             client, ui, allowed_user_id, update
@@ -4066,6 +4091,16 @@ class NexusApplication:
             previous_output("")
             previous_output("Telegram Bot dihentikan.")
         finally:
+            if offset is not None:
+                try:
+                    asyncio.run(client.get_updates(offset=offset, timeout=0))
+                except Exception:
+                    pass
+                if offset_file is not None:
+                    try:
+                        offset_file.write_text(str(offset))
+                    except OSError:
+                        pass
             ui.close()
             self.output = previous_output
             self._conversation_ui = None
@@ -5379,7 +5414,8 @@ class NexusApplication:
         if isinstance(item, dict) and item.get("script"):
             preview = item.get("preview") or ""
             self.output(
-                f"📄 Preview script '{item['script']}' (ketik 'ya' untuk menjalankan):\n"
+                f"⚠ Script ini bisa mengakses SEMUA data aplikasi. Baca seluruhnya.\n"
+                f"📄 Script '{item['script']}' (ketik 'ya' untuk menjalankan):\n"
                 f"```python\n{preview}\n```"
             )
 
@@ -6541,6 +6577,7 @@ class NexusApplication:
             search_engine_out=search_engine_out,
             search_client_factory=self._build_web_search_client,
             on_tool_call=self._record_agent_tool_call,
+            delegate_confirm_fn=self._confirm_agent_tool_call,
             user_prompt=user_prompt,
             todo_state=todo_state,
             provider_id=provider_id or self.selected_provider,
@@ -6784,13 +6821,18 @@ class NexusApplication:
                 if job.deliver == "telegram"
                 else None
             )
-            res = asyncio.run(
-                self.schedule_manager.execute_job(
-                    job.job_id,
-                    run_prompt_fn=self._run_scheduled_prompt,
-                    deliver_telegram_fn=deliver_fn,
+            try:
+                res = asyncio.run(
+                    self.schedule_manager.execute_job(
+                        job.job_id,
+                        run_prompt_fn=self._run_scheduled_prompt,
+                        deliver_telegram_fn=deliver_fn,
+                    )
                 )
-            )
+            except Exception as exc:
+                error_log.capture_error(exc, "schedule.job_failed")
+                self.output(f"Jadwal '{job.name}' gagal: {exc}")
+                continue
             results.append(res)
             self.output(f"Jadwal '{res['name']}' selesai ({res['delivered']}): {res['output'][:180]}")
         return results
@@ -8199,10 +8241,10 @@ class NexusApplication:
         if not text:
             return
 
+        pending_py = getattr(self, "_pending_python_exec", None)
+        self._pending_python_exec = None
         if not text.startswith("/"):
-            pending_py = getattr(self, "_pending_python_exec", None)
             if pending_py is not None:
-                self._pending_python_exec = None
                 if text.casefold() == "ya":
                     res = self.file_storage.execute_prepared_python(pending_py)
                     summary_lines = [
