@@ -249,3 +249,40 @@ def test_reminder_only_while_script_pending():
     app._pending_python_exec = {"script": "total.py"}
     NexusApplication._remind_pending_python(app)
     assert "BELUM dijalankan" in out[0]
+
+
+def test_prepare_python_run_includes_proot_inbox(tmp_path, monkeypatch):
+    monkeypatch.setenv("CYHOEDDUSS_PY_BACKEND", "proot")
+    mgr = _make_storage(tmp_path)
+    monkeypatch.setattr(mgr, "_probe_proot_python", lambda distro: (True, ""))
+    monkeypatch.setattr(mgr, "list_proot_inbox", lambda: ["catatan.txt", "data.csv"])
+    pending = mgr.prepare_python_run("hello.py")
+    assert pending["inbox"] == ["catatan.txt", "data.csv"]
+
+
+def test_queue_python_exec_shows_inbox_only_when_nonempty():
+    from cyhoedduss.app import NexusApplication
+
+    outputs = []
+    app = NexusApplication.__new__(NexusApplication)
+    app.output = outputs.append
+
+    app._queue_python_exec({
+        "script": "total.py",
+        "backend": "proot-debian",
+        "preview": "print(60)",
+        "inputs": [],
+        "inbox": ["lama.txt"],
+    })
+    assert "📥 File inbox yang ikut disalin: lama.txt" in outputs[-1]
+    assert "/proot clean --inbox" in outputs[-1]
+
+    outputs.clear()
+    app._queue_python_exec({
+        "script": "total.py",
+        "backend": "proot-debian",
+        "preview": "print(60)",
+        "inputs": [],
+        "inbox": [],
+    })
+    assert "File inbox" not in outputs[-1]

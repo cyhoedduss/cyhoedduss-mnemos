@@ -4116,6 +4116,17 @@ class NexusApplication:
 
     def _conversation_suggestions(self):
         suggestions = list(self.commands.completion_commands())
+        suggestions.extend((
+            "/proot",
+            "/proot list",
+            "/proot import",
+            "/proot export",
+            "/proot clean",
+            "/python",
+            "/python on",
+            "/python off",
+            "/python status",
+        ))
         if self.selected_provider == "deepseek_web":
             suggestions.extend((
                 "/ds-search on",
@@ -4403,6 +4414,13 @@ class NexusApplication:
             ("/storage info", "Status folder kerja storage"),
             ("/storage access on|off|status", "Atur izin baca & tulis storage untuk Agent"),
             ("/brankas", "Brankas enkripsi/dekripsi file .cyenc (terpisah)"),
+            ("/proot list", "Daftar inbox & job workspace proot"),
+            ("/proot import FILE", "Salin file storage ke inbox proot"),
+            ("/proot export JOB FILE", "Ekspor file job ke storage (nama opsional)"),
+            ("/proot clean TARGET", "Hapus job_id, --all, atau --inbox"),
+            ("/python on", "Aktifkan eksekusi Python di proot"),
+            ("/python off", "Matikan eksekusi Python"),
+            ("/python status", "Lihat status eksekusi Python"),
             ("/ui plain", "Ganti ke antarmuka teks biasa"),
             ("/ui curses", "Ganti ke antarmuka terminal penuh"),
             ("/ui web", "Ganti ke antarmuka Web Chat"),
@@ -4420,6 +4438,7 @@ class NexusApplication:
             "/persona address": "Persona & Vault",
             "/agent on": "Agent, Skill & Otomasi",
             "/storage list": "File & Storage",
+            "/proot list": "Proot",
             "/exit": "Sistem",
             "/ui plain": "Antarmuka & Khusus",
         }
@@ -4619,6 +4638,7 @@ class NexusApplication:
             "/persona address": "Persona & Vault",
             "/agent on": "Agent, Skill & Otomasi",
             "/storage list": "File & Storage",
+            "/proot list": "Proot",
             "/exit": "Sistem",
             "/ui plain": "Antarmuka & Khusus",
         }
@@ -4679,6 +4699,10 @@ class NexusApplication:
         self.output(
             f"  Antarmuka          : {self._conversation_ui_label()}"
         )
+        py_on = _os.environ.get("CYHOEDDUSS_ALLOW_PY") == "1"
+        py_backend = (_os.environ.get("CYHOEDDUSS_PY_BACKEND") or "auto").strip().lower()
+        py_label = f"AKTIF ({py_backend})" if py_on else "MATI"
+        self.output(f"  Python (proot)     : {py_label}")
 
         vault_unlocked = bool(
             getattr(self.vault, "is_unlocked", False)
@@ -5428,6 +5452,12 @@ class NexusApplication:
                 warn_line = "⚠ Script ini bisa mengakses SEMUA data aplikasi. Baca seluruhnya. [backend: termux-native — tanpa isolasi filesystem]"
             if item.get("inputs"):
                 warn_line += "\n📎 File yang akan disalin ke proot: " + ", ".join(src for _r, src, _h in item["inputs"])
+            if item.get("inbox"):
+                warn_line += (
+                    "\n📥 File inbox yang ikut disalin: "
+                    + ", ".join(str(name) for name in item["inbox"])
+                    + " (kosongkan dengan /proot clean --inbox)"
+                )
             self.output(
                 f"{warn_line}\n"
                 f"📄 Script '{item['script']}' (ketik 'ya' untuk menjalankan):\n"

@@ -76,6 +76,14 @@ _EXACT_COMMAND_MAP = {
     "/storage_access_on": "/storage access on",
     "/storage_access_off": "/storage access off",
     "/storage_access_status": "/storage access status",
+    "/proot": "/proot list",
+    "/proot_list": "/proot list",
+    "/proot_clean_all": "/proot clean --all",
+    "/proot_clean_inbox": "/proot clean --inbox",
+    "/python": "/python status",
+    "/python_on": "/python on",
+    "/python_off": "/python off",
+    "/python_status": "/python status",
 }
 
 _ARG_COMMAND_MAP = {
@@ -111,6 +119,9 @@ _ARG_COMMAND_MAP = {
     "/schedule_pause": ("/schedule pause", "Contoh: /schedule_pause 1"),
     "/schedule_resume": ("/schedule resume", "Contoh: /schedule resume 1"),
     "/schedule_delete": ("/schedule delete", "Contoh: /schedule delete 1"),
+    "/proot_import": ("/proot import", "Contoh: /proot_import data.csv"),
+    "/proot_export": ("/proot export", "Contoh: /proot_export run_1234abcd hasil.txt"),
+    "/proot_clean": ("/proot clean", "Contoh: /proot_clean run_1234abcd | --all | --inbox"),
 }
 
 _TERMINAL_ONLY_VAULT_SUBCOMMANDS = frozenset({

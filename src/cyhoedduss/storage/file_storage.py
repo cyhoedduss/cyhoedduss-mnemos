@@ -1616,6 +1616,10 @@ class FileStorageManager:
         if backend == "proot-debian":
             result["proot_distro"] = self._proot_distro_name()
             result["inputs"] = self._detect_proot_inputs(root, target, code, raw_args)
+            try:
+                result["inbox"] = self.list_proot_inbox()
+            except (ValidationError, OSError):
+                result["inbox"] = []
         return result
 
     def execute_prepared_python(self, pending: dict) -> dict:
