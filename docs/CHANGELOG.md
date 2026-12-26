@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.4.3]
+
+### Diperbaiki
+- Installer memberi batas waktu pada proot; jika macet, proot dilewati dan instalasi tetap selesai.
+
 ## [3.4.2]
 
 ### Diubah

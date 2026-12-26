@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v3.4.2}"
+REF_TAG="${CYHOEDDUSS_REF:-v3.4.3}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v3.4.2 Installer"
+echo "  CYHOEDDUSS-MNEMOS v3.4.3 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -55,16 +55,47 @@ LAUNCHER
     chmod 755 "$PREFIX_BIN/cyhoedduss"
 fi
 
-PROOT_STATUS="tidak dipasang (fallback termux-native)"
+PROOT_STATUS="tidak dipasang (native opt-in)"
+if [ -t 1 ]; then
+    C_YELLOW='\033[1;33m'
+    C_RED='\033[1;31m'
+    C_RESET='\033[0m'
+else
+    C_YELLOW=''
+    C_RED=''
+    C_RESET=''
+fi
+PROOT_WAIT="${CYHOEDDUSS_PROOT_TIMEOUT:-60}"
+# Semua login diberi batas waktu: di sebagian kernel proot macet tanpa pesan.
+proot_run() {
+    timeout -s KILL "$PROOT_WAIT" proot-distro login --isolated debian -- "$@" </dev/null
+}
+# Uji fork + pipe, pola yang memicu macet.
+proot_check() {
+    proot_run sh -c 'echo ok | cat' >/dev/null 2>&1
+}
+proot_hang_notice() {
+    printf "%b\n" "${C_RED}  -> proot tidak merespons dalam ${PROOT_WAIT} detik (kemungkinan kernel tidak cocok).${C_RESET}"
+    printf "%b\n" "${C_YELLOW}     MNEMOS tetap terpasang. Jangan ketik /python on di perangkat ini.${C_RESET}"
+    printf "%b\n" "${C_YELLOW}     Restart HP, lalu (opsional) hapus: proot-distro remove debian${C_RESET}"
+    PROOT_STATUS="macet di perangkat ini (proot dilewati)"
+}
 if command -v pkg >/dev/null 2>&1; then
     echo "[5/5] Memeriksa workspace terisolasi opsional proot-distro Debian..."
-    if command -v proot-distro >/dev/null 2>&1 && proot-distro login --isolated debian -- python3 -I -c "pass" >/dev/null 2>&1; then
+    rc=1
+    if command -v proot-distro >/dev/null 2>&1; then
+        proot_run python3 -I -c "pass" >/dev/null 2>&1 && rc=0 || rc=$?
+    fi
+    if [ "$rc" = "0" ]; then
         echo "  -> proot-distro + Debian + Python3 sudah siap digunakan."
         PROOT_STATUS="siap (proot-debian)"
+    elif [ "$rc" = "137" ]; then
+        proot_hang_notice
     else
         INSTALL_PROOT="${CYHOEDDUSS_INSTALL_PROOT:-}"
         if [ -z "$INSTALL_PROOT" ]; then
             if [ -t 0 ]; then
+                printf "%b\n" "${C_YELLOW}  Catatan: di sebagian kernel Android proot bisa macet. MNEMOS tetap berjalan tanpa proot.${C_RESET}"
                 read -r -p "  Pasang workspace terisolasi proot-distro Debian + Python (~212 MB)? [y/N]: " ANS || ANS=""
                 case "${ANS,,}" in
                     y|ya|yes) INSTALL_PROOT="1" ;;
@@ -76,19 +107,29 @@ if command -v pkg >/dev/null 2>&1; then
         fi
 
         if [ "$INSTALL_PROOT" = "1" ]; then
-            if (
-                command -v proot-distro >/dev/null 2>&1 || pkg install -y proot-distro
-                proot-distro login --isolated debian -- true >/dev/null 2>&1 || proot-distro install debian
-                proot-distro login --isolated debian -- bash -lc "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends python3 && apt-get clean)"
-            ); then
+            rc=0
+            command -v proot-distro >/dev/null 2>&1 || pkg install -y proot-distro || rc=1
+            if [ "$rc" = "0" ]; then
+                proot_check && rc=0 || rc=$?
+                if [ "$rc" != "0" ] && [ "$rc" != "137" ]; then
+                    proot-distro install debian && { proot_check && rc=0 || rc=$?; }
+                fi
+            fi
+            if [ "$rc" = "0" ]; then
+                PROOT_WAIT=900
+                proot_run bash -lc "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends python3 && apt-get clean)" || rc=$?
+            fi
+            if [ "$rc" = "0" ]; then
                 echo "  -> Workspace proot-distro Debian + Python3 berhasil dipasang."
                 PROOT_STATUS="siap (proot-debian)"
+            elif [ "$rc" = "137" ]; then
+                proot_hang_notice
             else
-                echo "  -> Peringatan: gagal memasang proot-debian. MNEMOS tetap terpasang dengan fallback termux-native."
-                PROOT_STATUS="gagal dipasang (fallback termux-native)"
+                printf "%b\n" "${C_YELLOW}  -> Peringatan: gagal memasang proot-debian. MNEMOS tetap terpasang (eksekusi Python nonaktif tanpa proot; native opt-in).${C_RESET}"
+                PROOT_STATUS="gagal dipasang (native opt-in)"
             fi
         else
-            echo "  -> Dilewati. MNEMOS tetap berjalan normal (eksekusi Python memakai fallback termux-native)."
+            echo "  -> Dilewati. MNEMOS tetap berjalan normal (eksekusi Python nonaktif tanpa proot; native opt-in)."
         fi
     fi
 else
@@ -96,7 +137,7 @@ else
 fi
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v3.4.2 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v3.4.3 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Sandbox  : $PROOT_STATUS"
 echo "Jalankan : cyhoedduss"

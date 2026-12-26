@@ -4081,6 +4081,7 @@ class NexusApplication:
                         if offset_file is not None:
                             try:
                                 offset_file.write_text(str(offset))
+                                _os.chmod(offset_file, 0o600)
                             except OSError:
                                 pass
                     try:
