@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v3.4.0}"
+REF_TAG="${CYHOEDDUSS_REF:-v3.4.1}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v3.4.0 Installer"
+echo "  CYHOEDDUSS-MNEMOS v3.4.1 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -79,7 +79,7 @@ if command -v pkg >/dev/null 2>&1; then
             if (
                 command -v proot-distro >/dev/null 2>&1 || pkg install -y proot-distro
                 proot-distro login --isolated debian -- true >/dev/null 2>&1 || proot-distro install debian
-                proot-distro login --isolated debian -- bash -lc "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)"
+                proot-distro login --isolated debian -- bash -lc "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends python3 && apt-get clean)"
             ); then
                 echo "  -> Workspace proot-distro Debian + Python3 berhasil dipasang."
                 PROOT_STATUS="siap (proot-debian)"
@@ -96,14 +96,14 @@ else
 fi
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v3.4.0 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v3.4.1 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Sandbox  : $PROOT_STATUS"
 echo "Jalankan : cyhoedduss"
 echo "Setup    : cyhoedduss setup"
 echo "Opsional : termux-setup-storage (untuk akses /sdcard/Download/cyhoedduss-storage)"
 echo "Jadwal   : cyhoedduss --install-scheduler (opsional, butuh termux-api)"
-echo "Proot    : pkg install -y proot-distro && proot-distro install debian && proot-distro login --isolated debian -- bash -lc 'apt-get update && apt-get install -y python3'"
+echo "Proot    : pkg install -y proot-distro && proot-distro install debian && proot-distro login --isolated debian -- bash -lc 'apt-get update && apt-get install -y --no-install-recommends python3 && apt-get clean'"
 echo "Web UI   : Pasang WebView Kiosk (opsional, uk.nktnet.webviewkiosk) untuk tampilan fullscreen otomatis."
 echo ""
 echo "Atur fullscreen WebView Kiosk:"

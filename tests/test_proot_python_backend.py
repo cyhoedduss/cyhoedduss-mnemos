@@ -92,7 +92,7 @@ def test_execute_in_proot_zero_bind_and_no_native_retry(tmp_path, monkeypatch):
     assert res["backend"] == "proot-debian"
     assert res["returncode"] == 2
     assert res["stderr"] == "proot boom"
-    assert res["artifacts"] == ["hello.py", "hasil.csv"]
+    assert res["artifacts"] == ["hasil.csv"]
     assert res["proot_job_dir"].startswith("/workspace/jobs/")
 
     cmd = captured["cmd"]
@@ -153,3 +153,73 @@ def test_clean_proot_job_validation(tmp_path, monkeypatch):
     monkeypatch.setattr(mgr, "_run_proot_internal_py", lambda *a, **kw: (0, '["job_1"]', "", False))
     assert mgr.clean_proot_job("job_1")["removed"] == ["job_1"]
     assert mgr.clean_proot_job(remove_all=True)["removed"] == ["job_1"]
+
+
+def test_job_without_output_is_removed(tmp_path, monkeypatch):
+    mgr = _make_storage(tmp_path)
+    monkeypatch.setattr(mgr, "_stage_file_into_proot", lambda *a, **kw: "/workspace/jobs/x/hello.py")
+    monkeypatch.setattr(mgr, "_run_subprocess_with_pgkill", lambda *a, **kw: (0, "", "", False))
+    removed = []
+    monkeypatch.setattr(mgr, "clean_proot_job", lambda jid: removed.append(jid))
+    root = mgr.ensure_ready().resolve()
+    for listed, expected in ((["hello.py", "inbox/a.csv"], 1), ([], 1), (["hello.py", "out.txt"], 1)):
+        monkeypatch.setattr(mgr, "_list_proot_job_files", lambda *a, _l=listed, **kw: _l)
+        mgr._execute_in_proot(root, root / "hello.py", [], 5, "debian", job_id="x")
+        assert len(removed) == expected
+
+
+def test_inbox_copy_only_for_proot():
+    assert "/workspace/inbox" in FileStorageManager._build_python_audit_wrapper(force_home_tmp=True)
+    assert "/workspace/inbox" not in FileStorageManager._build_python_audit_wrapper()
+
+
+def _run_sandboxed(tmp_path, code):
+    import sys
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "s.py").write_text(code.replace("OUT", str(outside)), encoding="utf-8")
+    wrapper = FileStorageManager._build_python_audit_wrapper()
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", wrapper, str(root), str(root / "s.py")],
+        cwd=root, capture_output=True, text=True, timeout=30,
+    )
+    return proc, list(outside.iterdir())
+
+
+def test_sandbox_blocks_directory_fd(tmp_path):
+    proc, leaked = _run_sandboxed(
+        tmp_path,
+        "import os\nfd = os.open('.', os.O_RDONLY)\nos.open('x', os.O_WRONLY | os.O_CREAT, dir_fd=fd)\n",
+    )
+    assert proc.returncode != 0 and "os.open dilarang" in proc.stderr
+    assert leaked == []
+
+
+def test_sandbox_blocks_sqlite_outside(tmp_path):
+    proc, leaked = _run_sandboxed(tmp_path, "import sqlite3\nsqlite3.connect('OUT/x.db')\n")
+    assert proc.returncode != 0
+    assert leaked == []
+
+
+def test_sandbox_still_allows_normal_files(tmp_path):
+    proc, _ = _run_sandboxed(
+        tmp_path,
+        "import os, shutil, sqlite3, tempfile\n"
+        "os.mkdir('d'); open('d/a', 'w').close(); shutil.rmtree('d')\n"
+        "with tempfile.TemporaryDirectory(dir='.') as t: open(t + '/b', 'w').close()\n"
+        "tempfile.TemporaryFile(dir='.').close()\n"
+        "sqlite3.connect(':memory:'); sqlite3.connect('ok.db'); print('ok')\n",
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_session_if_idle(tmp_path):
+    from cyhoedduss.web_chat.session import WebChatSession
+
+    session = WebChatSession(lambda m: None)
+    with session.if_idle() as idle:
+        assert idle is True
+    session._outstanding = 1
+    with session.if_idle() as idle:
+        assert idle is False

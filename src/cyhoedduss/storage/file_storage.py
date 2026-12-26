@@ -1065,6 +1065,10 @@ class FileStorageManager:
             "_ROOT = os.path.realpath(sys.argv[1])\n"
             "_TARGET = os.path.realpath(sys.argv[2])\n"
             + home_override
+            + ("if os.path.isdir('/workspace/inbox'):\n"
+               "    import shutil\n"
+               "    shutil.copytree('/workspace/inbox', os.path.join(_ROOT, 'inbox'), dirs_exist_ok=True)\n"
+               if force_home_tmp else "")
             + "_READ_ALLOW = tuple(os.path.realpath(os.path.join(p, 'lib')) for p in (sys.prefix, sys.base_prefix, sys.exec_prefix) if p)\n"
             "_SITE_ALLOW = tuple(os.path.realpath(p) for p in sys.path if p and ('site-packages' in p or 'dist-packages' in p or 'lib/python' in p))\n"
             "_SAFE_PREFIXES = _READ_ALLOW + _SITE_ALLOW\n"
@@ -1089,6 +1093,8 @@ class FileStorageManager:
             "def _audit(event, args):\n"
             "    if event == 'open' and args:\n"
             "        path_arg = args[0]\n"
+            "        if len(args) > 1 and args[1] is None and isinstance(path_arg, (str, bytes)) and os.path.isdir(path_arg):\n"
+            "            raise PermissionError('Membuka folder lewat os.open dilarang di sandbox')\n"
             "        mode_arg = str(args[1]) if len(args) > 1 and args[1] else 'r'\n"
             "        flags_arg = args[2] if len(args) > 2 and isinstance(args[2], int) else 0\n"
             "        is_w = any(c in mode_arg for c in ('w', 'a', 'x', '+')) or bool(flags_arg & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC))\n"
@@ -1102,8 +1108,18 @@ class FileStorageManager:
             "        _check_path(args[0], write=False)\n"
             "    elif event in ('os.symlink', 'os.link', 'os.mkfifo', 'os.mknod', 'subprocess.Popen', 'os.system', 'os.popen', 'os.exec', 'os.fork', 'os.forkpty', 'os.posix_spawn', 'pty.spawn', 'ctypes.dlopen', 'ctypes.dlsym'):\n"
             "        raise PermissionError(f'Operasi sistem {event} dilarang di sandbox')\n"
+            "    elif event == 'sqlite3.connect' and args:\n"
+            "        db = os.fsdecode(args[0])\n"
+            "        if db.startswith('file:'):\n"
+            "            raise PermissionError('URI sqlite dilarang di sandbox')\n"
+            "        if db not in ('', ':memory:'):\n"
+            "            _check_path(db, write=True)\n"
             "    elif event in ('socket.connect', 'socket.sendto', 'socket.sendmsg', 'socket.bind', 'socket.getaddrinfo'):\n"
             "        raise PermissionError('Operasi jaringan dilarang di sandbox storage')\n"
+            "import shutil\n"
+            "shutil._use_fd_functions = False\n"
+            "if hasattr(shutil, '_rmtree_unsafe'):\n"
+            "    shutil._rmtree_impl = shutil._rmtree_unsafe\n"
             "sys.argv = [_TARGET] + sys.argv[3:]\n"
             "sys.addaudithook(_audit)\n"
             "runpy.run_path(_TARGET, run_name='__main__')\n"
@@ -1111,6 +1127,33 @@ class FileStorageManager:
 
     PROOT_WORKSPACE_ROOT = "/workspace/jobs"
     PROOT_MAX_EXPORT_BYTES = 20 * 1024 * 1024
+    PROOT_INBOX = "/workspace/inbox"
+
+    def _proot_inbox_call(self, distro: str, clear: bool = False) -> list[str]:
+        code = (
+            "import json, os, shutil, sys\n"
+            "d = sys.argv[1]\n"
+            "names = sorted(os.listdir(d)) if os.path.isdir(d) else []\n"
+            "if sys.argv[2] == '1' and names:\n"
+            "    shutil.rmtree(d)\n"
+            "print(json.dumps(names))\n"
+        )
+        rc, out, err, timed_out = self._run_proot_internal_py(
+            distro, code, [self.PROOT_INBOX, "1" if clear else "0"], work_dir="/", timeout=15
+        )
+        if timed_out or rc != 0:
+            raise ValidationError(f"Gagal mengakses inbox proot: {(err or '').strip()[:300] or f'rc={rc}'}")
+        import json
+        try:
+            return json.loads((out or "").strip() or "[]")
+        except ValueError as exc:
+            raise ValidationError("Output inbox proot tidak valid.") from exc
+
+    def list_proot_inbox(self) -> list[str]:
+        return self._proot_inbox_call(self._proot_distro_name())
+
+    def clean_proot_inbox(self) -> list[str]:
+        return self._proot_inbox_call(self._proot_distro_name(), clear=True)
 
     @staticmethod
     def _validate_proot_job_id(job_id: str) -> str:
@@ -1274,21 +1317,30 @@ class FileStorageManager:
         except Exception as exc:
             raise ValidationError("Output daftar job proot tidak valid.") from exc
 
-    def import_to_proot_job(self, rel_path: str, job_id: str | None = None) -> dict:
+    def import_to_proot_inbox(self, rel_path: str) -> dict:
         distro = self._proot_distro_name()
         ok, reason = self._probe_proot_python(distro)
         if not ok:
             raise ValidationError(f"Workspace proot tidak tersedia ({distro}): {reason}")
         src_file = self.resolve_file(rel_path)
-        jid = self._validate_proot_job_id(job_id or f"job_{uuid4().hex[:8]}")
-        dest_rel = src_file.name
-        container_path = self._stage_file_into_proot(src_file, dest_rel, jid, distro)
-        return {
-            "job_id": jid,
-            "source": src_file.relative_to(self.ensure_ready().resolve()).as_posix(),
-            "container_path": container_path,
-            "distro": distro,
-        }
+        name = self._validate_proot_rel_path(src_file.name)
+        code = (
+            "import os, shutil, sys\n"
+            "os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)\n"
+            "shutil.copyfile(sys.argv[1], sys.argv[2])\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="mnemos_stage_in_") as td:
+            shutil.copyfile(src_file, Path(td) / name)
+            rc, _out, err, timed_out = self._run_proot_internal_py(
+                distro,
+                code,
+                [f"/stage_in/{name}", f"{self.PROOT_INBOX}/{name}"],
+                binds=[f"{td}:/stage_in"],
+                work_dir="/",
+            )
+        if timed_out or rc != 0:
+            raise ValidationError(f"Gagal menyalin ke inbox proot: {(err or '').strip()[:300] or f'rc={rc}'}")
+        return {"name": name, "script_path": f"inbox/{name}", "distro": distro}
 
     def export_from_proot_job(
         self,
@@ -1335,6 +1387,11 @@ class FileStorageManager:
                 raise ValidationError("File hasil ekspor tidak ditemukan.")
             out_dir.mkdir(parents=True, exist_ok=True)
             final_path = out_dir / out_name
+            stem, suffix = Path(out_name).stem, Path(out_name).suffix
+            n = 1
+            while final_path.exists():
+                final_path = out_dir / f"{stem}_{n}{suffix}"
+                n += 1
             shutil.copyfile(staged_out, final_path)
         return {
             "job_id": jid,
@@ -1415,7 +1472,16 @@ class FileStorageManager:
         rc, out, err, timed_out = self._run_subprocess_with_pgkill(
             cmd, cwd=str(root), env=os.environ.copy(), timeout=timeout,
         )
-        artifacts = self._list_proot_job_files(distro, jid)
+        listed = [f for f in self._list_proot_job_files(distro, jid) if not f.startswith("inbox/")]
+        script_name = Path(rel_script).name
+        artifacts = [f for f in listed if f != script_name]
+        # Hapus hanya jika daftar terbaca dan isinya cuma salinan skrip
+        if listed == [script_name]:
+            try:
+                self.clean_proot_job(jid)
+                jid, container_root = "", ""
+            except ValidationError:
+                pass
         return {
             "script": rel_script,
             "backend": "proot-debian",

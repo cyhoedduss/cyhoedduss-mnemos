@@ -2731,10 +2731,16 @@ class NexusApplication:
             }
 
         def apply_web_action(payload):
+            if payload.get("action") not in ("new_session", "select_session", "delete_session",
+                                             "select_provider", "select_model"):
+                return _run_web_action(payload)
+            with session.if_idle() as idle:
+                if not idle:
+                    raise ValueError("Tunggu jawaban selesai sebelum mengganti sesi atau model.")
+                return _run_web_action(payload)
+
+        def _run_web_action(payload):
             action = payload.get("action")
-            if action in ("new_session", "select_session", "delete_session",
-                          "select_provider", "select_model") and getattr(session, "busy", False):
-                raise ValueError("Tunggu jawaban selesai sebelum mengganti sesi atau model.")
             if action in ("new_session", "select_session", "delete_session"):
                 self._pending_python_exec = None
             with state_lock:
@@ -8284,21 +8290,23 @@ class NexusApplication:
             sub = parts[1].lower() if len(parts) > 1 else "list"
             if sub == "list":
                 jobs = self.file_storage.list_proot_jobs()
+                inbox = self.file_storage.list_proot_inbox()
+                if inbox:
+                    self.output("Inbox (dibaca skrip sebagai inbox/<nama>): " + ", ".join(inbox))
                 if not jobs:
                     self.output("Workspace proot (/workspace/jobs) masih kosong.")
                 else:
                     lines = ["Workspace proot (/workspace/jobs):"]
                     for j in jobs:
-                        flist = ", ".join(j.get("files") or []) or "(kosong)"
+                        flist = ", ".join(f for f in j.get("files") or [] if not f.startswith("inbox/")) or "(kosong)"
                         lines.append(f"- {j['job_id']}: {flist}")
                     self.output("\n".join(lines))
                 return
             if sub == "import":
-                if len(parts) < 3:
-                    raise ValidationError("Gunakan: /proot import <path_di_storage> [job_id]")
-                jid = parts[3] if len(parts) > 3 else None
-                res = self.file_storage.import_to_proot_job(parts[2], job_id=jid)
-                self.output(f"Berhasil masuk ke workspace proot: {res['container_path']} (job_id={res['job_id']})")
+                if len(parts) != 3:
+                    raise ValidationError("Gunakan: /proot import <path_di_storage> (job_id tidak dipakai lagi)")
+                res = self.file_storage.import_to_proot_inbox(parts[2])
+                self.output(f"Masuk ke inbox. Di skrip, baca sebagai '{res['script_path']}'.")
                 return
             if sub == "export":
                 if len(parts) < 4:
@@ -8309,7 +8317,11 @@ class NexusApplication:
                 return
             if sub == "clean":
                 if len(parts) < 3:
-                    raise ValidationError("Gunakan: /proot clean <job_id> | /proot clean --all")
+                    raise ValidationError("Gunakan: /proot clean <job_id> | --all | --inbox")
+                if parts[2] == "--inbox":
+                    names = self.file_storage.clean_proot_inbox()
+                    self.output(f"Inbox dikosongkan ({len(names)} file).")
+                    return
                 if parts[2] == "--all":
                     res = self.file_storage.clean_proot_job(remove_all=True)
                 else:
@@ -8320,7 +8332,7 @@ class NexusApplication:
                 else:
                     self.output(f"Job proot dihapus ({len(removed)}): " + ", ".join(removed))
                 return
-            raise ValidationError("Gunakan: /proot list | /proot import <file> [job_id] | /proot export <job_id> <file> [nama] | /proot clean <job_id|--all>")
+            raise ValidationError("Gunakan: /proot list | /proot import <file> | /proot export <job_id> <file> [nama] | /proot clean <job_id|--all|--inbox>")
 
         if ds_command in (
             "/ds-search", "/ds-thinking", "/ds-status",

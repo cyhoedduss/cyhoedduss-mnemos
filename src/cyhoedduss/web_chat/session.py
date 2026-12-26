@@ -1,6 +1,7 @@
 """Sequential conversation worker for CYHOEDDUSS Web Chat."""
 
 from .. import error_log
+import contextlib
 import queue
 import threading
 
@@ -38,6 +39,12 @@ class WebChatSession:
     def busy(self):
         with self._lock:
             return self._outstanding > 0
+
+    @contextlib.contextmanager
+    def if_idle(self):
+        """Tahan submit() selama blok berjalan; hasilkan True jika tidak ada job."""
+        with self._lock:
+            yield self._outstanding == 0
 
     @property
     def exit_requested(self):

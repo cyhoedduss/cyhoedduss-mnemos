@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.4.1]
+
+### Diperbaiki
+- Sandbox Python: tulis ke luar storage lewat `dir_fd` dan `sqlite3.connect` kini ditolak.
+- Web UI: ganti sesi/model tidak bisa lagi menyelip di antara cek `busy` dan job baru.
+- `/proot import` kini masuk ke inbox yang disalin ke tiap job, sehingga bisa dibaca skrip.
+- `/proot export` tidak lagi menimpa file bernama sama.
+- Job tanpa file hasil dihapus otomatis.
+- Installer memakai `--no-install-recommends`.
+- Full test suite: `1027 passed, 3 skipped`.
+
 ## [3.4.0] - 2026-12-26
 
 ### Ditambahkan
