@@ -3,6 +3,8 @@
 import asyncio
 import json
 import getpass
+import os as _os
+from pathlib import Path as _Path
 import re
 import shutil
 import sys
@@ -5424,6 +5426,8 @@ class NexusApplication:
                 warn_line = "⚠ Script berjalan di sandbox terisolasi terbatas (bukan VM). Baca seluruhnya. [backend: proot-debian]"
             else:
                 warn_line = "⚠ Script ini bisa mengakses SEMUA data aplikasi. Baca seluruhnya. [backend: termux-native — tanpa isolasi filesystem]"
+            if item.get("inputs"):
+                warn_line += "\n📎 File yang akan disalin ke proot: " + ", ".join(src for _r, src, _h in item["inputs"])
             self.output(
                 f"{warn_line}\n"
                 f"📄 Script '{item['script']}' (ketik 'ya' untuk menjalankan):\n"
@@ -8247,6 +8251,11 @@ class NexusApplication:
         manager.set_user_address(args[1])
         self.output("Nama panggilan berhasil disimpan.")
 
+    def _remind_pending_python(self):
+        item = getattr(self, "_pending_python_exec", None)
+        if isinstance(item, dict) and item.get("script"):
+            self.output(f"⏳ Skrip '{item['script']}' BELUM dijalankan. Ketik 'ya' untuk menjalankan.")
+
     def handle_line(self, line):
         text = line.strip()
         if not text:
@@ -8262,6 +8271,10 @@ class NexusApplication:
                     summary_lines = [
                         f"[Hasil Eksekusi: {res['script']} | backend={res.get('backend', 'termux-native')}{job_info} | returncode={res['returncode']}]",
                     ]
+                    if res.get("exported"):
+                        summary_lines.append("Hasil tersimpan di storage: " + ", ".join(res["exported"]))
+                    if res.get("export_errors"):
+                        summary_lines.append("Gagal disalin: " + "; ".join(res["export_errors"]))
                     if res.get("artifacts"):
                         summary_lines.append(
                             "File di workspace proot (" + res.get("proot_job_dir", "") + "): "
@@ -8279,12 +8292,30 @@ class NexusApplication:
                         f"Berikut output sistem:\n{exec_report}\n\n"
                         "Tolong rangkum hasilnya atau perbaiki jika ada error."
                     )
+                    self._remind_pending_python()
                     return
             self._chat(text)
+            self._remind_pending_python()
             return
 
         parts = text.split()
         ds_command = parts[0].lower()
+
+        if ds_command == "/python":
+            choice = parts[1].lower() if len(parts) > 1 else "status"
+            if choice == "on":
+                _python_flag_path().write_text("on\n", encoding="utf-8")
+                _os.environ["CYHOEDDUSS_ALLOW_PY"] = "1"
+                _os.environ["CYHOEDDUSS_PY_BACKEND"] = "proot"
+                self.output("Eksekusi Python AKTIF (hanya di proot) dan tersimpan. Tiap skrip tetap minta 'ya'.")
+            elif choice == "off":
+                _python_flag_path().unlink(missing_ok=True)
+                _os.environ["CYHOEDDUSS_ALLOW_PY"] = "0"
+                self.output("Eksekusi Python dimatikan.")
+            else:
+                on = _os.environ.get("CYHOEDDUSS_ALLOW_PY") == "1"
+                self.output(f"Eksekusi Python: {'aktif' if on else 'mati'}. Gunakan /python on | off")
+            return
 
         if ds_command == "/proot":
             sub = parts[1].lower() if len(parts) > 1 else "list"
@@ -8982,8 +9013,19 @@ def uninstall_termux_scheduler() -> int:
     return 0
 
 
+def _python_flag_path():
+    return _Path.home() / ".cyhoedduss_python_on"
+
+
+def _apply_python_setting():
+    if "PYTEST_CURRENT_TEST" not in _os.environ and _python_flag_path().is_file():
+        _os.environ["CYHOEDDUSS_ALLOW_PY"] = "1"
+        _os.environ["CYHOEDDUSS_PY_BACKEND"] = "proot"
+
+
 def main(argv=None):
     error_log.install_hooks()
+    _apply_python_setting()
     args = sys.argv[1:] if argv is None else list(argv)
     if args == ["--run-due-jobs"]:
         app = NexusApplication()

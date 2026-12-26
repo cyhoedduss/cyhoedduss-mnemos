@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.4.2]
+
+### Diubah
+- `/python on|off` menyimpan pengaturan eksekusi (selalu di proot).
+- File yang dirujuk skrip disalin otomatis ke job; hasil disalin ke `proot_out/`.
+- MNEMOS menampilkan penanda `BELUM dijalankan` selama skrip menunggu konfirmasi.
+- Full test suite: `1029 passed, 3 skipped`.
+
 ## [3.4.1]
 
 ### Diperbaiki

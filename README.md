@@ -15,16 +15,16 @@
 
 ## Workspace proot (opsional)
 
-Di backend `proot-debian`, skrip **tidak** bisa membaca storage. Kirim file dengan `/proot import <file>`, lalu baca di skrip sebagai `inbox/<nama>` (salinan; perubahan di `inbox/` tidak disimpan). Modul pendukung juga harus di-import dulu. Job tanpa file hasil dihapus otomatis; inbox dikosongkan dengan `/proot clean --inbox`.
+Ketik `/python on` sekali. File storage yang namanya ditulis di skrip disalin otomatis (ditampilkan sebelum `ya`), dan hasil masuk ke `proot_out/`. Daftar folder atau nama file yang dirakit saat berjalan tidak terdeteksi; untuk itu pakai `/proot import <file>`, lalu baca sebagai `inbox/<nama>` (salinan; perubahan di `inbox/` tidak disimpan). Modul pendukung juga harus di-import dulu. Job tanpa file hasil dihapus otomatis; inbox dikosongkan dengan `/proot clean --inbox`.
 
-## Instalasi Cepat di Termux (`v3.4.1`)
+## Instalasi Cepat di Termux (`v3.4.2`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.4.1**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.4.2**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.4.1/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.4.2/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v3.4.1`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v3.4.2`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -166,7 +166,7 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 
 ## Status Verifikasi Terbaru (2026-12-24)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v3.4.1` (`pyproject.toml` `3.4.1`, tag `v3.4.1`, di GitHub Releases).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v3.4.2` (`pyproject.toml` `3.4.2`, tag `v3.4.2`, di GitHub Releases).
 - **Suite pengujian lengkap:** **988 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).

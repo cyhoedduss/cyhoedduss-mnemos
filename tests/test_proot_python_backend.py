@@ -223,3 +223,29 @@ def test_session_if_idle(tmp_path):
     session._outstanding = 1
     with session.if_idle() as idle:
         assert idle is False
+
+
+def test_detect_inputs_only_referenced_storage_files(tmp_path):
+    mgr = _make_storage(tmp_path)
+    root = mgr.ensure_ready().resolve()
+    (root / "data.csv").write_text("1", encoding="utf-8")
+    (root / "rahasia.txt").write_text("x", encoding="utf-8")
+    (root / "bantu.py").write_text("", encoding="utf-8")
+    (root / "a.py").write_text("", encoding="utf-8")
+    code = "import bantu\nopen('data.csv'); open('tidak_ada'); open('../x'); open('a.py')"
+    got = mgr._detect_proot_inputs(root, root / "a.py", code, [])
+    assert sorted(item[0] for item in got) == ["bantu.py", "data.csv"]
+
+
+def test_reminder_only_while_script_pending():
+    from types import SimpleNamespace
+
+    from cyhoedduss.app import NexusApplication
+
+    out = []
+    app = SimpleNamespace(output=out.append, _pending_python_exec=None)
+    NexusApplication._remind_pending_python(app)
+    assert out == []
+    app._pending_python_exec = {"script": "total.py"}
+    NexusApplication._remind_pending_python(app)
+    assert "BELUM dijalankan" in out[0]

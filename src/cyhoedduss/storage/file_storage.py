@@ -1128,6 +1128,75 @@ class FileStorageManager:
     PROOT_WORKSPACE_ROOT = "/workspace/jobs"
     PROOT_MAX_EXPORT_BYTES = 20 * 1024 * 1024
     PROOT_INBOX = "/workspace/inbox"
+    PROOT_AUTO_MAX_FILES = 10
+    PROOT_AUTO_MAX_BYTES = 20 * 1024 * 1024
+
+    def _detect_proot_inputs(self, root: Path, target: Path, code: str, args: list[str]) -> list[list[str]]:
+        """File storage yang disebut skrip (string literal, argumen, modul lokal)."""
+        wanted: list[tuple[Path, str]] = []
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            return []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                wanted.append((root / node.value, node.value))
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+                for name in names:
+                    mod = name.split(".")[0] + ".py"
+                    wanted.append((target.parent / mod, mod))
+        wanted += [(root / a, a) for a in args]
+
+        found: dict[str, str] = {}
+        total = 0
+        for path, rel in wanted:
+            try:
+                rel = self._validate_proot_rel_path(rel)
+                if not path.is_file() or path.is_symlink():
+                    continue
+                real = path.resolve()
+                if any(p.startswith(".") for p in real.relative_to(root).parts):
+                    continue
+            except (ValidationError, OSError, ValueError):
+                continue
+            if real == target or rel == target.name or rel in found:
+                continue
+            total += real.stat().st_size
+            found[rel] = str(real)
+            if len(found) > self.PROOT_AUTO_MAX_FILES or total > self.PROOT_AUTO_MAX_BYTES:
+                raise ValidationError("Terlalu banyak/besar file yang dirujuk skrip untuk disalin ke proot.")
+        return [
+            [rel, Path(real).relative_to(root).as_posix(), hashlib.sha256(Path(real).read_bytes()).hexdigest()]
+            for rel, real in found.items()
+        ]
+
+    def _export_proot_outputs(self, root: Path, res: dict, inputs: list) -> None:
+        """Salin hasil job ke proot_out/; input yang tidak berubah dilewati."""
+        unchanged = {rel: digest for rel, _src, digest in inputs}
+        jid = res.get("job_id")
+        exported, errors = [], []
+        names = res.get("artifacts") or []
+        for name in names[: self.PROOT_AUTO_MAX_FILES]:
+            try:
+                dest = self.export_from_proot_job(jid, name)["dest"]
+                out = root / dest
+                if unchanged.get(name) == hashlib.sha256(out.read_bytes()).hexdigest():
+                    out.unlink()
+                    if not any(out.parent.iterdir()):
+                        out.parent.rmdir()
+                else:
+                    exported.append(dest)
+            except (ValidationError, OSError) as exc:
+                errors.append(f"{name}: {exc}")
+        res["exported"], res["export_errors"] = exported, errors
+        res["artifacts"] = [n for n in names if n not in unchanged] if (errors or len(names) > 10) else []
+        if names and not exported and not errors and len(names) <= 10:
+            try:
+                self.clean_proot_job(jid)
+                res["job_id"] = ""
+            except ValidationError:
+                pass
 
     def _proot_inbox_call(self, distro: str, clear: bool = False) -> list[str]:
         code = (
@@ -1546,6 +1615,7 @@ class FileStorageManager:
         }
         if backend == "proot-debian":
             result["proot_distro"] = self._proot_distro_name()
+            result["inputs"] = self._detect_proot_inputs(root, target, code, raw_args)
         return result
 
     def execute_prepared_python(self, pending: dict) -> dict:
@@ -1554,7 +1624,7 @@ class FileStorageManager:
         if os.environ.get("CYHOEDDUSS_ALLOW_PY") != "1":
             raise ValidationError(
                 "Eksekusi Python nonaktif. Sandbox bukan batas keamanan; "
-                "aktifkan sadar risiko dengan: export CYHOEDDUSS_ALLOW_PY=1"
+                "ketik /python on (atau export CYHOEDDUSS_ALLOW_PY=1)"
             )
         root = self.ensure_ready().resolve()
         target = self.resolve_file(str(pending["script"]))
@@ -1577,7 +1647,23 @@ class FileStorageManager:
 
         if backend == "proot-debian":
             distro = str(pending.get("proot_distro") or self._proot_distro_name())
-            return self._execute_in_proot(root, target, args, timeout, distro)
+            inputs = list(pending.get("inputs") or [])
+            sources = []
+            for rel, src, digest in inputs:
+                path = (root / src).resolve()
+                path.relative_to(root)
+                if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                    raise ValidationError(
+                        f"File '{src}' berubah setelah permintaan konfirmasi; silakan minta ulang eksekusi."
+                    )
+                sources.append((path, rel))
+            jid = f"run_{uuid4().hex[:8]}"
+            for path, rel in sources:
+                self._stage_file_into_proot(path, rel, jid, distro)
+            res = self._execute_in_proot(root, target, args, timeout, distro, job_id=jid)
+            if res.get("returncode") == 0:
+                self._export_proot_outputs(root, res, inputs)
+            return res
 
         clean_env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),

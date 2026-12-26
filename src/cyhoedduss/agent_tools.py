@@ -1047,7 +1047,7 @@ def build_readonly_agent_registry(
             if request_python_exec_fn is not None:
                 request_python_exec_fn(pending)
                 return (
-                    f"MENUNGGU KONFIRMASI USER: Jelaskan secara singkat tujuan script "
+                    f"MENUNGGU KONFIRMASI USER. Script BELUM dijalankan: jangan menyatakan sudah berjalan atau menyebut hasil sebelum ada [Hasil Eksekusi] dari sistem. Jelaskan secara singkat tujuan script "
                     f"'{pending['script']}' (backend: {pending.get('backend', 'termux-native')}, argumen: {pending['args'] or '-'}, batas waktu: {pending['timeout_sec']}s), "
                     f"tampilkan cuplikan kode berikut kepada user, lalu minta user mengetik 'ya' untuk menjalankannya.\n"
                     f"Cuplikan kode:\n{pending.get('preview', '')[:1500]}"
@@ -1057,7 +1057,7 @@ def build_readonly_agent_registry(
         if allow_python_exec:
             registry.register(ToolSpec(
                 name="run_storage_python",
-                description="Mengajukan eksekusi script Python (.py) yang ada di folder storage cyhoedduss. Wajib menunggu user mengetik 'ya' sebelum dijalankan.",
+                description="Mengajukan eksekusi script Python (.py) yang ada di folder storage cyhoedduss. Wajib menunggu user mengetik 'ya' sebelum dijalankan. Di skrip pakai path relatif biasa seperti di storage, ditulis sebagai string literal (jangan pakai inbox/); file yang dirujuk disalin otomatis dan hasil disalin ke proot_out/. Laporkan angka/isi hanya dari output sistem, jangan menebak.",
                 parameters={
                     "type": "object",
                     "properties": {
