@@ -108,3 +108,27 @@ def test_plain_ui_activity_line_fits_narrow_terminal(monkeypatch) -> None:
         elif cols == 54:
             assert "read_storage_file" in plain
             assert "(Ctrl+C: stop)" not in plain
+
+
+def test_plain_ui_status_shown_above_prompt_not_mid_output(monkeypatch, capsys) -> None:
+    inputs = iter(["tes", "/back"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    ui = PlainTerminalConversationUI(
+        status="OFFLINE",
+        model_label="gemini · gemini-3.1-flash-lite",
+        color=False,
+    )
+    ui.render_header()
+    capsys.readouterr()
+
+    def on_line(_line):
+        ui.write("jawaban", compact=True)
+        ui.set_status("ONLINE")
+        ui.write("Waktu respons: 1.23 detik\nToken: input=10 | output=5 | total=15", compact=True)
+
+    ui.run(on_line)
+    out = capsys.readouterr().out
+    assert "jawaban\nWaktu respons: 1.23 detik" in out
+    idx_metrics = out.index("Token: input=10 | output=5 | total=15")
+    idx_online = out.rindex("gemini-3.1-flash-lite · online")
+    assert idx_online > idx_metrics

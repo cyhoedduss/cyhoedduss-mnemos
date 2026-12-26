@@ -90,15 +90,7 @@ class PlainTerminalConversationUI:
         return f"{DIM}{BRONZE}{'─' * left}{RESET}{inner}{DIM}{BRONZE}{'─' * right}{RESET}"
 
     def set_status(self, status):
-        new_status = str(status)
-        changed = new_status != self.status
-        self.status = new_status
-        if changed and new_status in ("ONLINE", "OFFLINE") and getattr(self, "_header_shown", False):
-            with self._lock:
-                if self._activity_label and self.color:
-                    sys.stdout.write("\r\033[K")
-                sys.stdout.write(f"{self._render_status_divider()}\n")
-                sys.stdout.flush()
+        self.status = str(status)
 
     def set_vault_status(self, status):
         self.vault_status = str(status)
@@ -813,8 +805,7 @@ class PlainTerminalConversationUI:
 
         try:
             while should_continue():
-                model_tag = self._active_model_short()
-                print(self._centered_divider(model_tag, dim=True), flush=True)
+                print(self._render_status_divider(), flush=True)
                 try:
                     line = self._input_with_completion(prompt)
                 except (EOFError, KeyboardInterrupt):
