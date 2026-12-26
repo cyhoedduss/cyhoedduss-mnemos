@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.2] - 2026-12-26
+
+### Diperbaiki
+- **Web UI Streaming (`app.js`, `style.css`):** menghilangkan getaran scroll naik-turun saat *streaming*, menonaktifkan *auto-scroll* agar fokus baca tidak terganggu (hanya memperbarui tombol panah bawah), menyembunyikan kursor blok saat elemen paragraf/list muncul, dan menghaluskan irama *fade-in* opacity (`60ms`, `0.24s cubic-bezier`).
+- **Keamanan & stabilitas (`00a644e`, 11 file):** menonaktifkan eksekusi Python secara default (`CYHOEDDUSS_ALLOW_PY=1`, tampilkan kode penuh hingga 12.000 karakter + peringatan), pewarisan taint web (`_WEB_TAINT`) ke subagent & penghapusan tool tulis dari `delegate_task`, reload-on-finish di `scheduler.py` + tolak `once@` masa lalu + backup `.bak` file jadwal rusak, kunci ganti sesi/provider/model saat Web UI sibuk (`session.busy`), batal otomatis `_pending_python_exec` sebelum cek `/`, proteksi SSRF `not addr.is_global` + fail-closed DNS + pin IP `http://` + `follow_redirects=False`, blok file/folder dot di workspace tool, perketat regex rahasia `cyhoedduss_smart_memory/store.py`, `read_url` `max_chars=60_000`, `try/except` per job di `run_due_schedules`, persist + final ack offset Telegram, timeout konfirmasi web mengembalikan `None`, dan batas regex `search_text`.
+- **Workspace root eksplisit (`agent_tools.py`):** mengganti fallback `Path.cwd()` ke `CYHOEDDUSS_WORKSPACE_ROOT` / root proyek eksplisit (`parents[2]`) serta memblokir root `$HOME`, `/`, `/sdcard`, dan `/storage/emulated/0`.
+- Full test suite: `1012 passed, 3 skipped`.
+
 ## [3.3.1] - 2026-12-26
 
 ### Diperbaiki
