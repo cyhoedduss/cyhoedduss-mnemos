@@ -1048,7 +1048,7 @@ def build_readonly_agent_registry(
                 request_python_exec_fn(pending)
                 return (
                     f"MENUNGGU KONFIRMASI USER: Jelaskan secara singkat tujuan script "
-                    f"'{pending['script']}' (argumen: {pending['args'] or '-'}, batas waktu: {pending['timeout_sec']}s), "
+                    f"'{pending['script']}' (backend: {pending.get('backend', 'termux-native')}, argumen: {pending['args'] or '-'}, batas waktu: {pending['timeout_sec']}s), "
                     f"tampilkan cuplikan kode berikut kepada user, lalu minta user mengetik 'ya' untuk menjalankannya.\n"
                     f"Cuplikan kode:\n{pending.get('preview', '')[:1500]}"
                 )

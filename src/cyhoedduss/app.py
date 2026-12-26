@@ -5413,8 +5413,13 @@ class NexusApplication:
         self._pending_python_exec = item
         if isinstance(item, dict) and item.get("script"):
             preview = item.get("preview") or ""
+            backend = item.get("backend") or "termux-native"
+            if backend == "proot-debian":
+                warn_line = "⚠ Script berjalan di sandbox terisolasi terbatas (bukan VM). Baca seluruhnya. [backend: proot-debian]"
+            else:
+                warn_line = "⚠ Script ini bisa mengakses SEMUA data aplikasi. Baca seluruhnya. [backend: termux-native — tanpa isolasi filesystem]"
             self.output(
-                f"⚠ Script ini bisa mengakses SEMUA data aplikasi. Baca seluruhnya.\n"
+                f"{warn_line}\n"
                 f"📄 Script '{item['script']}' (ketik 'ya' untuk menjalankan):\n"
                 f"```python\n{preview}\n```"
             )
@@ -8247,9 +8252,16 @@ class NexusApplication:
             if pending_py is not None:
                 if text.casefold() == "ya":
                     res = self.file_storage.execute_prepared_python(pending_py)
+                    job_info = f" | job_id={res['job_id']}" if res.get("job_id") else ""
                     summary_lines = [
-                        f"[Hasil Eksekusi: {res['script']} | returncode={res['returncode']}]",
+                        f"[Hasil Eksekusi: {res['script']} | backend={res.get('backend', 'termux-native')}{job_info} | returncode={res['returncode']}]",
                     ]
+                    if res.get("artifacts"):
+                        summary_lines.append(
+                            "File di workspace proot (" + res.get("proot_job_dir", "") + "): "
+                            + ", ".join(res["artifacts"][:20])
+                            + f" — gunakan `/proot export {res['job_id']} <file>` untuk mengambil ke storage."
+                        )
                     if res.get("stdout"):
                         summary_lines.append("STDOUT:\n" + res["stdout"])
                     if res.get("stderr"):
@@ -8267,6 +8279,48 @@ class NexusApplication:
 
         parts = text.split()
         ds_command = parts[0].lower()
+
+        if ds_command == "/proot":
+            sub = parts[1].lower() if len(parts) > 1 else "list"
+            if sub == "list":
+                jobs = self.file_storage.list_proot_jobs()
+                if not jobs:
+                    self.output("Workspace proot (/workspace/jobs) masih kosong.")
+                else:
+                    lines = ["Workspace proot (/workspace/jobs):"]
+                    for j in jobs:
+                        flist = ", ".join(j.get("files") or []) or "(kosong)"
+                        lines.append(f"- {j['job_id']}: {flist}")
+                    self.output("\n".join(lines))
+                return
+            if sub == "import":
+                if len(parts) < 3:
+                    raise ValidationError("Gunakan: /proot import <path_di_storage> [job_id]")
+                jid = parts[3] if len(parts) > 3 else None
+                res = self.file_storage.import_to_proot_job(parts[2], job_id=jid)
+                self.output(f"Berhasil masuk ke workspace proot: {res['container_path']} (job_id={res['job_id']})")
+                return
+            if sub == "export":
+                if len(parts) < 4:
+                    raise ValidationError("Gunakan: /proot export <job_id> <file_di_job> [nama_tujuan]")
+                dest_name = parts[4] if len(parts) > 4 else None
+                res = self.file_storage.export_from_proot_job(parts[2], parts[3], dest_name=dest_name)
+                self.output(f"Berhasil diekspor ke storage: {res['dest']} ({res['bytes']} byte)")
+                return
+            if sub == "clean":
+                if len(parts) < 3:
+                    raise ValidationError("Gunakan: /proot clean <job_id> | /proot clean --all")
+                if parts[2] == "--all":
+                    res = self.file_storage.clean_proot_job(remove_all=True)
+                else:
+                    res = self.file_storage.clean_proot_job(parts[2])
+                removed = res.get("removed") or []
+                if not removed:
+                    self.output("Tidak ada job proot yang dihapus.")
+                else:
+                    self.output(f"Job proot dihapus ({len(removed)}): " + ", ".join(removed))
+                return
+            raise ValidationError("Gunakan: /proot list | /proot import <file> [job_id] | /proot export <job_id> <file> [nama] | /proot clean <job_id|--all>")
 
         if ds_command in (
             "/ds-search", "/ds-thinking", "/ds-status",

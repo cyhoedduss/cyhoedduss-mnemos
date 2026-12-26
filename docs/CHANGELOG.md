@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.4.0] - 2026-12-26
+
+### Ditambahkan
+- Backend eksekusi Python terisolasi opsional berbasis `proot-distro` Debian (`CYHOEDDUSS_PY_BACKEND=auto|native|proot`, `CYHOEDDUSS_PROOT_DISTRO=debian`), tetap mempertahankan `CYHOEDDUSS_ALLOW_PY=1`, konfirmasi kode penuh, cek `sha256`, `audit_wrapper`, dan blokir jaringan.
+- Arsitektur 2 zona terpisah (zero-bind saat eksekusi): workspace kerja `/workspace/jobs/<job_id>` di dalam Debian terpisah dari `/sdcard/Download/cyhoedduss-storage`; transfer hanya sesaat lewat staging 1-file (`/stage_in` / `/stage_out`) yang langsung tertutup setelah selesai.
+- Perintah manual baru di CLI: `/proot list`, `/proot import <path_di_storage> [job_id]`, `/proot export <job_id> <file_di_job> [nama_tujuan]`, dan `/proot clean <job_id|--all>`.
+- Penghentian timeout seluruh process group (`start_new_session=True` + `os.killpg(..., SIGKILL)`) dan penyesuaian `HOME`/`TMPDIR` di `audit_wrapper` agar tidak tertimpa ke `/root` oleh `proot-distro login`.
+- Unit test mock `tests/test_proot_python_backend.py` dan default `CYHOEDDUSS_PY_BACKEND=native` di `tests/conftest.py` agar suite lama tetap deterministik.
+
+### Diubah
+- Label backend aktif (`[backend: proot-debian]` vs `[backend: termux-native — tanpa isolasi filesystem]`) ditampilkan pada dialog konfirmasi dan laporan eksekusi.
+- `installer.sh` diperbarui dengan langkah opsional `[5/5]` (`[y/N]` default `N`, mendukung `CYHOEDDUSS_INSTALL_PROOT=1|0`, idempotent).
+- Full test suite: `1021 passed, 3 skipped`.
+
 ## [3.3.2] - 2026-12-26
 
 ### Diperbaiki

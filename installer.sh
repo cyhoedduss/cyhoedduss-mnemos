@@ -2,27 +2,27 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v3.3.2}"
+REF_TAG="${CYHOEDDUSS_REF:-v3.4.0}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v3.3.2 Installer"
+echo "  CYHOEDDUSS-MNEMOS v3.4.0 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
-    echo "[1/4] Memperbarui paket Termux..."
+    echo "[1/5] Memperbarui paket Termux..."
     pkg update -y
     pkg install -y python python-cryptography git nodejs
 else
-    echo "[1/4] Melewati pkg (bukan Termux), memeriksa python3 & git..."
+    echo "[1/5] Melewati pkg (bukan Termux), memeriksa python3 & git..."
     command -v python3 >/dev/null 2>&1 || { echo "Error: python3 tidak ditemukan."; exit 1; }
     command -v git >/dev/null 2>&1 || { echo "Error: git tidak ditemukan."; exit 1; }
     command -v node >/dev/null 2>&1 || echo "Catatan: node (Node.js) tidak ditemukan; dibutuhkan hanya untuk provider deepseek_web."
 fi
 
-echo "[2/4] Menyiapkan repositori di $INSTALL_DIR..."
+echo "[2/5] Menyiapkan repositori di $INSTALL_DIR..."
 if [ -d "$INSTALL_DIR/.git" ]; then
     git -C "$INSTALL_DIR" fetch --tags origin
     git -C "$INSTALL_DIR" checkout "$REF_TAG"
@@ -33,7 +33,7 @@ else
     git clone --branch "$REF_TAG" --depth 1 "$REPO_URL" "$INSTALL_DIR"
 fi
 
-echo "[3/4] Menyiapkan virtual environment & dependensi..."
+echo "[3/5] Menyiapkan virtual environment & dependensi..."
 PY_BIN="$(command -v python3 || command -v python)"
 if [ ! -d "$VENV_DIR" ]; then
     "$PY_BIN" -m venv --system-site-packages "$VENV_DIR"
@@ -44,9 +44,9 @@ fi
 
 DEFAULT_PREFIX="/data/data/com.termux/files/usr"
 if [ -n "${CYHOEDDUSS_DIR:-}" ] && [ "$INSTALL_DIR" != "$HOME/MNEMOS" ] && [ "${PREFIX:-$DEFAULT_PREFIX}" = "$DEFAULT_PREFIX" ] && [ "${CYHOEDDUSS_WRITE_LAUNCHER:-0}" != "1" ]; then
-    echo "[4/4] Melewati launcher $PREFIX_BIN/cyhoedduss (CYHOEDDUSS_DIR terisolasi; set PREFIX atau CYHOEDDUSS_WRITE_LAUNCHER=1 untuk menulis)."
+    echo "[4/5] Melewati launcher $PREFIX_BIN/cyhoedduss (CYHOEDDUSS_DIR terisolasi; set PREFIX atau CYHOEDDUSS_WRITE_LAUNCHER=1 untuk menulis)."
 else
-    echo "[4/4] Memasang launcher ke $PREFIX_BIN/cyhoedduss..."
+    echo "[4/5] Memasang launcher ke $PREFIX_BIN/cyhoedduss..."
     mkdir -p "$PREFIX_BIN"
     cat << LAUNCHER > "$PREFIX_BIN/cyhoedduss"
 #!/usr/bin/env bash
@@ -55,13 +55,55 @@ LAUNCHER
     chmod 755 "$PREFIX_BIN/cyhoedduss"
 fi
 
+PROOT_STATUS="tidak dipasang (fallback termux-native)"
+if command -v pkg >/dev/null 2>&1; then
+    echo "[5/5] Memeriksa workspace terisolasi opsional proot-distro Debian..."
+    if command -v proot-distro >/dev/null 2>&1 && proot-distro login --isolated debian -- python3 -I -c "pass" >/dev/null 2>&1; then
+        echo "  -> proot-distro + Debian + Python3 sudah siap digunakan."
+        PROOT_STATUS="siap (proot-debian)"
+    else
+        INSTALL_PROOT="${CYHOEDDUSS_INSTALL_PROOT:-}"
+        if [ -z "$INSTALL_PROOT" ]; then
+            if [ -t 0 ]; then
+                read -r -p "  Pasang workspace terisolasi proot-distro Debian + Python (~212 MB)? [y/N]: " ANS || ANS=""
+                case "${ANS,,}" in
+                    y|ya|yes) INSTALL_PROOT="1" ;;
+                    *) INSTALL_PROOT="0" ;;
+                esac
+            else
+                INSTALL_PROOT="0"
+            fi
+        fi
+
+        if [ "$INSTALL_PROOT" = "1" ]; then
+            if (
+                command -v proot-distro >/dev/null 2>&1 || pkg install -y proot-distro
+                proot-distro login --isolated debian -- true >/dev/null 2>&1 || proot-distro install debian
+                proot-distro login --isolated debian -- bash -lc "command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y python3)"
+            ); then
+                echo "  -> Workspace proot-distro Debian + Python3 berhasil dipasang."
+                PROOT_STATUS="siap (proot-debian)"
+            else
+                echo "  -> Peringatan: gagal memasang proot-debian. MNEMOS tetap terpasang dengan fallback termux-native."
+                PROOT_STATUS="gagal dipasang (fallback termux-native)"
+            fi
+        else
+            echo "  -> Dilewati. MNEMOS tetap berjalan normal (eksekusi Python memakai fallback termux-native)."
+        fi
+    fi
+else
+    echo "[5/5] Melewati setup proot-distro (bukan Termux)."
+fi
+
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v3.3.2 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v3.4.0 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
+echo "Sandbox  : $PROOT_STATUS"
 echo "Jalankan : cyhoedduss"
 echo "Setup    : cyhoedduss setup"
 echo "Opsional : termux-setup-storage (untuk akses /sdcard/Download/cyhoedduss-storage)"
 echo "Jadwal   : cyhoedduss --install-scheduler (opsional, butuh termux-api)"
+echo "Proot    : pkg install -y proot-distro && proot-distro install debian && proot-distro login --isolated debian -- bash -lc 'apt-get update && apt-get install -y python3'"
 echo "Web UI   : Pasang WebView Kiosk (opsional, uk.nktnet.webviewkiosk) untuk tampilan fullscreen otomatis."
 echo ""
 echo "Atur fullscreen WebView Kiosk:"
