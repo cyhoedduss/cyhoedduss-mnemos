@@ -6,7 +6,7 @@ from html.parser import HTMLParser
 import ipaddress
 import re
 import socket
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -138,7 +138,7 @@ def _unwrap_duckduckgo_url(raw_url: str) -> str:
         qs = parse_qs(parsed.query)
         target = qs.get("uddg", [""])[0]
         if target:
-            candidate = unquote(target).strip()
+            candidate = target.strip()
     if not _is_safe_public_url(candidate):
         return ""
     return candidate

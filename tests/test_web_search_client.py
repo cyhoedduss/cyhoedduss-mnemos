@@ -110,3 +110,13 @@ def test_duckduckgo_client_raises_provider_error_on_http_failure():
     )
     with pytest.raises(ProviderError, match="HTTP 503"):
         asyncio.run(client.search("python docs"))
+
+
+def test_unwrap_duckduckgo_url_does_not_double_decode(monkeypatch):
+    from urllib.parse import quote
+    from cyhoedduss.web_search import _unwrap_duckduckgo_url
+
+    monkeypatch.setattr("cyhoedduss.web_search._is_safe_public_url", lambda _url: True)
+    inner = "https://example.com/search?q=a%26b&page=1"
+    ddg = f"https://duckduckgo.com/l/?uddg={quote(inner, safe='')}"
+    assert _unwrap_duckduckgo_url(ddg) == inner

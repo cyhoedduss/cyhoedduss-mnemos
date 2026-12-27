@@ -284,3 +284,8 @@ def test_commands_endpoint_returns_custom_suggestions():
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_web_chat_handler_sets_socket_timeout():
+    handler = create_handler(TOKEN, STATIC_DIR)
+    assert handler.timeout == 30

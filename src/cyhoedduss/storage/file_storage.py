@@ -676,55 +676,82 @@ class FileStorageManager:
         if not isinstance(new_text, str):
             raise ValidationError("Parameter 'new_text' harus berupa teks.")
 
-        target = self.resolve_file(name_or_index)
-        _, ext = _split_name_and_ext(target.name)
-        if ext not in TEXT_CODE_EXTENSIONS:
-            raise ValidationError(
-                f"Edit hanya diizinkan untuk file teks/kode ({ext} tidak didukung)."
-            )
+        with self._io_lock:
+            target = self.resolve_file(name_or_index)
+            _, ext = _split_name_and_ext(target.name)
+            if ext not in TEXT_CODE_EXTENSIONS:
+                raise ValidationError(
+                    f"Edit hanya diizinkan untuk file teks/kode ({ext} tidak didukung)."
+                )
 
-        try:
-            current = target.read_text(encoding="utf-8")
-        except UnicodeDecodeError as exc:
-            raise ValidationError(f"File '{target.name}' bukan teks UTF-8 yang valid.") from exc
+            root = self.ensure_ready().resolve()
+            self._verify_no_symlink_chain(root, target)
 
-        count = current.count(old_text)
-        if count == 0:
-            raise ValidationError(f"Teks target tidak ditemukan di '{target.name}'.")
-        if count > 1 and not replace_all:
-            raise ValidationError(
-                f"Teks target ditemukan {count} kali di '{target.name}'. "
-                "Perjelas old_text agar unik atau aktifkan replace_all."
-            )
+            try:
+                current = target.read_bytes().decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValidationError(f"File '{target.name}' bukan teks UTF-8 yang valid.") from exc
 
-        if replace_all:
-            updated = current.replace(old_text, new_text)
-            replacements = count
-        else:
-            updated = current.replace(old_text, new_text, 1)
-            replacements = 1
+            match_old = old_text
+            match_new = new_text
+            if "\r\n" in current and "\r\n" not in old_text and "\n" in old_text:
+                cand_old = old_text.replace("\n", "\r\n")
+                if cand_old in current:
+                    match_old = cand_old
+                    if "\r\n" not in new_text and "\n" in new_text:
+                        match_new = new_text.replace("\n", "\r\n")
+            elif "\r\n" in current and "\r\n" not in new_text and "\n" in new_text and old_text in current:
+                match_new = new_text.replace("\n", "\r\n")
 
-        payload = updated.encode("utf-8")
-        if len(payload) > self.max_file_bytes:
-            raise ValidationError(
-                f"Ukuran file hasil edit melebihi batas maksimal {format_size(self.max_file_bytes)}."
-            )
+            count = current.count(match_old)
+            if count == 0:
+                raise ValidationError(f"Teks target tidak ditemukan di '{target.name}'.")
+            if count > 1 and not replace_all:
+                raise ValidationError(
+                    f"Teks target ditemukan {count} kali di '{target.name}'. "
+                    "Perjelas old_text agar unik atau aktifkan replace_all."
+                )
 
-        root = self.ensure_ready().resolve()
-        backup_trash_id = self._backup_to_trash(target, root)
-        target.write_bytes(payload)
-        try:
-            os.chmod(target, 0o600)
-        except OSError:
-            pass
-        return {
-            "name": target.name,
-            "replacements": replacements,
-            "size_bytes": len(payload),
-            "size_human": format_size(len(payload)),
-            "backup_trash_id": backup_trash_id,
-            **self._check_python_syntax(target),
-        }
+            if replace_all:
+                updated = current.replace(match_old, match_new)
+                replacements = count
+            else:
+                updated = current.replace(match_old, match_new, 1)
+                replacements = 1
+
+            payload = updated.encode("utf-8")
+            if len(payload) > self.max_file_bytes:
+                raise ValidationError(
+                    f"Ukuran file hasil edit melebihi batas maksimal {format_size(self.max_file_bytes)}."
+                )
+
+            backup_trash_id = self._backup_to_trash(target, root)
+            fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".edit_", suffix=".tmp")
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                try:
+                    os.chmod(tmp_path, 0o600)
+                except OSError:
+                    pass
+                os.replace(tmp_path, target)
+            except BaseException:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            return {
+                "name": target.name,
+                "replacements": replacements,
+                "size_bytes": len(payload),
+                "size_human": format_size(len(payload)),
+                "backup_trash_id": backup_trash_id,
+                **self._check_python_syntax(target),
+            }
 
     def create_dir(self, rel_dir: str) -> dict:
         root = self.ensure_ready().resolve()

@@ -166,3 +166,15 @@ def test_save_stream_blocks_symlink_directory(tmp_path):
     with pytest.raises(ValidationError):
         mgr.save_stream("uploads/evil.txt", io.BytesIO(b"boom"), content_length=4)
     assert not (outside / "evil.txt").exists()
+
+
+def test_edit_for_agent_preserves_crlf_line_endings(tmp_path):
+    from cyhoedduss.storage.file_storage import FileStorageManager
+
+    mgr = FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+    target = tmp_path / "storage" / "win.txt"
+    target.write_bytes(b"satu\r\ndua\r\ntiga\r\n")
+
+    mgr.edit_for_agent("win.txt", "dua\ntiga", "DUA\nTIGA")
+    assert target.read_bytes() == b"satu\r\nDUA\r\nTIGA\r\n"
