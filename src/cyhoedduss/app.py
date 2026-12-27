@@ -622,9 +622,11 @@ class NexusApplication:
                 left_styled=f"\033[1m{gold}{title}{RESET}",
                 right_styled=f"{bronze}{ver}{RESET}",
             ))
+            mode_lbl = f"Mode: {self._safety_mode_label()}"
+            mode_col = sage if mode_lbl.endswith("Seimbang") else gold
             self.output(_box_row(
-                "", label,
-                left_styled="",
+                mode_lbl, label,
+                left_styled=f"{mode_col}{mode_lbl}{RESET}",
                 right_styled=f"{label_color}{label}{RESET}",
             ))
             self.output(_box_row(
@@ -635,7 +637,7 @@ class NexusApplication:
         else:
             self.output(top_line)
             self.output(_box_row(title, ver))
-            self.output(_box_row("", label))
+            self.output(_box_row(f"Mode: {self._safety_mode_label()}", label))
             self.output(_box_row(slogan))
             self.output(bot_plain)
         self._header_rendered = self.interactive_terminal
@@ -728,6 +730,9 @@ class NexusApplication:
         self.output(_status_row("Model", model_val, ivory, "Vault", vault_label, sage if vault_label == "TERBUKA" else soft_red))
         self.output(_status_row("UI", ui_val, ivory, "Memory", memory_label, sage if memory_label == "ON" else soft_red))
         self.output(_status_row("Agent", agent_label, sage if agent_label == "ON" else soft_red, "Storage", storage_label, sage if storage_label == "ON" else soft_red))
+        _sm_label = self._safety_mode_label()
+        _py_label = "ON" if _os.environ.get("CYHOEDDUSS_ALLOW_PY") == "1" else "OFF"
+        self.output(_status_row("Mode", _sm_label, sage if _sm_label == "Seimbang" else gold, "Python", _py_label, soft_red if _py_label == "ON" else muted))
         self.output(f"{gold}{bot_s}{RESET}" if self.color else bot_s)
 
         def _sec_line():
@@ -762,6 +767,7 @@ class NexusApplication:
         self.output(_item("11", "Status Sistem"))
         self.output(_item("12", "Bantuan"))
         self.output(_item("13", "Brankas File (.cyenc)"))
+        self.output(_item("14", "Mode Keamanan & Izin"))
         self.output(_item(" 0", "Keluar", is_muted=True))
         self.output("")
 
@@ -2744,7 +2750,7 @@ class NexusApplication:
             return {
                 "provider": self.selected_provider,
                 "model": effective_model,
-                "provider_label": " · ".join(parts),
+                "provider_label": " · ".join(parts + [f"Mode: {self._safety_mode_label()}"]),
                 "providers": providers,
                 "sessions": sessions,
                 "active_session_id": getattr(self, "_active_conversation_id", None),
@@ -2755,6 +2761,8 @@ class NexusApplication:
                     "active_skill": getattr(self, "_active_skill_name", None),
                     "deep_agent": bool(getattr(self, "_deep_agent_enabled", False)),
                     "skill_nudge": bool(self._is_skill_nudge_enabled()),
+                    "safety_mode": ("balanced" if self._safety_mode_label() == "Seimbang" else "safe"),
+                    "safety_mode_label": self._safety_mode_label(),
                 },
             }
 
@@ -2852,6 +2860,38 @@ class NexusApplication:
                     }
                 elif action == "clear_agent_activity":
                     self._agent_activity_log = []
+                elif action == "get_permissions":
+                    policy = self._get_permission_policy()
+                    return {
+                        "ok": True,
+                        "safety_mode": ("balanced" if self._safety_mode_label() == "Seimbang" else "safe"),
+                        "safety_mode_label": self._safety_mode_label(),
+                        "taint_flags": list(policy.taint.active_flags()),
+                        "grants": policy.list_grants(),
+                        "audit": policy.audit_log.stats_by_tool(),
+                        "state": get_web_state(),
+                    }
+                elif action == "set_safety_mode":
+                    updated = self._set_safety_mode(payload.get("mode"))
+                    if updated is None:
+                        raise ValueError("Mode keamanan tidak valid. Pilih aman atau seimbang.")
+                    return {
+                        "ok": True,
+                        "safety_mode": updated,
+                        "safety_mode_label": self._safety_mode_label(),
+                        "state": get_web_state(),
+                    }
+                elif action == "revoke_permission":
+                    changed, msg = self._revoke_izin(payload.get("provider"), payload.get("permission"))
+                    policy = self._get_permission_policy()
+                    return {
+                        "ok": True,
+                        "revoked": bool(changed),
+                        "message": msg,
+                        "grants": policy.list_grants(),
+                        "audit": policy.audit_log.stats_by_tool(),
+                        "state": get_web_state(),
+                    }
                 elif action == "list_skills":
                     active_name = getattr(self, "_active_skill_name", None)
                     items = []
@@ -4459,6 +4499,8 @@ class NexusApplication:
             ("/storage info", "Status folder kerja storage"),
             ("/storage access on|off|status", "Atur izin baca & tulis storage untuk Agent"),
             ("/undo [status]", "Batalkan perubahan storage terakhir atau lihat status"),
+            ("/safety [aman|seimbang|status]", "Ubah atau lihat mode keamanan"),
+            ("/izin [list|cabut|audit]", "Lihat atau cabut izin provider"),
             ("/brankas", "Brankas enkripsi/dekripsi file .cyenc (terpisah)"),
             ("/proot list", "Daftar inbox & job workspace proot"),
             ("/proot import FILE", "Salin file storage ke inbox proot"),
@@ -4748,6 +4790,7 @@ class NexusApplication:
         py_on = _os.environ.get("CYHOEDDUSS_ALLOW_PY") == "1"
         py_backend = (_os.environ.get("CYHOEDDUSS_PY_BACKEND") or "auto").strip().lower()
         py_label = f"AKTIF ({py_backend})" if py_on else "MATI"
+        self.output(f"  Mode keamanan      : {self._safety_mode_label()}")
         self.output(f"  Python (proot)     : {py_label}")
 
         vault_unlocked = bool(
@@ -5258,6 +5301,13 @@ class NexusApplication:
             return ui.suspend_call(self.secret_fn, prompt)
         return self.secret_fn(prompt)
 
+    def _safety_mode_label(self):
+        try:
+            mode = str(self.config.get("safety_mode") or "safe").strip().lower()
+        except Exception:
+            mode = "safe"
+        return "Seimbang" if mode == "balanced" else "Aman"
+
     def _sync_permission_policy_mode(self, policy=None):
         target = policy if policy is not None else getattr(self, "permission_policy", None)
         if target is None:
@@ -5278,6 +5328,110 @@ class NexusApplication:
 
     def _run_undo(self, expected_undo_id=None):
         return self.file_storage.undo_last(expected_undo_id=expected_undo_id)
+
+    def _set_safety_mode(self, raw_mode):
+        token = str(raw_mode or "").strip().lower()
+        mapping = {
+            "aman": "safe",
+            "safe": "safe",
+            "seimbang": "balanced",
+            "balanced": "balanced",
+        }
+        mode = mapping.get(token)
+        if mode is None:
+            return None
+        self.config.update(safety_mode=mode)
+        self._sync_permission_policy_mode()
+        return mode
+
+    def _format_safety_status(self):
+        try:
+            mode = str(self.config.get("safety_mode") or "safe").strip().lower()
+        except Exception:
+            mode = "safe"
+        policy = self._get_permission_policy()
+        flags = policy.taint.active_flags()
+        if mode == "balanced":
+            header = "Mode keamanan: Seimbang (aksi REVERSIBLE otomatis karena /undo aktif)."
+        else:
+            header = "Mode keamanan: Aman (aksi REVERSIBLE tetap minta konfirmasi sekali)."
+        taint_note = f"Taint aktif: {', '.join(flags)} (memaksa konfirmasi ulang)." if flags else "Taint aktif: bersih."
+        return f"{header} {taint_note} Aksi RISKY dan eksekusi Python tetap wajib konfirmasi."
+
+    def _format_izin_list(self, provider_id=None):
+        grants = self._get_permission_policy().list_grants(provider_id=provider_id)
+        if not grants:
+            return "Belum ada izin khusus (sesi atau permanen) yang aktif."
+        lines = ["Izin aktif per provider:"]
+        for pid, info in grants.items():
+            sess = ", ".join(info.get("session") or []) or "-"
+            prov = ", ".join(info.get("provider") or []) or "-"
+            lines.append(f"- {pid}: sesi=[{sess}] | selalu=[{prov}]")
+        lines.append("Cabut dengan: /izin cabut <provider> [izin]")
+        return "\n".join(lines)
+
+    def _revoke_izin(self, provider_id, permission=None):
+        policy = self._get_permission_policy()
+        pid = str(provider_id or "").strip().lower()
+        perm = str(permission or "").strip().lower() or None
+        if not pid:
+            return False, "Sebutkan nama provider. Contoh: /izin cabut gemini history"
+        changed = policy.revoke(
+            pid,
+            perm,
+            persist_fn=getattr(self, "_persist_history_provider", None),
+        )
+        if changed:
+            scope_txt = f"izin '{perm}'" if perm else "semua izin"
+            return True, f"{scope_txt} untuk provider '{pid}' berhasil dicabut."
+        return False, f"Tidak ada izin aktif yang cocok untuk '{pid}'."
+
+    def _format_izin_audit(self):
+        stats = self._get_permission_policy().audit_log.stats_by_tool()
+        if not stats:
+            return "Audit izin masih kosong."
+        lines = ["Ringkasan audit izin:"]
+        for tool, counts in sorted(stats.items()):
+            summary = ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+            lines.append(f"- {tool}: {summary}")
+        return "\n".join(lines)
+
+    def _menu_safety_and_izin(self):
+        while True:
+            self._clear_screen()
+            self.output("=== Mode Keamanan & Izin ===")
+            self.output(self._format_safety_status())
+            self.output("")
+            self.output("1. Mode Aman (tanya sekali untuk semua ubahan)")
+            self.output("2. Mode Seimbang (REVERSIBLE otomatis dengan /undo)")
+            self.output("3. Lihat izin aktif per provider")
+            self.output("4. Cabut izin provider")
+            self.output("5. Ringkasan audit izin")
+            self.output("0. Kembali")
+            try:
+                pick = self.input_fn("Pilih [0-5] > ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                break
+            if pick == "0" or not pick:
+                break
+            if pick == "1":
+                self._set_safety_mode("safe")
+                self.output(self._format_safety_status())
+            elif pick == "2":
+                self._set_safety_mode("balanced")
+                self.output(self._format_safety_status())
+            elif pick == "3":
+                self.output(self._format_izin_list())
+            elif pick == "4":
+                pid = self.input_fn("Provider (mis. gemini) > ").strip()
+                perm = self.input_fn("Izin spesifik (kosong = semua) > ").strip() or None
+                _, msg = self._revoke_izin(pid, perm)
+                self.output(msg)
+            elif pick == "5":
+                self.output(self._format_izin_audit())
+            else:
+                self.output("Pilihan tidak valid.")
+            self._pause_menu_result()
 
     def _notify_last_undo_if_new(self):
         try:
@@ -8539,6 +8693,36 @@ class NexusApplication:
         parts = text.split()
         ds_command = parts[0].lower()
 
+        if ds_command == "/safety":
+            sub = parts[1].lower() if len(parts) > 1 else "status"
+            if sub == "status":
+                self.output(self._format_safety_status())
+                return
+            updated = self._set_safety_mode(sub)
+            if updated is None:
+                self.output("Gunakan /safety aman, /safety seimbang, atau /safety status.")
+                return
+            self.output(self._format_safety_status())
+            return
+
+        if ds_command == "/izin":
+            sub = parts[1].lower() if len(parts) > 1 else "list"
+            if sub in ("list", "daftar", "status"):
+                prov = parts[2].lower() if len(parts) > 2 else None
+                self.output(self._format_izin_list(provider_id=prov))
+                return
+            if sub in ("cabut", "revoke"):
+                prov = parts[2].lower() if len(parts) > 2 else ""
+                perm = parts[3].lower() if len(parts) > 3 else None
+                _, msg = self._revoke_izin(prov, perm)
+                self.output(msg)
+                return
+            if sub == "audit":
+                self.output(self._format_izin_audit())
+                return
+            self.output("Gunakan /izin [list|cabut <provider> [izin]|audit].")
+            return
+
         if ds_command == "/undo":
             sub = parts[1].lower() if len(parts) > 1 else ""
             if sub == "status":
@@ -8952,7 +9136,7 @@ class NexusApplication:
                 self.render_header()
                 self._show_main_menu()
                 try:
-                    prompt = f"{AMBER_GOLD}Pilihan [0-13] > " if self.color else "Pilihan [0-13] > "
+                    prompt = f"{AMBER_GOLD}Pilihan [0-14] > " if self.color else "Pilihan [0-14] > "
                     try:
                         choice = self.input_fn(prompt).strip()
                     finally:
@@ -8995,6 +9179,8 @@ class NexusApplication:
                         self._help_menu()
                     elif choice == "13":
                         self._menu_brankas()
+                    elif choice == "14":
+                        self._menu_safety_and_izin()
                     elif choice == "0":
                         self.running = False
                     elif choice.startswith("/"):
