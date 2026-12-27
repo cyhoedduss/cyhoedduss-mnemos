@@ -291,6 +291,7 @@ class ScheduleManager:
         *,
         succeeded: bool = True,
         last_output: str | None = None,
+        manual: bool = False,
     ) -> None:
         # Muat ulang di bawah file lock agar perubahan selama job berjalan tidak tertimpa.
         with self._file_lock():
@@ -308,16 +309,28 @@ class ScheduleManager:
                 current.enabled = current.enabled and still_on
                 current.next_run_at = nxt_iso
             elif current.schedule.startswith("once@"):
-                attempts = int(current.retry_count or 0) + 1
-                current.retry_count = attempts
-                if attempts < MAX_ONCE_RETRIES:
-                    current.enabled = True
-                    current.next_run_at = (ref + ONCE_RETRY_DELAY).isoformat(timespec="seconds")
-                    current.last_status = f"retry {attempts}/{MAX_ONCE_RETRIES}: {status}"
+                keep_future = False
+                if manual and current.next_run_at:
+                    try:
+                        nxt_dt = datetime.fromisoformat(current.next_run_at)
+                        if nxt_dt.tzinfo is None:
+                            nxt_dt = nxt_dt.replace(tzinfo=ref.tzinfo)
+                        keep_future = nxt_dt > ref
+                    except ValueError:
+                        keep_future = False
+                if keep_future:
+                    current.last_status = f"error (manual): {status}"
                 else:
-                    current.enabled = False
-                    current.next_run_at = None
-                    current.last_status = f"error (max retry {MAX_ONCE_RETRIES}): {status}"
+                    attempts = int(current.retry_count or 0) + 1
+                    current.retry_count = attempts
+                    if attempts < MAX_ONCE_RETRIES:
+                        current.enabled = True
+                        current.next_run_at = (ref + ONCE_RETRY_DELAY).isoformat(timespec="seconds")
+                        current.last_status = f"retry {attempts}/{MAX_ONCE_RETRIES}: {status}"
+                    else:
+                        current.enabled = False
+                        current.next_run_at = None
+                        current.last_status = f"error (max retry {MAX_ONCE_RETRIES}): {status}"
             else:
                 still_on, nxt_iso = compute_next_after_run(current.schedule, now=ref)
                 current.last_status = f"error: {status}"
@@ -332,6 +345,7 @@ class ScheduleManager:
         run_prompt_fn: Callable[[str], Awaitable[str]],
         deliver_telegram_fn: Callable[[str], Awaitable[Any]] | None = None,
         now: datetime | None = None,
+        manual: bool = False,
     ) -> dict[str, Any]:
         ref = now or datetime.now().astimezone()
         with self._file_lock():
@@ -357,6 +371,7 @@ class ScheduleManager:
                 ref,
                 succeeded=False,
                 last_output=result_text,
+                manual=manual,
             )
             raise
 

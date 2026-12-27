@@ -124,6 +124,8 @@ CYHOEDDUSS-MNEMOS memisahkan secara tegas **2 lokasi akses agen**:
 ## 7. Keamanan Data & Brankas File (`.cyenc`)
 
 - **Credential Vault:** Semua API key dan database riwayat/memori dilindungi enkripsi dengan izin file ketat (`0o700`/`0o600`).
+- **Izin Riwayat di Mode Agent:** Secara default **OFF** demi privasi. Aktifkan per provider dengan `/history allow on` (matikan dengan `/history allow off`, cek dengan `/history allow status`).
+- **Hasil Terakhir Jadwal:** Gunakan `/schedule output NOMOR` untuk melihat output terakhir jadwal yang tersimpan (termasuk saat pengiriman Telegram gagal).
 - **Brankas File Portabel (`.cyenc`):**
   - Melalui menu `13. Brankas File (.cyenc)` atau perintah `/brankas`, kamu bisa mengenkripsi file di `cyhoedduss-storage` menggunakan **AES-256-GCM + Scrypt** dengan passphrase tersendiri.
   - Brankas `.cyenc` **terisolasi total** dari Vault utama, Smart Memory, History, dan **diblokir** dari pembacaan, pemindahan, soft-trash, maupun eksekusi oleh Agent AI.

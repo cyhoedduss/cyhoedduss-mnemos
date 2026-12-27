@@ -243,3 +243,30 @@ def test_run_due_schedules_skips_when_vault_locked(tmp_path):
     cur = app.schedule_manager.get_job(job.job_id)
     assert cur.enabled is True
     assert cur.last_status == "pending"
+
+
+def test_manual_run_failure_keeps_future_once_schedule(tmp_path):
+    now = datetime(2026, 12, 27, 8, 0, tzinfo=timezone(timedelta(hours=7)))
+    sm = ScheduleManager(tmp_path / "schedules.json")
+    job = sm.add_job("besok", "once@2026-12-28 09:00", "Pengingat", deliver="local", now=now)
+    orig_next = job.next_run_at
+
+    async def boom(_p):
+        raise RuntimeError("offline")
+
+    try:
+        asyncio.run(sm.execute_job(job.job_id, run_prompt_fn=boom, now=now, manual=True))
+        assert False, "seharusnya gagal"
+    except RuntimeError:
+        pass
+
+    cur = sm.get_job(job.job_id)
+    assert cur.enabled is True
+    assert cur.next_run_at == orig_next
+    assert cur.retry_count == 0
+    assert "error (manual)" in cur.last_status
+
+
+def test_schedule_output_command(tmp_path):
+    cp = CommandProcessor()
+    assert cp.parse("/schedule output 1").args == ("output", "1")

@@ -6908,14 +6908,20 @@ class NexusApplication:
             if not due:
                 self.output("Tidak ada tugas terjadwal yang jatuh tempo.")
                 return []
-            if not getattr(self.vault, "is_unlocked", False):
-                self.output(
-                    f"Vault masih terkunci — {len(due)} jadwal jatuh tempo dilewati "
-                    "(akan dicoba lagi setelah Vault dibuka)."
-                )
-                return []
+            vault_unlocked = bool(getattr(self.vault, "is_unlocked", False))
+            provider_needs_key = False
+            if not vault_unlocked and self.selected_provider:
+                try:
+                    adapter = self.engine.get_provider(self.selected_provider)
+                    provider_needs_key = bool(getattr(adapter, "requires_credentials", True))
+                except Exception:
+                    provider_needs_key = True
             results = []
+            skipped_locked = 0
             for job in due:
+                if not vault_unlocked and (job.deliver == "telegram" or provider_needs_key):
+                    skipped_locked += 1
+                    continue
                 deliver_fn = (
                     self._deliver_scheduled_telegram
                     if job.deliver == "telegram"
@@ -6935,6 +6941,11 @@ class NexusApplication:
                     continue
                 results.append(res)
                 self.output(f"Jadwal '{res['name']}' selesai ({res['delivered']}): {res['output'][:180]}")
+            if skipped_locked:
+                self.output(
+                    f"Vault masih terkunci — {skipped_locked} jadwal jatuh tempo dilewati "
+                    "(akan dicoba lagi setelah Vault dibuka)."
+                )
             return results
 
     def _handle_storage_command(self, args):
@@ -7105,10 +7116,21 @@ class NexusApplication:
                     job.job_id,
                     run_prompt_fn=self._run_scheduled_prompt,
                     deliver_telegram_fn=deliver_fn,
+                    manual=True,
                 )
             )
             self.output(f"Hasil jadwal '{res['name']}' ({res['delivered']}):")
             self.output(res["output"])
+            return
+        if sub == "output":
+            job = self.schedule_manager.get_job(job_id)
+            self.output(
+                f"Jadwal '{job.name}' | status={job.last_status} | last_run={job.last_run_at or '-'}"
+            )
+            if job.last_output:
+                self.output(job.last_output)
+            else:
+                self.output("Belum ada hasil tersimpan untuk jadwal ini.")
             return
 
     def _chat(self, message):

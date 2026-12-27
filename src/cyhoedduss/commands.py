@@ -23,6 +23,7 @@ class CommandProcessor:
             "tick": 0,
             "add": 1,
             "run": 1,
+            "output": 1,
             "pause": 1,
             "resume": 1,
             "delete": 1,
@@ -268,7 +269,7 @@ class CommandProcessor:
                 if len(parsed) != 1:
                     raise ValidationError(f"Gunakan /schedule {sub}.")
                 return Command(name, (sub,))
-            if sub in ("run", "pause", "resume", "delete"):
+            if sub in ("run", "output", "pause", "resume", "delete"):
                 if len(parsed) != 2:
                     raise ValidationError(f"Gunakan /schedule {sub} NOMOR.")
                 return Command(name, (sub, parsed[1]))
