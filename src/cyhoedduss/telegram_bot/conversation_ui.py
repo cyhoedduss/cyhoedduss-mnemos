@@ -252,9 +252,11 @@ class TelegramConversationUI:
         with self._lock:
             self._confirm_handler = handler if callable(handler) else None
 
-    def confirm(self, tool_name, preview="", arguments=None, timeout=60.0):
+    def confirm(self, tool_name, preview="", arguments=None, timeout=60.0, choices=None, reason=""):
         """Request tool confirmation via Telegram inline buttons; auto-deny if unset."""
         del arguments
+        from ..permission_policy import PermissionChoice, choice_label_id
+
         with self._lock:
             handler = self._confirm_handler
         if handler is None:
@@ -262,22 +264,36 @@ class TelegramConversationUI:
                 f"⚠ Konfirmasi tool '{self._clean(tool_name)}' ditolak otomatis "
                 "(handler tombol Telegram belum aktif)."
             )
-            return False
+            return PermissionChoice.DENY if choices is not None else False
         clean_name = self._clean(tool_name)
+        clean_prev = self._clean(preview or "")
         try:
-            answer = handler(clean_name, self._clean(preview or ""), timeout=timeout)
+            if choices is not None:
+                try:
+                    answer = handler(clean_name, clean_prev, timeout=timeout, choices=choices, reason=reason)
+                except TypeError:
+                    answer = handler(clean_name, clean_prev, timeout=timeout)
+            else:
+                answer = handler(clean_name, clean_prev, timeout=timeout)
         except Exception:
             self.write(f"❌ Konfirmasi '{clean_name}': Ditolak (error)")
-            return False
+            return PermissionChoice.DENY if choices is not None else False
         if answer is None:
             self.write(f"⏱ Konfirmasi '{clean_name}': Kedaluwarsa (ditolak otomatis)")
             return None
+        if isinstance(answer, PermissionChoice):
+            allowed = answer != PermissionChoice.DENY and answer != PermissionChoice.TIMEOUT_DENY
+            icon = "✅" if allowed else "❌"
+            self.write(f"{icon} Konfirmasi '{clean_name}': {choice_label_id(answer)}")
+            return answer if choices is not None else allowed
         allowed = bool(answer)
         self.write(
             f"✅ Konfirmasi '{clean_name}': Diizinkan"
             if allowed
             else f"❌ Konfirmasi '{clean_name}': Ditolak"
         )
+        if choices is not None:
+            return PermissionChoice.ALLOW_ONCE if allowed else PermissionChoice.DENY
         return allowed
 
     def suspend_call(self, fn, *args, **kwargs):

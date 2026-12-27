@@ -229,22 +229,30 @@ class WebChatConversationUI:
                 "type": "clear_messages",
             })
 
-    def confirm(self, tool_name, preview="", arguments=None, timeout=60.0):
+    def confirm(self, tool_name, preview="", arguments=None, timeout=60.0, choices=None, reason=""):
         """Request tool confirmation via browser dialog and wait up to timeout."""
         del arguments
+        from ..permission_policy import PermissionChoice
+
         confirm_id = uuid.uuid4().hex[:12]
-        entry = {"event": threading.Event(), "allowed": False}
+        choice_list = [c.value if isinstance(c, PermissionChoice) else str(c) for c in (choices or ())]
+        entry = {"event": threading.Event(), "allowed": False, "choice": PermissionChoice.DENY}
         with self._lock:
             if self._closed:
-                return False
+                return PermissionChoice.DENY if choices is not None else False
             self._pending_confirms[confirm_id] = entry
-            self._publish_locked({
+            event_payload = {
                 "type": "confirm_request",
                 "confirm_id": confirm_id,
                 "tool": self._clean(tool_name or ""),
                 "preview": self._clean(preview or ""),
                 "timeout": int(timeout),
-            })
+            }
+            if choice_list:
+                event_payload["choices"] = choice_list
+            if reason:
+                event_payload["reason"] = self._clean(reason)
+            self._publish_locked(event_payload)
 
         finished = entry["event"].wait(timeout=max(0.1, float(timeout)))
         with self._lock:
@@ -257,10 +265,14 @@ class WebChatConversationUI:
                     "reason": "timeout",
                 })
                 return None
+            if choices is not None:
+                return entry["choice"]
             return bool(entry["allowed"])
 
-    def resolve_confirm(self, confirm_id, allow):
+    def resolve_confirm(self, confirm_id, allow, choice=None):
         """Resolve a pending browser confirmation request."""
+        from ..permission_policy import PermissionChoice, normalize_choice_token
+
         cid = str(confirm_id or "").strip()
         if not cid:
             return False
@@ -268,12 +280,17 @@ class WebChatConversationUI:
             entry = self._pending_confirms.get(cid)
             if entry is None:
                 return False
-            allowed = bool(allow)
+            parsed = normalize_choice_token(choice) if choice is not None else None
+            if parsed is None:
+                parsed = PermissionChoice.ALLOW_ONCE if bool(allow) else PermissionChoice.DENY
+            allowed = parsed != PermissionChoice.DENY
             entry["allowed"] = allowed
+            entry["choice"] = parsed
             self._publish_locked({
                 "type": "confirm_resolved",
                 "confirm_id": cid,
                 "allowed": allowed,
+                "choice": parsed.value,
             })
         entry["event"].set()
         return True

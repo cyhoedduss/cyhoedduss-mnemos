@@ -570,3 +570,85 @@ class PermissionPolicy:
                 reason="manual_revoke",
             )
         return changed
+
+
+CHOICE_TOKEN_MAP: dict[str, PermissionChoice] = {
+    "allow_once": PermissionChoice.ALLOW_ONCE,
+    "once": PermissionChoice.ALLOW_ONCE,
+    "allow": PermissionChoice.ALLOW_ONCE,
+    "ya": PermissionChoice.ALLOW_ONCE,
+    "allow_session": PermissionChoice.ALLOW_SESSION,
+    "session": PermissionChoice.ALLOW_SESSION,
+    "sess": PermissionChoice.ALLOW_SESSION,
+    "sesi": PermissionChoice.ALLOW_SESSION,
+    "allow_provider": PermissionChoice.ALLOW_PROVIDER,
+    "provider": PermissionChoice.ALLOW_PROVIDER,
+    "prov": PermissionChoice.ALLOW_PROVIDER,
+    "selalu": PermissionChoice.ALLOW_PROVIDER,
+    "always": PermissionChoice.ALLOW_PROVIDER,
+    "deny": PermissionChoice.DENY,
+    "tidak": PermissionChoice.DENY,
+    "tolak": PermissionChoice.DENY,
+    "no": PermissionChoice.DENY,
+}
+
+
+def format_permission_prompt(choices: tuple[PermissionChoice, ...] | None = None) -> str:
+    if choices and len(choices) == 4:
+        return "[1] Ya [2] Sesi [3] Selalu [4] Tidak > "
+    return "[1] Ya  [2] Tidak > "
+
+
+def parse_permission_choice(
+    raw: str,
+    choices: tuple[PermissionChoice, ...] | None = None,
+) -> PermissionChoice:
+    text = str(raw or "").strip().lower()
+    if not text:
+        return PermissionChoice.DENY
+    is_four = bool(choices and len(choices) == 4)
+    if is_four:
+        if text in {"1", "y", "ya", "yes", "once", "sekali"}:
+            return PermissionChoice.ALLOW_ONCE
+        if text in {"2", "s", "sesi", "session", "sess"}:
+            return PermissionChoice.ALLOW_SESSION
+        if text in {"3", "a", "p", "selalu", "always", "provider", "prov"}:
+            return PermissionChoice.ALLOW_PROVIDER
+        return PermissionChoice.DENY
+    if text in {"1", "y", "ya", "yes", "once", "sekali"}:
+        return PermissionChoice.ALLOW_ONCE
+    return PermissionChoice.DENY
+
+
+def normalize_choice_token(
+    token: Any,
+    choices: tuple[PermissionChoice, ...] | None = None,
+) -> PermissionChoice | None:
+    if isinstance(token, PermissionChoice):
+        parsed = token
+    elif isinstance(token, bool):
+        parsed = PermissionChoice.ALLOW_ONCE if token else PermissionChoice.DENY
+    elif isinstance(token, str):
+        parsed = CHOICE_TOKEN_MAP.get(token.strip().lower())
+    else:
+        parsed = None
+    if parsed is None:
+        return None
+    if parsed in (PermissionChoice.ALLOW_SESSION, PermissionChoice.ALLOW_PROVIDER):
+        if choices is not None and parsed not in choices:
+            return PermissionChoice.DENY
+    return parsed
+
+
+def choice_label_id(choice: PermissionChoice | bool | None) -> str:
+    if choice is None:
+        return "Kedaluwarsa (ditolak otomatis)"
+    if isinstance(choice, bool):
+        return "Diizinkan" if choice else "Ditolak"
+    return {
+        PermissionChoice.ALLOW_ONCE: "Diizinkan sekali",
+        PermissionChoice.ALLOW_SESSION: "Diizinkan untuk sesi ini",
+        PermissionChoice.ALLOW_PROVIDER: "Diizinkan selalu (provider ini)",
+        PermissionChoice.DENY: "Ditolak",
+        PermissionChoice.TIMEOUT_DENY: "Kedaluwarsa (ditolak otomatis)",
+    }.get(choice, "Ditolak")

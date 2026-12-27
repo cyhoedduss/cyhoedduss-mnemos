@@ -968,12 +968,19 @@ class HermesTerminalUI:
         except Exception:
             return False
 
-    def confirm(self, tool_name: str, preview: str = "", arguments=None) -> bool:
+    def confirm(self, tool_name: str, preview: str = "", arguments=None, choices=None, reason: str = ""):
         """Ask for tool confirmation safely while suspending prompt_toolkit UI."""
         del arguments
+        from .permission_policy import (
+            PermissionChoice,
+            format_permission_prompt,
+            parse_permission_choice,
+        )
 
-        def _ask() -> bool:
+        def _ask():
             lines = [f"\n⚠ Konfirmasi tool '{tool_name}':"]
+            if reason:
+                lines.append(f"Alasan: {reason}")
             if preview:
                 lines.append(preview)
             header = "\n".join(lines) + "\n"
@@ -984,15 +991,19 @@ class HermesTerminalUI:
             except Exception:
                 print(header, end="", flush=True)
             try:
-                answer = input("Izinkan aksi ini? [y/N] > ").strip().lower()
+                answer = input(format_permission_prompt(choices))
             except (EOFError, KeyboardInterrupt):
-                return False
-            return answer in {"y", "ya", "yes"}
+                return PermissionChoice.DENY if choices is not None else False
+            parsed = parse_permission_choice(answer, choices)
+            if choices is not None:
+                return parsed
+            return parsed != PermissionChoice.DENY
 
         try:
-            return bool(self.suspend_call(_ask))
+            result = self.suspend_call(_ask)
+            return result if choices is not None else bool(result)
         except Exception:
-            return False
+            return PermissionChoice.DENY if choices is not None else False
 
     def wait_for_enter(
         self,

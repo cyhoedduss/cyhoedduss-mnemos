@@ -3240,7 +3240,7 @@ class NexusApplication:
             )
         return None
 
-    def _telegram_confirm_tool(self, client, chat_id, allowed_user_id, tool_name, preview="", timeout=60.0) -> bool:
+    def _telegram_confirm_tool(self, client, chat_id, allowed_user_id, tool_name, preview="", timeout=60.0, choices=None, reason=""):
         try:
             asyncio.get_running_loop()
             in_loop = True
@@ -3249,19 +3249,22 @@ class NexusApplication:
         if in_loop:
             import concurrent.futures
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ex:
-                return _ex.submit(self._telegram_confirm_tool, client, chat_id, allowed_user_id, tool_name, preview, timeout).result()
-        """Send inline Izinkan/Tolak prompt on Telegram and wait for callback_query."""
+                return _ex.submit(self._telegram_confirm_tool, client, chat_id, allowed_user_id, tool_name, preview, timeout, choices, reason).result()
+        """Send inline confirmation prompt on Telegram and wait for callback_query."""
         import time as _time, uuid as _uuid
+        from .permission_policy import PermissionChoice, choice_label_id
         from .telegram_bot.client import build_tool_confirm_keyboard
 
         cid = _uuid.uuid4().hex[:10]
-        keyboard = build_tool_confirm_keyboard(cid)
+        keyboard = build_tool_confirm_keyboard(cid, choices=choices)
         clean_tool = str(tool_name or "tool").strip().replace("`", "")
         clean_prev = str(preview or "").strip()[:1200].replace("```", "` ` `")
         text = f"⚠ **Konfirmasi Tool:** `{clean_tool}`"
+        if reason:
+            text += f"\n_Alasan: {str(reason).strip()[:200]}_"
         if clean_prev:
             text += f"\n```\n{clean_prev}\n```"
-        text += f"\n_Batas waktu: {int(timeout)} detik (default: Tolak)._"
+        text += f"\n_Batas waktu: {int(timeout)} detik (default: Tidak)._"
         try:
             sent = asyncio.run(client.send_message(chat_id, text, reply_markup=keyboard, parse_mode="HTML"))
         except Exception as _exc:
@@ -3295,18 +3298,18 @@ class NexusApplication:
                     pending.append(upd)
                     continue
                 cb_data, cb_id = str(cb.get("data") or "").strip(), cb.get("id")
-                if cb_data == f"confirm:{cid}:allow":
-                    decision = True
+                cb_map = {
+                    f"confirm:{cid}:allow": PermissionChoice.ALLOW_ONCE,
+                    f"confirm:{cid}:once": PermissionChoice.ALLOW_ONCE,
+                    f"confirm:{cid}:sess": PermissionChoice.ALLOW_SESSION,
+                    f"confirm:{cid}:prov": PermissionChoice.ALLOW_PROVIDER,
+                    f"confirm:{cid}:deny": PermissionChoice.DENY,
+                }
+                if cb_data in cb_map:
+                    picked = cb_map[cb_data]
+                    decision = picked if choices is not None else (picked != PermissionChoice.DENY)
                     if cb_id and hasattr(client, "answer_callback_query"):
-                        try: asyncio.run(client.answer_callback_query(cb_id, text="Diizinkan."))
-                        except Exception: pass
-                    if idx + 1 < len(upd_list):
-                        pending.extend(upd_list[idx + 1:])
-                    break
-                if cb_data == f"confirm:{cid}:deny":
-                    decision = False
-                    if cb_id and hasattr(client, "answer_callback_query"):
-                        try: asyncio.run(client.answer_callback_query(cb_id, text="Ditolak."))
+                        try: asyncio.run(client.answer_callback_query(cb_id, text=choice_label_id(picked) + "."))
                         except Exception: pass
                     if idx + 1 < len(upd_list):
                         pending.extend(upd_list[idx + 1:])
@@ -5680,35 +5683,48 @@ class NexusApplication:
             try: ui.stop_activity()
             except Exception: pass
         try:
+            from .permission_policy import format_permission_prompt, parse_permission_choice
             policy = self._get_permission_policy()
             provider_id = getattr(self, "selected_provider", None)
+            decision = policy.evaluate(spec.name, provider_id=provider_id)
+            if decision.allowed:
+                policy.record_auto_decision(spec.name, decision, provider_id=provider_id)
+                return True
+            persist_cb = self._persist_history_provider if spec.name == "history_search" else None
             if has_ui_confirm:
-                answer = ui.confirm(
-                    tool_name=spec.name,
-                    preview=args_preview,
-                    arguments=arguments,
-                )
+                try:
+                    answer = ui.confirm(
+                        tool_name=spec.name,
+                        preview=args_preview,
+                        arguments=arguments,
+                        choices=decision.choices,
+                        reason=decision.reason,
+                    )
+                except TypeError:
+                    answer = ui.confirm(
+                        tool_name=spec.name,
+                        preview=args_preview,
+                        arguments=arguments,
+                    )
                 if answer is None:
                     policy.apply_choice(
                         spec.name, PermissionChoice.TIMEOUT_DENY, provider_id=provider_id
                     )
                     return None
-                allowed = bool(answer)
-                policy.apply_choice(
-                    spec.name,
-                    PermissionChoice.ALLOW_ONCE if allowed else PermissionChoice.DENY,
-                    provider_id=provider_id,
+                picked = answer if isinstance(answer, PermissionChoice) else (
+                    PermissionChoice.ALLOW_ONCE if bool(answer) else PermissionChoice.DENY
                 )
-                return allowed
+                return policy.apply_choice(
+                    spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
+                )
             self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
-            answer = self.input_fn("Izinkan aksi ini? [y/N] > ").strip().lower()
-            allowed = answer in {"y", "ya", "yes"}
-            policy.apply_choice(
-                spec.name,
-                PermissionChoice.ALLOW_ONCE if allowed else PermissionChoice.DENY,
-                provider_id=provider_id,
+            if decision.reason:
+                self.output(f"Alasan: {decision.reason}")
+            answer = self.input_fn(format_permission_prompt(decision.choices))
+            picked = parse_permission_choice(answer, decision.choices)
+            return policy.apply_choice(
+                spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
             )
-            return allowed
         except Exception:
             return False
         finally:
