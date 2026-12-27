@@ -1689,7 +1689,7 @@ class NexusApplication:
                     "telegram_allowed_user_id"
                 ):
                     self.output(
-                        "Catatan: Atur Token & User ID Telegram di menu 7 -> 5 "
+                        "Catatan: Atur Token & User ID Telegram di menu 3 -> 5 "
                         "sebelum memulai percakapan."
                     )
                 else:
@@ -4078,11 +4078,11 @@ class NexusApplication:
             token = self.vault.get("telegram_bot")
             if not token:
                 raise ValidationError(
-                    "Token Bot Telegram belum diatur. Buka menu 7 -> 5 untuk konfigurasi."
+                    "Token Bot Telegram belum diatur. Buka menu 3 -> 5 untuk konfigurasi."
                 )
             if not allowed_user_id:
                 raise ValidationError(
-                    "User ID Telegram belum diatur. Buka menu 7 -> 5 untuk konfigurasi."
+                    "User ID Telegram belum diatur. Buka menu 3 -> 5 untuk konfigurasi."
                 )
             client = TelegramBotClient(token)
         elif not allowed_user_id:
@@ -9518,13 +9518,13 @@ class NexusApplication:
 
                 def _wizard_has_key(pid):
                     try:
-                        return bool(self.vault.is_unlocked and self.vault.get_api_key(pid))
+                        return bool(self.vault.is_unlocked and self.vault.get(pid))
                     except Exception:
                         return False
 
                 def _wizard_save_key(pid, api_key):
                     if self.vault.is_unlocked and api_key:
-                        self.vault.set_api_key(pid, api_key)
+                        self.vault.set(pid, api_key)
 
                 def _wizard_test_conn(pid):
                     if pid in self.engine.list_providers():
@@ -9661,8 +9661,22 @@ def main(argv=None):
         if lowered == "--new":
             NexusApplication().run_cli(setup=False, new_session=True)
             return
+        if lowered in ("--wizard", "wizard"):
+            app = NexusApplication()
+            if not app._ensure_vault_gate():
+                return
+            from .onboarding import run_onboarding_wizard
+            run_onboarding_wizard(
+                input_fn=app.input_fn,
+                secret_fn=app.secret_fn,
+                output=app.output,
+                save_api_key_fn=lambda pid, key: app.vault.set(pid, key) if app.vault.is_unlocked and key else None,
+                has_api_key_fn=lambda pid: bool(app.vault.is_unlocked and app.vault.get(pid)),
+                test_connection_fn=lambda pid: (True, "adapter siap") if pid in app.engine.list_providers() else (False, "provider belum terdaftar"),
+            )
+            return
         if lowered in ("-h", "--help"):
-            print("Penggunaan: cyhoedduss [setup | --new | --run-due-jobs | --install-scheduler [MENIT] | --uninstall-scheduler | --help]")
+            print("Penggunaan: cyhoedduss [setup | --wizard | --new | --run-due-jobs | --install-scheduler [MENIT] | --uninstall-scheduler | --help]")
             print("  cyhoedduss                       Langsung masuk chat (lanjutkan sesi terakhir)")
             print("  cyhoedduss setup                 Buka antarmuka pengaturan lengkap")
             print("  cyhoedduss --new                 Langsung masuk chat dengan sesi baru")
