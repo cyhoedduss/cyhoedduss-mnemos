@@ -80,6 +80,7 @@ _EXACT_COMMAND_MAP = {
     "/proot_list": "/proot list",
     "/proot_clean_all": "/proot clean --all",
     "/proot_clean_inbox": "/proot clean --inbox",
+    "/proot_rebaseline": "/proot rebaseline",
     "/python": "/python status",
     "/python_on": "/python on",
     "/python_off": "/python off",

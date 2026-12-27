@@ -4207,6 +4207,7 @@ class NexusApplication:
             "/proot import",
             "/proot export",
             "/proot clean",
+            "/proot rebaseline",
             "/python",
             "/python on",
             "/python off",
@@ -4506,6 +4507,7 @@ class NexusApplication:
             ("/proot import FILE", "Salin file storage ke inbox proot"),
             ("/proot export JOB FILE", "Ekspor file job ke storage (nama opsional)"),
             ("/proot clean TARGET", "Hapus job_id, --all, atau --inbox"),
+            ("/proot rebaseline", "Perbarui sidik ctime rootfs Debian"),
             ("/python on", "Aktifkan eksekusi Python di proot"),
             ("/python off", "Matikan eksekusi Python"),
             ("/python status", "Lihat status eksekusi Python"),
@@ -8899,7 +8901,11 @@ class NexusApplication:
                 else:
                     self.output(f"Job proot dihapus ({len(removed)}): " + ", ".join(removed))
                 return
-            raise ValidationError("Gunakan: /proot list | /proot import <file> | /proot export <job_id> <file> [nama] | /proot clean <job_id|--all|--inbox>")
+            if sub == "rebaseline":
+                fp_info = self.file_storage.rebaseline_proot_rootfs()
+                self.output(f"Sidik ctime rootfs diperbarui: {fp_info['entries']} entri (sha256: {str(fp_info['sha256'])[:12]}...)")
+                return
+            raise ValidationError("Gunakan: /proot list | /proot import <file> | /proot export <job_id> <file> [nama] | /proot clean <job_id|--all|--inbox> | /proot rebaseline")
 
         if ds_command in (
             "/ds-search", "/ds-thinking", "/ds-status",
