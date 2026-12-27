@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.4.4]
+
+### Diperbaiki
+- Plain UI: cegah spinner auto-wrap di layar sempit dan pindahkan status `online`/`offline` ke atas prompt input.
+- Web Chat: tambah `timeout = 5` pada `WebChatHandler` agar penutupan tidak macet oleh koneksi diam.
+- Storage: `edit_for_agent()` memakai `_io_lock`, cek symlink, mempertahankan akhir baris CRLF, dan menulis secara atomik (`0o600`).
+- Web Search: hapus double-decode `unquote` DuckDuckGo, ikuti redirect aman (maks. 4 hop, anti-SSRF), dan pin IP HTTPS dengan `Host` + `sni_hostname`.
+- Scheduler: lewati job yang butuh kredensial/Telegram saat Vault terkunci (job `local` bebas kredensial tetap jalan), retry `once@` hingga 3x sambil menyimpan `last_output` (kecuali gagal pada `/schedule run` manual masa depan), hitung ulang `next_run_at` saat resume, dan tambah `fcntl.flock` + `run_lock`.
+- Agent & Keamanan: wajibkan izin `history` di mode agent & subagent, tambah batas kata + imbuhan pada pemilihan tool, tambah timeout `delegate_task`, serta tutup/buka ulang pagar kode Telegram sambil menjaga indentasi.
+- Config: daftarkan `active_skill` dan `history_allowed_providers` di `ConfigManager.DEFAULTS`.
+
+### Ditambahkan
+- Perintah `/history allow [on|off|status]` (default **OFF**, persisten) dan `/schedule output NOMOR`.
+- Persistensi skill aktif lintas restart (`active_skill`).
+- Aturan inti keselamatan & verifikasi di prompt sistem agent.
+
+### Diubah
+- Optimasi 12 skill bawaan: `verifikasi-sebelum-selesai` diganti `baca-hemat-token`, `klarifikasi-sebelum-eksekusi` diganti `cadangkan-sebelum-ubah`, 5 skill diperbarui, dan 5 deskripsi dipendekkan.
+- Dokumentasi `/history allow` dan `/schedule output` di `PANDUAN_PENGGUNA.md`.
+- Full test suite: `1049 passed, 3 skipped`.
+
 ## [3.4.3]
 
 ### Diperbaiki
