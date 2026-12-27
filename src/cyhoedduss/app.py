@@ -5344,6 +5344,45 @@ class NexusApplication:
         self._sync_permission_policy_mode()
         return mode
 
+    def _confirm_quick_action(self, action):
+        ui = getattr(self, "_conversation_ui", None)
+        has_ui_confirm = ui is not None and callable(getattr(ui, "confirm", None))
+        if has_ui_confirm:
+            if hasattr(ui, "stop_activity"):
+                try:
+                    ui.stop_activity()
+                except Exception:
+                    pass
+            try:
+                from .permission_policy import BINARY_CHOICES, PermissionChoice
+                answer = ui.confirm(
+                    tool_name=f"quick_action:{action.kind}",
+                    preview=action.preview_text(),
+                    arguments={"command": action.command},
+                    choices=BINARY_CHOICES,
+                    reason="Konfirmasi sebelum menjalankan aksi cepat.",
+                )
+            except TypeError:
+                answer = ui.confirm(
+                    tool_name=f"quick_action:{action.kind}",
+                    preview=action.preview_text(),
+                    arguments={"command": action.command},
+                )
+            if answer is None:
+                return False
+            if isinstance(answer, PermissionChoice):
+                return answer == PermissionChoice.ALLOW_ONCE
+            return bool(answer)
+        if not getattr(self, "interactive_terminal", False):
+            return False
+        from .permission_policy import BINARY_CHOICES, PermissionChoice, format_permission_prompt, parse_permission_choice
+        self.output(f"Usulan aksi cepat: {action.preview_text()}")
+        try:
+            raw = self.input_fn(format_permission_prompt(BINARY_CHOICES))
+        except (EOFError, KeyboardInterrupt, StopIteration):
+            return False
+        return parse_permission_choice(raw, BINARY_CHOICES) == PermissionChoice.ALLOW_ONCE
+
     def _format_safety_status(self):
         try:
             mode = str(self.config.get("safety_mode") or "safe").strip().lower()
@@ -8686,6 +8725,17 @@ class NexusApplication:
                     )
                     self._remind_pending_python()
                     return
+            from .quick_actions import detect_quick_action
+            proposal = detect_quick_action(text)
+            if proposal is not None:
+                if not proposal.needs_confirm:
+                    self.handle_line(proposal.command)
+                    return
+                if self._confirm_quick_action(proposal):
+                    self.handle_line(proposal.command)
+                else:
+                    self.output(f"Dibatalkan: {proposal.title}.")
+                return
             self._chat(text)
             self._remind_pending_python()
             return
