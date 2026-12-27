@@ -5226,6 +5226,29 @@ class NexusApplication:
             if pid != "deepseek_web":
                 self.engine.permission_manager.set_permission(pid, "memory", True)
 
+    def _restore_history_permissions(self):
+        try:
+            saved = list(self.config.get("history_allowed_providers") or [])
+        except Exception:
+            saved = []
+        for pid in saved:
+            clean = str(pid or "").strip().lower()
+            if clean:
+                self.engine.permission_manager.set_permission(clean, "history", True)
+
+    def _persist_history_provider(self, provider_id, enabled):
+        try:
+            saved = list(self.config.get("history_allowed_providers") or [])
+        except Exception:
+            saved = []
+        pid = provider_id.strip().lower()
+        if enabled:
+            if pid not in saved:
+                saved.append(pid)
+        else:
+            saved = [item for item in saved if item != pid]
+        self.config.update(history_allowed_providers=saved)
+
     def _persist_smart_memory_provider(self, provider_id, enabled):
         try:
             saved = list(self.config.get("smart_memory_providers") or [])
@@ -5264,6 +5287,7 @@ class NexusApplication:
                 key_factory=key_factory,
             )
             self._restore_smart_memory_permissions()
+            self._restore_history_permissions()
             return True
         except Exception:
             self.smart_memory = None
@@ -6613,6 +6637,7 @@ class NexusApplication:
             smart_memory=self.smart_memory,
             history_manager=self.history_manager,
             permission_manager=self.engine.permission_manager,
+            require_history_permission=True,
             sources_out=sources_out,
             skill_manager=self.skill_manager,
             file_storage=self.file_storage,
@@ -7915,6 +7940,23 @@ class NexusApplication:
         return ref
 
     def _history_command(self, action, session_id=None, extra=None):
+        if action == "allow":
+            pid = (self.selected_provider or "").strip().lower()
+            if not pid:
+                raise ValidationError("Pilih provider terlebih dahulu.")
+            mode = (session_id or "status").strip().lower()
+            if mode == "status":
+                allowed = self.engine.permission_manager.is_allowed(pid, "history")
+                self.output(f"Izin akses history_search untuk '{pid}': {'ON' if allowed else 'OFF'}.")
+                return
+            enabled = mode == "on"
+            self.engine.permission_manager.set_permission(pid, "history", enabled)
+            self._persist_history_provider(pid, enabled)
+            self.output(
+                f"Izin akses history_search untuk '{pid}' diubah menjadi {'ON' if enabled else 'OFF'}."
+            )
+            return
+
         if self.session_manager is None or self.history_manager is None:
             raise ValidationError(
                 "History belum tersedia pada engine yang diinjeksi. "

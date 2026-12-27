@@ -120,3 +120,30 @@ def test_unwrap_duckduckgo_url_does_not_double_decode(monkeypatch):
     inner = "https://example.com/search?q=a%26b&page=1"
     ddg = f"https://duckduckgo.com/l/?uddg={quote(inner, safe='')}"
     assert _unwrap_duckduckgo_url(ddg) == inner
+
+
+def test_read_url_follows_safe_redirects_and_blocks_private_target(monkeypatch):
+    monkeypatch.setattr(
+        "cyhoedduss.web_search._resolve_safe_public_url",
+        lambda u: (False, None) if "127.0.0.1" in u else (True, "93.184.216.34"),
+    )
+
+    async def safe_handler(request):
+        if str(request.url) == "https://example.com/start":
+            return httpx.Response(302, headers={"Location": "/final"})
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text="<html><title>Final</title><body><p>Isi tujuan redirect aman.</p></body></html>",
+        )
+
+    client = DuckDuckGoWebSearchClient(httpx_transport=httpx.MockTransport(safe_handler))
+    title, body = asyncio.run(client.fetch_page("https://example.com/start"))
+    assert title == "Final"
+    assert "redirect aman" in body
+
+    async def ssrf_handler(request):
+        return httpx.Response(302, headers={"Location": "http://127.0.0.1:8080/secret"})
+
+    client_ssrf = DuckDuckGoWebSearchClient(httpx_transport=httpx.MockTransport(ssrf_handler))
+    assert asyncio.run(client_ssrf.fetch_page("https://example.com/evil")) == ("", "")

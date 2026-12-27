@@ -6,7 +6,7 @@ from html.parser import HTMLParser
 import ipaddress
 import re
 import socket
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -20,6 +20,8 @@ MAX_FETCHED_PAGES = 2
 MAX_SNIPPET_LENGTH = 280
 MAX_TITLE_LENGTH = 140
 MAX_PAGE_BYTES = 500_000
+MAX_REDIRECTS = 4
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 MAX_PAGE_EXCERPT_CHARS = 1_500
 DEFAULT_SEARCH_CACHE_TTL = 300.0
 DEFAULT_PAGE_CACHE_TTL = 900.0
@@ -337,18 +339,14 @@ class DuckDuckGoWebSearchClient:
             if cached is not None:
                 return cached
 
-        headers = {
+        base_headers = {
             "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-NEXUS/1.0",
             "Accept": "text/html,text/plain,application/xhtml+xml",
         }
-        request_url = url
-        if self._httpx_transport is None and pinned_ip:
-            parsed_u = urlparse(url)
-            if parsed_u.scheme == "http" and parsed_u.hostname:
-                ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
-                port_part = f":{parsed_u.port}" if parsed_u.port else ""
-                request_url = parsed_u._replace(netloc=f"{ip_host}{port_part}").geturl()
-                headers["Host"] = parsed_u.netloc
+        current_url = url
+        current_pinned = pinned_ip
+        raw_text = ""
+        content_type = ""
         try:
             async with httpx.AsyncClient(
                 verify=create_secure_ssl_context(),
@@ -357,36 +355,67 @@ class DuckDuckGoWebSearchClient:
                 follow_redirects=False,
                 trust_env=False,
             ) as client:
-                async with client.stream("GET", request_url, headers=headers) as response:
-                    if response.status_code != 200:
-                        return "", ""
-                    content_type = (response.headers.get("content-type") or "").lower()
-                    if (
-                        content_type
-                        and "html" not in content_type
-                        and "text/plain" not in content_type
-                    ):
-                        return "", ""
-                    chunks = []
-                    total = 0
-                    async for chunk in response.aiter_bytes():
-                        total += len(chunk)
-                        if total > MAX_PAGE_BYTES:
-                            break
-                        chunks.append(chunk)
-                    raw_text = b"".join(chunks).decode("utf-8", errors="replace")
+                for hop in range(MAX_REDIRECTS + 1):
+                    headers = dict(base_headers)
+                    request_url = current_url
+                    extensions = {}
+                    if self._httpx_transport is None and current_pinned:
+                        parsed_u = urlparse(current_url)
+                        if parsed_u.scheme in ("http", "https") and parsed_u.hostname:
+                            ip_host = f"[{current_pinned}]" if ":" in current_pinned else current_pinned
+                            port_part = f":{parsed_u.port}" if parsed_u.port else ""
+                            request_url = parsed_u._replace(netloc=f"{ip_host}{port_part}").geturl()
+                            headers["Host"] = parsed_u.netloc
+                            if parsed_u.scheme == "https":
+                                extensions["sni_hostname"] = parsed_u.hostname
+                    async with client.stream(
+                        "GET", request_url, headers=headers, extensions=extensions
+                    ) as response:
+                        if response.status_code in _REDIRECT_STATUSES:
+                            if hop >= MAX_REDIRECTS:
+                                return "", ""
+                            location = (response.headers.get("location") or "").strip()
+                            if not location:
+                                return "", ""
+                            next_url = urljoin(current_url, location)
+                            safe_next, next_ip = _resolve_safe_public_url(next_url)
+                            if not safe_next:
+                                return "", ""
+                            current_url = next_url
+                            current_pinned = next_ip
+                            continue
+                        if response.status_code != 200:
+                            return "", ""
+                        content_type = (response.headers.get("content-type") or "").lower()
+                        if (
+                            content_type
+                            and "html" not in content_type
+                            and "text/plain" not in content_type
+                        ):
+                            return "", ""
+                        chunks = []
+                        total = 0
+                        async for chunk in response.aiter_bytes():
+                            total += len(chunk)
+                            if total > MAX_PAGE_BYTES:
+                                break
+                            chunks.append(chunk)
+                        raw_text = b"".join(chunks).decode("utf-8", errors="replace")
+                        break
+                else:
+                    return "", ""
         except Exception:
             return "", ""
 
         if "text/plain" in content_type and "html" not in content_type:
             cleaned = " ".join(raw_text.split())[:limit]
-            result = (url, cleaned)
+            result = (current_url, cleaned)
             if cleaned and self._httpx_transport is None:
                 _PAGE_CACHE.set(cache_key, result)
             return result
 
         title, body = extract_page_text(raw_text, max_chars=limit)
-        result = (title or url, body)
+        result = (title or current_url, body)
         if body and self._httpx_transport is None:
             _PAGE_CACHE.set(cache_key, result)
         return result

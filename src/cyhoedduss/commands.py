@@ -88,6 +88,7 @@ class CommandProcessor:
             "delete": 1,
             "rename": 2,
             "search": 1,
+            "allow": 1,
         },
         "vault": {
             "status": 0,
@@ -246,6 +247,11 @@ class CommandProcessor:
                 if remainder and remainder[0] in ("'", '"') and len(parsed) == 2:
                     remainder = parsed[1]
                 return Command(name, ("search", remainder.strip()))
+            if sub == "allow":
+                mode = parsed[1].lower() if len(parsed) >= 2 else "status"
+                if mode not in ("on", "off", "status") or len(parsed) > 2:
+                    raise ValidationError("Gunakan /history allow [on|off|status].")
+                return Command(name, ("allow", mode))
 
         if name == "schedule":
             raw = text[len(command_token):].strip()
