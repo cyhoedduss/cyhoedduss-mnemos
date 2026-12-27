@@ -38,6 +38,11 @@ from .providers.aihorde import AIHordeProviderAdapter
 from .providers.cloudflare import CloudflareProviderAdapter
 from .providers.powerbrain import PowerBrainProviderAdapter
 from .providers.deepseek_web import DeepSeekWebProviderAdapter
+from .permission_policy import (
+    PermissionAuditLog,
+    PermissionChoice,
+    PermissionPolicy,
+)
 from .vault_session import VaultSessionManager
 from cyhoedduss_smart_memory.errors import NotFoundError
 
@@ -245,6 +250,15 @@ class NexusApplication:
             )
         else:
             self.engine = engine
+
+        _audit_path = None
+        _cfg_path = getattr(self.config, "path", None)
+        if _cfg_path is not None:
+            _audit_path = _Path(_cfg_path).parent / "permission_audit.jsonl"
+        self.permission_policy = PermissionPolicy(
+            getattr(self.engine, "permission_manager", None),
+            audit_log=PermissionAuditLog(path=_audit_path),
+        )
 
         self.database = database
         self.history_cipher = (
@@ -5224,6 +5238,13 @@ class NexusApplication:
             return ui.suspend_call(self.secret_fn, prompt)
         return self.secret_fn(prompt)
 
+    def _get_permission_policy(self):
+        policy = getattr(self, "permission_policy", None)
+        if policy is None:
+            policy = PermissionPolicy(getattr(self.engine, "permission_manager", None))
+            self.permission_policy = policy
+        return policy
+
     def _restore_smart_memory_permissions(self):
         try:
             enabled = bool(self.config.get("global_smart_memory")) or bool(
@@ -5231,21 +5252,16 @@ class NexusApplication:
             )
         except Exception:
             enabled = False
-        if not enabled:
-            return
-        for pid in self.engine.list_providers():
-            if pid != "deepseek_web":
-                self.engine.permission_manager.set_permission(pid, "memory", True)
+        self._get_permission_policy().restore_memory_permissions(
+            self.engine.list_providers(), enabled
+        )
 
     def _restore_history_permissions(self):
         try:
             saved = list(self.config.get("history_allowed_providers") or [])
         except Exception:
             saved = []
-        for pid in saved:
-            clean = str(pid or "").strip().lower()
-            if clean:
-                self.engine.permission_manager.set_permission(clean, "history", True)
+        self._get_permission_policy().restore_history_permissions(saved)
 
     def _persist_history_provider(self, provider_id, enabled):
         try:
@@ -5664,16 +5680,35 @@ class NexusApplication:
             try: ui.stop_activity()
             except Exception: pass
         try:
+            policy = self._get_permission_policy()
+            provider_id = getattr(self, "selected_provider", None)
             if has_ui_confirm:
                 answer = ui.confirm(
-                        tool_name=spec.name,
-                        preview=args_preview,
-                        arguments=arguments,
+                    tool_name=spec.name,
+                    preview=args_preview,
+                    arguments=arguments,
+                )
+                if answer is None:
+                    policy.apply_choice(
+                        spec.name, PermissionChoice.TIMEOUT_DENY, provider_id=provider_id
                     )
-                return None if answer is None else bool(answer)
+                    return None
+                allowed = bool(answer)
+                policy.apply_choice(
+                    spec.name,
+                    PermissionChoice.ALLOW_ONCE if allowed else PermissionChoice.DENY,
+                    provider_id=provider_id,
+                )
+                return allowed
             self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
             answer = self.input_fn("Izinkan aksi ini? [y/N] > ").strip().lower()
-            return answer in {"y", "ya", "yes"}
+            allowed = answer in {"y", "ya", "yes"}
+            policy.apply_choice(
+                spec.name,
+                PermissionChoice.ALLOW_ONCE if allowed else PermissionChoice.DENY,
+                provider_id=provider_id,
+            )
+            return allowed
         except Exception:
             return False
         finally:

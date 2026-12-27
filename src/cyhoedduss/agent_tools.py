@@ -940,6 +940,7 @@ def build_readonly_agent_registry(
                 "required": ["name", "content"],
             },
             handler=_write_storage_file,
+            requires_confirmation=True,
         ))
         registry.register(ToolSpec(
             name="edit_storage_file",
@@ -955,6 +956,7 @@ def build_readonly_agent_registry(
                 "required": ["name", "old_text", "new_text"],
             },
             handler=_edit_storage_file,
+            requires_confirmation=True,
         ))
 
 
@@ -997,6 +999,7 @@ def build_readonly_agent_registry(
                 "required": ["path"],
             },
             handler=_create_storage_dir,
+            requires_confirmation=True,
         ))
         registry.register(ToolSpec(
             name="move_storage_file",
@@ -1024,6 +1027,7 @@ def build_readonly_agent_registry(
                 "required": ["source", "destination"],
             },
             handler=_copy_storage_file,
+            requires_confirmation=True,
         ))
         registry.register(ToolSpec(
             name="search_storage",
