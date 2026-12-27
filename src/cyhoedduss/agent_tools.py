@@ -119,10 +119,11 @@ _FILE_EXT_RE = re.compile(
 
 def _matches_any_kw(text: str, keywords: tuple[str, ...]) -> bool:
     for kw in keywords:
-        if any(ch in kw for ch in "/. ") or kw.endswith(" "):
-            if kw in text:
+        word = kw.strip()
+        if any(ch in word for ch in "/. "):
+            if word in text:
                 return True
-        elif re.search(rf"\b{re.escape(kw)}\b", text):
+        elif re.search(rf"\b{re.escape(word)}(?:nya|ku|mu|kan|lah)?\b", text):
             return True
     return False
 

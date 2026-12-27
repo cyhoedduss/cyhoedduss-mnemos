@@ -304,6 +304,15 @@ def test_default_telegram_commands_are_valid_and_include_modern_features():
     assert translate_telegram_command("/storage_access_on") == ("/storage access on", None)
 
 
+def test_split_telegram_message_preserves_indentation():
+    from cyhoedduss.telegram_bot.conversation_ui import split_telegram_message
+
+    body = "```python\ndef f():\n" + "\n".join(f"    x = {i}" for i in range(25)) + "\n```"
+    chunks = split_telegram_message(body, limit=120)
+    assert len(chunks) >= 2
+    assert any("\n    x =" in ch for ch in chunks[1:])
+
+
 def test_split_telegram_message_preserves_code_fences():
     from cyhoedduss.telegram_bot.conversation_ui import split_telegram_message
 

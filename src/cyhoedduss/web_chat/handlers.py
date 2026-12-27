@@ -29,7 +29,7 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
     class WebChatHandler(BaseHTTPRequestHandler):
         server_version = "CYHOEDDUSS-WebChat"
         sys_version = ""
-        timeout = 30
+        timeout = 5
 
         STATIC_FILES = {
             "/": ("index.html", "text/html; charset=utf-8"),

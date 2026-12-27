@@ -109,7 +109,7 @@ def split_telegram_message(text, limit=TELEGRAM_MESSAGE_LIMIT):
             split_at = eff_limit
 
         raw_part = remaining[:split_at].rstrip()
-        remaining = remaining[split_at:].lstrip()
+        remaining = remaining[split_at:].lstrip("\n")
         if not raw_part:
             continue
         candidate = f"{prefix}{raw_part}"

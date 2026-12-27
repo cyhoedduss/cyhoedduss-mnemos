@@ -162,6 +162,15 @@ def test_select_tools_uses_word_boundaries():
     assert tools_real is not None
     assert bool(_WORKSPACE_SYSTEM_TOOLS & tools_real)
 
+    tools_affix = select_tools_for_prompt("cari di foldernya lalu baca dokumennya")
+    assert tools_affix is not None
+    assert "list_storage_files" in tools_affix
+    assert "read_storage_file" in tools_affix
+
+    tools_perform = select_tools_for_prompt("perform quick check")
+    assert tools_perform is not None
+    assert "trash_storage_file" not in tools_perform
+
 
 def test_delegate_task_respects_subagent_timeout():
     import asyncio
