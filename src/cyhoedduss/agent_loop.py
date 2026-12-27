@@ -75,6 +75,8 @@ class ToolRegistry:
             "Jika ingin memanggil tool, balas HANYA dengan objek JSON berikut:",
             '{"tool_call": {"name": "NAMA_TOOL", "arguments": {}}}',
             "Jika sudah siap menjawab pengguna, balas langsung dengan teks biasa (tanpa JSON tool_call).",
+            "Jika target tidak jelas dan tindakannya sulit dibatalkan, tanyakan dulu.",
+            "Jangan menyatakan berhasil tanpa bukti dari hasil tool terbaru.",
             "",
             "Tool tersedia:",
         ]

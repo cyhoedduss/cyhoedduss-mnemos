@@ -21,8 +21,10 @@ DEFAULTS = {
     "agent_default_enabled": False,
     "agent_deep_mode": False,
     "smart_memory_providers": [],
+    "history_allowed_providers": [],
     "storage_agent_access": False,
     "skill_nudge_enabled": True,
+    "active_skill": None,
     "web_search_engine": "auto",
 }
 
@@ -214,6 +216,14 @@ class ConfigManager:
 
         if not isinstance(result["skill_nudge_enabled"], bool):
             raise ConfigError("Invalid skill_nudge_enabled setting.")
+
+        hp = result["history_allowed_providers"]
+        if not isinstance(hp, list) or not all(isinstance(x, str) for x in hp):
+            raise ConfigError("Invalid history_allowed_providers setting.")
+
+        act = result["active_skill"]
+        if act is not None and not isinstance(act, str):
+            raise ConfigError("Invalid active_skill setting.")
 
         return result
 

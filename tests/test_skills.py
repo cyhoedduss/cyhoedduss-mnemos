@@ -147,8 +147,8 @@ def test_builtin_skills_present_and_readonly(tmp_path=None):
         "edit-bedah-file",
         "olah-dokumen-storage",
         "rapikan-struktur-storage",
-        "verifikasi-sebelum-selesai",
-        "klarifikasi-sebelum-eksekusi",
+        "baca-hemat-token",
+        "cadangkan-sebelum-ubah",
         "rencana-eksekusi-bertahap",
         "bandingkan-opsi-paralel",
         "diagnosa-sistem-lokal",
@@ -461,3 +461,52 @@ def test_skill_pending_dedup_and_telegram_aliases(tmp_path=None):
         assert False, "Usulan mirip di pending seharusnya ditolak"
     except ValidationError as exc:
         assert "usulan tertunda" in str(exc)
+
+
+def test_agent_prompt_includes_core_safety_rules():
+    from cyhoedduss.agent_loop import ToolRegistry, ToolSpec
+
+    reg = ToolRegistry()
+    reg.register(ToolSpec(name="dummy", description="d", parameters={}, handler=lambda _a: "ok"))
+    prompt = reg.format_prompt()
+    assert "Jika target tidak jelas dan tindakannya sulit dibatalkan, tanyakan dulu." in prompt
+    assert "Jangan menyatakan berhasil tanpa bukti dari hasil tool terbaru." in prompt
+
+
+def test_active_skill_persists_across_restart(tmp_path):
+    from cyhoedduss.app import NexusApplication
+    from cyhoedduss.config import ConfigManager
+    from cyhoedduss.core import CoreEngine
+
+    cfg_path = tmp_path / "config.json"
+    app1 = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=lambda _m: None,
+        engine=CoreEngine(),
+        config=ConfigManager(cfg_path),
+        color=False,
+    )
+    app1.handle_line("/skill use baca-hemat-token")
+    assert app1._active_skill_name == "baca-hemat-token"
+
+    app2 = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=lambda _m: None,
+        engine=CoreEngine(),
+        config=ConfigManager(cfg_path),
+        color=False,
+    )
+    assert app2._active_skill_name == "baca-hemat-token"
+
+    app2.handle_line("/skill clear")
+    app3 = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=lambda _m: None,
+        engine=CoreEngine(),
+        config=ConfigManager(cfg_path),
+        color=False,
+    )
+    assert app3._active_skill_name is None

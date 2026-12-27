@@ -276,7 +276,18 @@ class NexusApplication:
         self._agent_enabled = False
         from .skills import SkillManager
         self.skill_manager = SkillManager(self.config.path.parent / "skills", include_builtins=True)
-        self._active_skill_name = None
+        saved_skill = self.config.get("active_skill")
+        if saved_skill:
+            try:
+                self._active_skill_name = self.skill_manager.get(str(saved_skill).strip()).name
+            except Exception:
+                self._active_skill_name = None
+                try:
+                    self.config.update(active_skill=None)
+                except Exception:
+                    pass
+        else:
+            self._active_skill_name = None
         self._skill_nudge_cooldown = 0
         self._skill_nudge_count = 0
         self._pending_python_exec = None
@@ -2846,10 +2857,10 @@ class NexusApplication:
                 elif action == "select_skill":
                     name = payload.get("name")
                     if not name:
-                        self._active_skill_name = None
+                        self._set_active_skill(None)
                     else:
                         spec = self.skill_manager.get(str(name).strip())
-                        self._active_skill_name = spec.name
+                        self._set_active_skill(spec.name)
                 elif action == "save_skill":
                     name = payload.get("name")
                     desc = payload.get("description")
@@ -2865,7 +2876,7 @@ class NexusApplication:
                     name = str(payload.get("name") or "").strip()
                     self.skill_manager.delete(name)
                     if getattr(self, "_active_skill_name", None) == name:
-                        self._active_skill_name = None
+                        self._set_active_skill(None)
                 elif action == "reset_skill":
                     name = str(payload.get("name") or "").strip()
                     self.skill_manager.reset_builtin(name)
@@ -6661,6 +6672,14 @@ class NexusApplication:
             ),
         )
 
+    def _set_active_skill(self, name):
+        clean = str(name).strip() if name else None
+        self._active_skill_name = clean or None
+        try:
+            self.config.update(active_skill=self._active_skill_name)
+        except Exception:
+            pass
+
     def _resolve_skill_ref(self, ref: str) -> str:
         text = ref.strip()
         if text.isdigit():
@@ -6689,7 +6708,7 @@ class NexusApplication:
             return
 
         if sub == "clear":
-            self._active_skill_name = None
+            self._set_active_skill(None)
             self.output("Skill aktif dilepas.")
             return
 
@@ -6741,7 +6760,7 @@ class NexusApplication:
         if sub == "use":
             name = self._resolve_skill_ref(args[1])
             spec = self.skill_manager.get(name)
-            self._active_skill_name = spec.name
+            self._set_active_skill(spec.name)
             self.output(f"Skill aktif: {spec.name}")
             return
 
@@ -6749,7 +6768,7 @@ class NexusApplication:
             name = self._resolve_skill_ref(args[1])
             self.skill_manager.delete(name)
             if self._active_skill_name == name:
-                self._active_skill_name = None
+                self._set_active_skill(None)
             self.output(f"Skill '{name}' dihapus.")
             return
 
@@ -7197,7 +7216,7 @@ class NexusApplication:
                     self.skill_manager.format_active_instruction(self._active_skill_name)
                 )
             except Exception:
-                self._active_skill_name = None
+                self._set_active_skill(None)
         if self._agent_enabled:
             catalog = self.skill_manager.format_catalog()
             if catalog:

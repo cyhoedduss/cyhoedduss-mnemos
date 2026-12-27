@@ -20,25 +20,25 @@ MAX_TOTAL_SKILLS = 25
 BUILTIN_SKILLS: tuple[tuple[str, str, str], ...] = (
     (
         "riset-web-terverifikasi",
-        "Mencari informasi terkini dan memverifikasi fakta dari sumber utama. Gunakan saat user menanyakan berita, harga, jadwal, versi rilis, atau klaim terbaru.",
+        "Verifikasi info terkini: berita, harga, jadwal, versi rilis.",
         (
-            "1. Panggil 'get_current_time' jika pertanyaan sensitif waktu atau tanggal.\n"
-            "2. Gunakan 'web_search' dengan kueri spesifik, lalu buka halaman primer memakai 'read_url' sebelum mengutip angka, tanggal, atau spesifikasi.\n"
-            "3. Sebutkan sumber dan tandai tegas bagian yang belum terverifikasi."
+            "1. Panggil 'get_current_time' bila sensitif waktu.\n"
+            "2. 'web_search' spesifik, lalu 'read_url' sumber utama, maksimal 3 halaman.\n"
+            "3. Sebutkan sumber dan tandai yang belum terverifikasi."
         ),
     ),
     (
         "cari-konteks-lama",
-        "Menelusuri memori, riwayat obrolan, dan file storage lokal. Gunakan saat user merujuk keputusan, proyek, preferensi, atau percakapan sebelumnya.",
+        "Telusuri memori, riwayat, dan storage saat user merujuk hal sebelumnya.",
         (
-            "1. Panggil 'memory_search' dan 'history_search' sebelum menebak atau bertanya ulang ke user.\n"
-            "2. Tambahkan 'search_storage' bila informasi mungkin tersimpan di dokumen cyhoedduss-storage.\n"
-            "3. Jawab hanya dari hasil yang ditemukan; akui jujur jika tidak ada kecocokan."
+            "1. Panggil 'memory_search', lalu 'history_search' bila perlu.\n"
+            "2. Bila akses ditolak, jangan ulangi; beri tahu user izin yang dibutuhkan.\n"
+            "3. Tambahkan 'search_storage' bila perlu. Jawab hanya dari hasil yang ditemukan."
         ),
     ),
     (
         "otomasi-skrip-python",
-        "Menulis dan menjalankan skrip Python di cyhoedduss-storage untuk olah data, konversi file, parsing log, hitungan presisi, atau uji skrip. Gunakan saat tugas butuh pemrosesan pasti, otomasi teks/file, atau eksekusi kode Python.",
+        "Tulis & jalankan skrip Python di storage untuk olah data, konversi file, parsing log, atau hitungan presisi.",
         (
             "1. Simpan skrip ringkas dan aman di cyhoedduss-storage memakai 'write_storage_file' bila file .py belum ada (hindari hitung/parsing data besar secara manual di teks).\n"
             "2. Panggil 'run_storage_python' dengan 'script_path' yang jelas dan 'timeout_sec' seperlunya.\n"
@@ -47,16 +47,17 @@ BUILTIN_SKILLS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "debug-dan-audit-kode",
-        "Menemukan akar masalah bug, edge case, dan risiko keamanan kode. Gunakan saat kode error, gagal tes, berperilaku aneh, atau diminta review kode.",
+        "Cari akar bug dan risiko kode saat error, gagal tes, atau diminta review.",
         (
-            "1. Baca kode terkait ('read_workspace_file' atau 'read_storage_file') sebelum mengusulkan perbaikan.\n"
-            "2. Pisahkan gejala dari akar masalah; cek validasi input, path traversal, dan potensi regresi.\n"
-            "3. Berikan perbaikan paling minimal dan verifikasi ulang lewat 'run_storage_python' bila memungkinkan."
+            "1. Baca kode terkait sebelum mengusulkan perbaikan.\n"
+            "2. Pisahkan gejala dari akar masalah; cek validasi input dan regresi.\n"
+            "3. Beri perbaikan minimal. 'run_storage_python' hanya untuk skrip di storage; "
+            "untuk kode proyek, nyatakan belum diverifikasi dan beri perintah tes untuk user."
         ),
     ),
     (
         "edit-bedah-file",
-        "Mengubah bagian tertentu pada file yang sudah ada tanpa menulis ulang seluruh isi. Gunakan saat user meminta revisi kecil, ganti baris, atau tambah fungsi pada file storage.",
+        "Ubah bagian tertentu file storage (revisi kecil, ganti baris, tambah fungsi) tanpa menulis ulang seluruh isi.",
         (
             "1. Baca konteks target dulu dengan 'read_storage_file'.\n"
             "2. Gunakan 'edit_storage_file' hanya pada bagian yang diminta; biarkan bagian lain tetap utuh.\n"
@@ -65,7 +66,7 @@ BUILTIN_SKILLS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "olah-dokumen-storage",
-        "Membaca, mengekstrak inti, dan menulis laporan terstruktur di cyhoedduss-storage. Gunakan saat user meminta ringkasan, catatan, atau pembuatan dokumen baru di storage.",
+        "Baca, ekstrak inti, dan tulis ringkasan, catatan, atau laporan terstruktur di storage.",
         (
             "1. Pastikan nama file dengan 'list_storage_files' jika belum pasti, lalu baca lewat 'read_storage_file'.\n"
             "2. Ekstrak fakta utama, angka, tanggal, dan tindak lanjut tanpa mengarang isi.\n"
@@ -74,7 +75,7 @@ BUILTIN_SKILLS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "rapikan-struktur-storage",
-        "Mengaudit, mengelompokkan, memindahkan, menyalin, atau membuang file di cyhoedduss-storage. Gunakan saat user ingin merapikan folder, ganti nama, atau hapus file.",
+        "Audit, kelompokkan, pindah, salin, ganti nama, atau hapus file di storage.",
         (
             "1. Audit isi direktori memakai 'list_storage_files' sebelum mengubah apa pun.\n"
             "2. Untuk perubahan massal atau penghapusan ('trash_storage_file'), sajikan daftar target dan minta konfirmasi user dulu.\n"
@@ -82,26 +83,26 @@ BUILTIN_SKILLS: tuple[tuple[str, str, str], ...] = (
         ),
     ),
     (
-        "verifikasi-sebelum-selesai",
-        "Memastikan hasil kerja terbukti lewat pengecekan ulang nyata. Gunakan sebelum menyatakan kode, edit file, hitungan, atau tugas teknis selesai.",
+        "baca-hemat-token",
+        "Jawab pertanyaan tentang file besar atau banyak file di storage.",
         (
-            "1. Periksa ulang output nyata setelah mengubah file atau menjalankan skrip (baca ulang file target atau jalankan tes).\n"
-            "2. Pastikan setiap poin permintaan user sudah terpenuhi tanpa terlewat.\n"
-            "3. Jangan pernah mengklaim 'sudah berhasil' atau 'sudah diperbaiki' jika belum ada bukti tool terbaru."
+            "1. Cari dulu dengan 'search_storage' memakai kata kunci dari pertanyaan.\n"
+            "2. Baca hanya file yang relevan lewat 'read_storage_file'; jangan baca semua.\n"
+            "3. Jawab ringkas, sebut nama file sumber, dan akui jika tidak ditemukan."
         ),
     ),
     (
-        "klarifikasi-sebelum-eksekusi",
-        "Mengidentifikasi asumsi penting dan menanyakan klarifikasi singkat sebelum tugas ambigu atau berisiko. Gunakan saat perintah besar kurang detail atau punya beberapa tafsir.",
+        "cadangkan-sebelum-ubah",
+        "Amankan file penting sebelum diedit, ditimpa, atau dirombak.",
         (
-            "1. Hentikan eksekusi yang sulit dibatalkan jika target, parameter, atau kriteria utama belum jelas.\n"
-            "2. Ajukan 1–3 pertanyaan paling menentukan dalam bentuk pilihan singkat yang mudah dijawab.\n"
-            "3. Jika risiko rendah, sebutkan asumsi kerja secara eksplisit lalu kerjakan langkah pertama yang aman."
+            "1. Salin file dengan 'copy_storage_file' ke nama berakhiran '-cadangan'.\n"
+            "2. Ubah file asli, sebaiknya dengan 'edit_storage_file'.\n"
+            "3. Laporkan perubahan dan nama file cadangannya."
         ),
     ),
     (
         "rencana-eksekusi-bertahap",
-        "Memecah tugas panjang menjadi checklist terurut dan memantau progresnya. Gunakan saat permintaan memiliki 3+ langkah kerja atau melibatkan banyak file.",
+        "Pecah tugas panjang (3+ langkah atau banyak file) menjadi checklist terurut dan pantau progresnya.",
         (
             "1. Susun daftar langkah konkret dan berurutan dengan 'manage_todo' (aksi 'set').\n"
             "2. Kerjakan satu per satu dan perbarui status ('in_progress' -> 'done') tiap langkah selesai.\n"
@@ -110,24 +111,23 @@ BUILTIN_SKILLS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "bandingkan-opsi-paralel",
-        "Meneliti dan membandingkan dua atau lebih pilihan secara objektif dengan riset paralel. Gunakan saat user meminta rekomendasi, perbandingan, atau keputusan antar-opsi.",
+        "Bandingkan dua atau lebih pilihan dan beri rekomendasi.",
         (
-            "1. Bila ada 2+ opsi independen yang butuh riset, jalankan secara paralel memakai 'delegate_tasks' (atau 'web_search' terpisah).\n"
-            "2. Bandingkan lewat kriteria yang sama dalam tabel ringkas (maksimal 5 kolom).\n"
-            "3. Tutup dengan satu rekomendasi tegas dan jelaskan syarat kapan pilihan itu berubah."
+            "1. Pakai 'web_search' biasa; 'delegate_tasks' hanya jika user minta riset mendalam.\n"
+            "2. Bandingkan dengan kriteria sama dalam tabel ringkas (maksimal 5 kolom).\n"
+            "3. Beri satu rekomendasi dan syarat kapan pilihannya berubah."
         ),
     ),
     (
         "diagnosa-sistem-lokal",
-        "Memeriksa status perangkat Termux, resource, file workspace, dan log sebelum mendiagnosa masalah. Gunakan saat terjadi error aplikasi, lambat, kehabisan ruang, atau cek kondisi MNEMOS.",
+        "Diagnosa error, lambat, atau ruang penuh di Termux/MNEMOS.",
         (
-            "1. Panggil 'get_system_status' untuk melihat kondisi sistem terkini.\n"
-            "2. Periksa file konfigurasi atau log terkait memakai 'list_workspace_files' dan 'read_workspace_file'.\n"
-            "3. Bedakan fakta teramati dari dugaan penyebab, lalu sarankan langkah aman yang bisa dicek user."
+            "1. Panggil 'get_system_status'.\n"
+            "2. Untuk error aplikasi, minta user mengirim hasil '/logs'; jangan menebak isi log.\n"
+            "3. Pisahkan fakta teramati dari dugaan, lalu sarankan langkah aman."
         ),
     ),
 )
-
 
 _SIMILARITY_STOPWORDS = frozenset({
     "yang", "dan", "atau", "untuk", "dengan", "dari", "saat", "jika", "bila",
