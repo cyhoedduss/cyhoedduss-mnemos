@@ -164,3 +164,82 @@ def test_schedule_commands_and_app_run(tmp_path=None):
     assert app.schedule_manager.list_jobs()[0].enabled is True
     app.handle_line("/schedule delete 1")
     assert app.schedule_manager.list_jobs() == ()
+
+
+def test_once_job_retries_and_preserves_output_on_delivery_failure(tmp_path):
+    from cyhoedduss.scheduler import MAX_ONCE_RETRIES
+
+    now = datetime(2026, 12, 27, 8, 0, tzinfo=timezone(timedelta(hours=7)))
+    sm = ScheduleManager(tmp_path / "schedules.json")
+    job = sm.add_job("laporan", "once@2026-12-27 08:10", "Buat laporan", deliver="telegram", now=now)
+
+    async def ok_prompt(_p):
+        return "ISI LAPORAN AI"
+
+    async def fail_tg(_t):
+        raise RuntimeError("telegram timeout")
+
+    t1 = now + timedelta(minutes=11)
+    for attempt in range(1, MAX_ONCE_RETRIES + 1):
+        try:
+            asyncio.run(
+                sm.execute_job(job.job_id, run_prompt_fn=ok_prompt, deliver_telegram_fn=fail_tg, now=t1)
+            )
+            assert False, "seharusnya gagal"
+        except RuntimeError:
+            pass
+        cur = sm.get_job(job.job_id)
+        assert cur.last_output == "ISI LAPORAN AI"
+        assert cur.retry_count == attempt
+        if attempt < MAX_ONCE_RETRIES:
+            assert cur.enabled is True
+            assert cur.next_run_at is not None
+            assert f"retry {attempt}/{MAX_ONCE_RETRIES}" in cur.last_status
+        else:
+            assert cur.enabled is False
+            assert cur.next_run_at is None
+            assert "max retry" in cur.last_status
+
+
+def test_resume_recalculates_past_next_run_at(tmp_path):
+    now = datetime(2026, 12, 27, 8, 0, tzinfo=timezone(timedelta(hours=7)))
+    sm = ScheduleManager(tmp_path / "schedules.json")
+    job = sm.add_job("harian", "daily@09:00", "Ringkas", deliver="local", now=now)
+    sm.set_enabled(job.job_id, False, now=now)
+
+    later = now + timedelta(days=2)
+    resumed = sm.set_enabled(job.job_id, True, now=later)
+    nxt = datetime.fromisoformat(resumed.next_run_at)
+    assert nxt > later
+
+
+def test_run_due_schedules_skips_when_vault_locked(tmp_path):
+    vault = VaultSessionManager(tmp_path / "vault.json")
+    phrase = "correct horse battery staple"
+    vault.initialize(phrase, phrase)
+    vault.lock()
+    output = []
+    app = NexusApplication(
+        input_fn=lambda _: "",
+        secret_fn=lambda _: "",
+        output=output.append,
+        engine=CoreEngine(vault_session_manager=vault),
+        config=ConfigManager(tmp_path / "config.json"),
+        vault=vault,
+        database=SQLiteDatabase(tmp_path / "nexus.db"),
+        color=False,
+    )
+    past_now = datetime.now().astimezone() - timedelta(minutes=20)
+    job = app.schedule_manager.add_job(
+        "pengingat",
+        f"once@{(past_now + timedelta(minutes=5)).strftime('%Y-%m-%d %H:%M')}",
+        "Halo",
+        deliver="telegram",
+        now=past_now,
+    )
+    res = app.run_due_schedules()
+    assert res == []
+    assert any("Vault masih terkunci" in line for line in output)
+    cur = app.schedule_manager.get_job(job.job_id)
+    assert cur.enabled is True
+    assert cur.last_status == "pending"

@@ -6856,32 +6856,42 @@ class NexusApplication:
         return await client.send_message(allowed_user_id, text)
 
     def run_due_schedules(self):
-        due = self.schedule_manager.due_jobs()
-        if not due:
-            self.output("Tidak ada tugas terjadwal yang jatuh tempo.")
-            return []
-        results = []
-        for job in due:
-            deliver_fn = (
-                self._deliver_scheduled_telegram
-                if job.deliver == "telegram"
-                else None
-            )
-            try:
-                res = asyncio.run(
-                    self.schedule_manager.execute_job(
-                        job.job_id,
-                        run_prompt_fn=self._run_scheduled_prompt,
-                        deliver_telegram_fn=deliver_fn,
-                    )
+        with self.schedule_manager.run_lock(blocking=False) as acquired:
+            if not acquired:
+                self.output("Scheduler sedang berjalan di proses lain.")
+                return []
+            due = self.schedule_manager.due_jobs()
+            if not due:
+                self.output("Tidak ada tugas terjadwal yang jatuh tempo.")
+                return []
+            if not getattr(self.vault, "is_unlocked", False):
+                self.output(
+                    f"Vault masih terkunci — {len(due)} jadwal jatuh tempo dilewati "
+                    "(akan dicoba lagi setelah Vault dibuka)."
                 )
-            except Exception as exc:
-                error_log.capture_error(exc, "schedule.job_failed")
-                self.output(f"Jadwal '{job.name}' gagal: {exc}")
-                continue
-            results.append(res)
-            self.output(f"Jadwal '{res['name']}' selesai ({res['delivered']}): {res['output'][:180]}")
-        return results
+                return []
+            results = []
+            for job in due:
+                deliver_fn = (
+                    self._deliver_scheduled_telegram
+                    if job.deliver == "telegram"
+                    else None
+                )
+                try:
+                    res = asyncio.run(
+                        self.schedule_manager.execute_job(
+                            job.job_id,
+                            run_prompt_fn=self._run_scheduled_prompt,
+                            deliver_telegram_fn=deliver_fn,
+                        )
+                    )
+                except Exception as exc:
+                    error_log.capture_error(exc, "schedule.job_failed")
+                    self.output(f"Jadwal '{job.name}' gagal: {exc}")
+                    continue
+                results.append(res)
+                self.output(f"Jadwal '{res['name']}' selesai ({res['delivered']}): {res['output'][:180]}")
+            return results
 
     def _handle_storage_command(self, args):
         sub = args[0] if args else "list"
