@@ -9676,22 +9676,39 @@ def main(argv=None):
             )
             return
         if lowered in ("-h", "--help"):
-            print("Penggunaan: cyhoedduss [setup | --wizard | --new | --run-due-jobs | --install-scheduler [MENIT] | --uninstall-scheduler | --help]")
-            print("  cyhoedduss                       Langsung masuk chat (lanjutkan sesi terakhir)")
-            print("  cyhoedduss setup                 Buka antarmuka pengaturan lengkap")
-            print("  cyhoedduss --new                 Langsung masuk chat dengan sesi baru")
-            print("  cyhoedduss --run-due-jobs        Jalankan jadwal jatuh tempo sekali")
-            print("  cyhoedduss --install-scheduler   Pasang ke termux-job-scheduler (min 15 menit)")
-            print("  cyhoedduss --uninstall-scheduler Cabut dari termux-job-scheduler")
-            print("")
-            print("Variabel lingkungan (opsional):")
-            print("  CYHOEDDUSS_ALLOW_PY=1            Aktifkan eksekusi Python (normalnya lewat /python on)")
-            print("  CYHOEDDUSS_PY_BACKEND=proot      Backend: proot (aman) | native (opt-in, tanpa isolasi)")
+            import os as _help_os
+            use_color = not bool(_help_os.environ.get("NO_COLOR"))
+            g_b = "\033[1;38;2;255;215;0m" if use_color else ""
+            g = "\033[38;2;255;215;0m" if use_color else ""
+            r = RESET if use_color else ""
+            print(f"{g_b}CYHOEDDUSS-MNEMOS — Panduan Perintah{r}")
+            print(f"\n{g_b}Penggunaan:{r}")
+            print(f"  {g}cyhoedduss{r} [perintah]")
+            print(f"\n{g_b}Perintah:{r}")
+            for cmd_txt, desc_txt in (
+                ("cyhoedduss", "Masuk chat (lanjutkan sesi terakhir)"),
+                ("cyhoedduss setup", "Buka menu pengaturan lengkap"),
+                ("cyhoedduss --wizard", "Jalankan setup awal (3 langkah)"),
+                ("cyhoedduss --new", "Masuk chat dengan sesi baru"),
+                ("cyhoedduss --run-due-jobs", "Jalankan jadwal jatuh tempo sekali"),
+                ("cyhoedduss --install-scheduler [MENIT]", "Pasang termux-job-scheduler (min 15m)"),
+                ("cyhoedduss --uninstall-scheduler", "Cabut termux-job-scheduler"),
+                ("cyhoedduss --help", "Tampilkan bantuan ini"),
+            ):
+                print(f"  {g}{cmd_txt}{r}")
+                print(f"    {desc_txt}")
+            print(f"\n{g_b}Variabel Lingkungan (opsional):{r}")
+            for env_txt, desc_txt in (
+                ("CYHOEDDUSS_ALLOW_PY=1", "Aktifkan Python (normal: /python on)"),
+                ("CYHOEDDUSS_PY_BACKEND=proot", "Backend: proot (aman) | native (opt-in)"),
+            ):
+                print(f"  {g}{env_txt}{r}")
+                print(f"    {desc_txt}")
             return
 
     unknown = " ".join(args)
     print(f"Perintah tidak dikenal: {unknown}", file=sys.stderr)
-    print("Penggunaan: cyhoedduss [setup | --new | --help]", file=sys.stderr)
+    print("Penggunaan: cyhoedduss [setup | --wizard | --new | --help]", file=sys.stderr)
     raise SystemExit(2)
 
 

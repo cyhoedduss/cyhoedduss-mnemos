@@ -7,7 +7,7 @@ import os
 from typing import Any, Callable
 
 
-GOLD_BRIGHT = "\033[38;2;245;166;35m"
+GOLD_BRIGHT = "\033[38;2;255;215;0m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 
