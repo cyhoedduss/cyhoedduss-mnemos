@@ -197,8 +197,8 @@ def test_v302_muat_tool_signals_active_tools_and_idempotent():
         assert reloaded["status"] == "already_loaded"
         assert "trash_storage_file" in reloaded["active_in_category"]
 
-        assert reg.get("write_storage_file").requires_confirmation is False
-        assert reg.get("edit_storage_file").requires_confirmation is False
+        assert reg.get("write_storage_file").requires_confirmation is True
+        assert reg.get("edit_storage_file").requires_confirmation is True
         assert reg.get("move_storage_file").requires_confirmation is True
         assert reg.get("trash_storage_file").requires_confirmation is True
 def test_v302_telegram_ui_confirm_logs_decision_in_bubble():

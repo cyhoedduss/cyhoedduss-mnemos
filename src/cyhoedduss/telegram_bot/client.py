@@ -669,14 +669,30 @@ def build_selection_keyboard(items, command_prefix, *, limit=8, columns=2):
     return {"inline_keyboard": rows}
 
 
-def build_tool_confirm_keyboard(confirm_id):
-    """Build inline confirmation keyboard (Izinkan / Tolak) for agent tools."""
+def build_tool_confirm_keyboard(confirm_id, choices=None):
+    """Build inline confirmation keyboard (2 or 4 buttons) for agent tools."""
     cid = str(confirm_id or "").strip()
+    if choices and len(choices) == 4:
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": "✅ Ya sekali", "callback_data": f"confirm:{cid}:once"},
+                    {"text": "🕒 Sesi ini", "callback_data": f"confirm:{cid}:sess"},
+                ],
+                [
+                    {"text": "⭐ Selalu", "callback_data": f"confirm:{cid}:prov"},
+                    {"text": "❌ Tidak", "callback_data": f"confirm:{cid}:deny"},
+                ],
+            ]
+        }
+    allow_tok = "once" if choices is not None else "allow"
+    allow_lbl = "✅ Ya sekali" if choices is not None else "✅ Izinkan"
+    deny_lbl = "❌ Tidak" if choices is not None else "❌ Tolak"
     return {
         "inline_keyboard": [
             [
-                {"text": "✅ Izinkan", "callback_data": f"confirm:{cid}:allow"},
-                {"text": "❌ Tolak", "callback_data": f"confirm:{cid}:deny"},
+                {"text": allow_lbl, "callback_data": f"confirm:{cid}:{allow_tok}"},
+                {"text": deny_lbl, "callback_data": f"confirm:{cid}:deny"},
             ]
         ]
     }

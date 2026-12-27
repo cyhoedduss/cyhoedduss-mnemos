@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.5.0]
+
+### Ditambahkan
+- **Modul kebijakan izin terpusat (`src/cyhoedduss/permission_policy.py`)**: menyatukan klasifikasi tier (`SAFE`, `PRIVATE_DATA`, `REVERSIBLE`, `RISKY`, `LOCKED`), pelacakan taint konteks (`web` & `private_data`), audit log JSONL tanpa rahasia (`permission_audit.jsonl`, `chmod 600`), serta API `list_grants()` dan `revoke()` per provider.
+- **UI izin satu ketuk lintas kanal**: prompt ringkas HP (≤ 40 karakter) untuk Terminal (`Plain UI`, `HermesTerminalUI`, `CursesConversationUI`), dukungan `choice` + `reason` di Web Chat (`POST /api/confirm`), dan keyboard inline 2×2 / 1×2 di Telegram (`callback_data` ≤ 23 byte). Timeout & input kosong selalu default **Tidak**.
+- **Wizard awal 3 langkah (`src/cyhoedduss/onboarding.py`)**: pilih provider + API key tersembunyi + tes koneksi cepat, pilih akses storage (default **Mati**), dan pilih mode keamanan **Aman** / **Seimbang** (`safety_mode` di `ConfigManager.DEFAULTS`). Eksekusi Python tetap **OFF** secara bawaan.
+
+### Diubah
+- Tool tulis/edit/mkdir/salin storage (`write_storage_file`, `edit_storage_file`, `create_storage_dir`, `copy_storage_file`) ditandai `requires_confirmation=True` (konfirmasi sekali) sampai mekanisme `/undo` siap.
+- `run_cli()` menjalankan wizard 3 langkah pada run pertama (`first_setup`), sementara flag `setup` eksplisit tetap membuka menu lengkap 12 item.
+
+### Pengujian
+- Full test suite: `1064 passed, 3 skipped`.
+
 ## [3.4.4]
 
 ### Diperbaiki

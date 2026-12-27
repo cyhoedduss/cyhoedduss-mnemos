@@ -38,6 +38,11 @@ from .providers.aihorde import AIHordeProviderAdapter
 from .providers.cloudflare import CloudflareProviderAdapter
 from .providers.powerbrain import PowerBrainProviderAdapter
 from .providers.deepseek_web import DeepSeekWebProviderAdapter
+from .permission_policy import (
+    PermissionAuditLog,
+    PermissionChoice,
+    PermissionPolicy,
+)
 from .vault_session import VaultSessionManager
 from cyhoedduss_smart_memory.errors import NotFoundError
 
@@ -245,6 +250,15 @@ class NexusApplication:
             )
         else:
             self.engine = engine
+
+        _audit_path = None
+        _cfg_path = getattr(self.config, "path", None)
+        if _cfg_path is not None:
+            _audit_path = _Path(_cfg_path).parent / "permission_audit.jsonl"
+        self.permission_policy = PermissionPolicy(
+            getattr(self.engine, "permission_manager", None),
+            audit_log=PermissionAuditLog(path=_audit_path),
+        )
 
         self.database = database
         self.history_cipher = (
@@ -3226,7 +3240,7 @@ class NexusApplication:
             )
         return None
 
-    def _telegram_confirm_tool(self, client, chat_id, allowed_user_id, tool_name, preview="", timeout=60.0) -> bool:
+    def _telegram_confirm_tool(self, client, chat_id, allowed_user_id, tool_name, preview="", timeout=60.0, choices=None, reason=""):
         try:
             asyncio.get_running_loop()
             in_loop = True
@@ -3235,19 +3249,22 @@ class NexusApplication:
         if in_loop:
             import concurrent.futures
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ex:
-                return _ex.submit(self._telegram_confirm_tool, client, chat_id, allowed_user_id, tool_name, preview, timeout).result()
-        """Send inline Izinkan/Tolak prompt on Telegram and wait for callback_query."""
+                return _ex.submit(self._telegram_confirm_tool, client, chat_id, allowed_user_id, tool_name, preview, timeout, choices, reason).result()
+        """Send inline confirmation prompt on Telegram and wait for callback_query."""
         import time as _time, uuid as _uuid
+        from .permission_policy import PermissionChoice, choice_label_id
         from .telegram_bot.client import build_tool_confirm_keyboard
 
         cid = _uuid.uuid4().hex[:10]
-        keyboard = build_tool_confirm_keyboard(cid)
+        keyboard = build_tool_confirm_keyboard(cid, choices=choices)
         clean_tool = str(tool_name or "tool").strip().replace("`", "")
         clean_prev = str(preview or "").strip()[:1200].replace("```", "` ` `")
         text = f"⚠ **Konfirmasi Tool:** `{clean_tool}`"
+        if reason:
+            text += f"\n_Alasan: {str(reason).strip()[:200]}_"
         if clean_prev:
             text += f"\n```\n{clean_prev}\n```"
-        text += f"\n_Batas waktu: {int(timeout)} detik (default: Tolak)._"
+        text += f"\n_Batas waktu: {int(timeout)} detik (default: Tidak)._"
         try:
             sent = asyncio.run(client.send_message(chat_id, text, reply_markup=keyboard, parse_mode="HTML"))
         except Exception as _exc:
@@ -3281,18 +3298,18 @@ class NexusApplication:
                     pending.append(upd)
                     continue
                 cb_data, cb_id = str(cb.get("data") or "").strip(), cb.get("id")
-                if cb_data == f"confirm:{cid}:allow":
-                    decision = True
+                cb_map = {
+                    f"confirm:{cid}:allow": PermissionChoice.ALLOW_ONCE,
+                    f"confirm:{cid}:once": PermissionChoice.ALLOW_ONCE,
+                    f"confirm:{cid}:sess": PermissionChoice.ALLOW_SESSION,
+                    f"confirm:{cid}:prov": PermissionChoice.ALLOW_PROVIDER,
+                    f"confirm:{cid}:deny": PermissionChoice.DENY,
+                }
+                if cb_data in cb_map:
+                    picked = cb_map[cb_data]
+                    decision = picked if choices is not None else (picked != PermissionChoice.DENY)
                     if cb_id and hasattr(client, "answer_callback_query"):
-                        try: asyncio.run(client.answer_callback_query(cb_id, text="Diizinkan."))
-                        except Exception: pass
-                    if idx + 1 < len(upd_list):
-                        pending.extend(upd_list[idx + 1:])
-                    break
-                if cb_data == f"confirm:{cid}:deny":
-                    decision = False
-                    if cb_id and hasattr(client, "answer_callback_query"):
-                        try: asyncio.run(client.answer_callback_query(cb_id, text="Ditolak."))
+                        try: asyncio.run(client.answer_callback_query(cb_id, text=choice_label_id(picked) + "."))
                         except Exception: pass
                     if idx + 1 < len(upd_list):
                         pending.extend(upd_list[idx + 1:])
@@ -5224,6 +5241,13 @@ class NexusApplication:
             return ui.suspend_call(self.secret_fn, prompt)
         return self.secret_fn(prompt)
 
+    def _get_permission_policy(self):
+        policy = getattr(self, "permission_policy", None)
+        if policy is None:
+            policy = PermissionPolicy(getattr(self.engine, "permission_manager", None))
+            self.permission_policy = policy
+        return policy
+
     def _restore_smart_memory_permissions(self):
         try:
             enabled = bool(self.config.get("global_smart_memory")) or bool(
@@ -5231,21 +5255,16 @@ class NexusApplication:
             )
         except Exception:
             enabled = False
-        if not enabled:
-            return
-        for pid in self.engine.list_providers():
-            if pid != "deepseek_web":
-                self.engine.permission_manager.set_permission(pid, "memory", True)
+        self._get_permission_policy().restore_memory_permissions(
+            self.engine.list_providers(), enabled
+        )
 
     def _restore_history_permissions(self):
         try:
             saved = list(self.config.get("history_allowed_providers") or [])
         except Exception:
             saved = []
-        for pid in saved:
-            clean = str(pid or "").strip().lower()
-            if clean:
-                self.engine.permission_manager.set_permission(clean, "history", True)
+        self._get_permission_policy().restore_history_permissions(saved)
 
     def _persist_history_provider(self, provider_id, enabled):
         try:
@@ -5664,16 +5683,48 @@ class NexusApplication:
             try: ui.stop_activity()
             except Exception: pass
         try:
+            from .permission_policy import format_permission_prompt, parse_permission_choice
+            policy = self._get_permission_policy()
+            provider_id = getattr(self, "selected_provider", None)
+            decision = policy.evaluate(spec.name, provider_id=provider_id)
+            if decision.allowed:
+                policy.record_auto_decision(spec.name, decision, provider_id=provider_id)
+                return True
+            persist_cb = self._persist_history_provider if spec.name == "history_search" else None
             if has_ui_confirm:
-                answer = ui.confirm(
+                try:
+                    answer = ui.confirm(
+                        tool_name=spec.name,
+                        preview=args_preview,
+                        arguments=arguments,
+                        choices=decision.choices,
+                        reason=decision.reason,
+                    )
+                except TypeError:
+                    answer = ui.confirm(
                         tool_name=spec.name,
                         preview=args_preview,
                         arguments=arguments,
                     )
-                return None if answer is None else bool(answer)
+                if answer is None:
+                    policy.apply_choice(
+                        spec.name, PermissionChoice.TIMEOUT_DENY, provider_id=provider_id
+                    )
+                    return None
+                picked = answer if isinstance(answer, PermissionChoice) else (
+                    PermissionChoice.ALLOW_ONCE if bool(answer) else PermissionChoice.DENY
+                )
+                return policy.apply_choice(
+                    spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
+                )
             self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
-            answer = self.input_fn("Izinkan aksi ini? [y/N] > ").strip().lower()
-            return answer in {"y", "ya", "yes"}
+            if decision.reason:
+                self.output(f"Alasan: {decision.reason}")
+            answer = self.input_fn(format_permission_prompt(decision.choices))
+            picked = parse_permission_choice(answer, decision.choices)
+            return policy.apply_choice(
+                spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
+            )
         except Exception:
             return False
         finally:
@@ -9062,14 +9113,47 @@ class NexusApplication:
                 return
 
             first_setup = not bool(self.config.get("setup_completed"))
-            if setup or first_setup:
-                if first_setup:
-                    self.output(
-                        "Setup awal CYHOEDDUSS-MNEMOS: atur Provider, "
-                        "Smart Memory, Agent, Storage, dan UI lalu pilih 1."
-                    )
+            if setup and not first_setup:
                 self.run()
                 self.config.update(setup_completed=True)
+                return
+            if first_setup:
+                from .onboarding import run_onboarding_wizard
+
+                def _wizard_has_key(pid):
+                    try:
+                        return bool(self.vault.is_unlocked and self.vault.get_api_key(pid))
+                    except Exception:
+                        return False
+
+                def _wizard_save_key(pid, api_key):
+                    if self.vault.is_unlocked and api_key:
+                        self.vault.set_api_key(pid, api_key)
+
+                def _wizard_test_conn(pid):
+                    if pid in self.engine.list_providers():
+                        return True, "adapter siap"
+                    return False, "provider belum terdaftar"
+
+                result = run_onboarding_wizard(
+                    input_fn=self.input_fn,
+                    secret_fn=self.secret_fn,
+                    output=self.output,
+                    save_api_key_fn=_wizard_save_key,
+                    has_api_key_fn=_wizard_has_key,
+                    test_connection_fn=_wizard_test_conn,
+                )
+                if not result.completed:
+                    return
+                updates = {
+                    "setup_completed": True,
+                    "storage_agent_access": bool(result.storage_agent_access),
+                    "safety_mode": result.safety_mode,
+                }
+                if result.provider_id and result.provider_id in self.engine.list_providers():
+                    self.selected_provider = result.provider_id
+                    updates["default_provider"] = result.provider_id
+                self.config.update(**updates)
                 return
 
             while self.running:

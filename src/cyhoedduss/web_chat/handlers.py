@@ -310,21 +310,36 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                 self._reply_json(400, {"error": error})
                 return
 
-            if (
-                not isinstance(payload, dict)
-                or not isinstance(payload.get("confirm_id"), str)
-                or not isinstance(payload.get("allow"), bool)
-            ):
+            if not isinstance(payload, dict) or not isinstance(payload.get("confirm_id"), str):
+                self._reply_json(400, {"error": "invalid_confirm_payload"})
+                return
+
+            has_allow = isinstance(payload.get("allow"), bool)
+            choice_raw = payload.get("choice")
+            has_choice = isinstance(choice_raw, str) and bool(choice_raw.strip())
+            if not has_allow and not has_choice:
                 self._reply_json(400, {"error": "invalid_confirm_payload"})
                 return
 
             confirm_id = payload["confirm_id"].strip()
-            allowed = bool(payload["allow"])
-            if not confirm_id or not target_ui.resolve_confirm(confirm_id, allowed):
+            from ..permission_policy import PermissionChoice, normalize_choice_token
+            parsed_choice = normalize_choice_token(choice_raw) if has_choice else None
+            if has_choice and parsed_choice is None:
+                self._reply_json(400, {"error": "invalid_confirm_payload"})
+                return
+            allowed = bool(payload["allow"]) if has_allow else (parsed_choice != PermissionChoice.DENY)
+            try:
+                ok = target_ui.resolve_confirm(confirm_id, allowed, choice=parsed_choice.value if parsed_choice else None)
+            except TypeError:
+                ok = target_ui.resolve_confirm(confirm_id, allowed)
+            if not confirm_id or not ok:
                 self._reply_json(404, {"error": "confirm_not_found"})
                 return
 
-            self._reply_json(200, {"ok": True, "confirm_id": confirm_id, "allowed": allowed})
+            resp = {"ok": True, "confirm_id": confirm_id, "allowed": allowed}
+            if parsed_choice is not None:
+                resp["choice"] = parsed_choice.value
+            self._reply_json(200, resp)
 
         def _post_action(self):
             if apply_action is None:

@@ -26,11 +26,13 @@ DEFAULTS = {
     "skill_nudge_enabled": True,
     "active_skill": None,
     "web_search_engine": "auto",
+    "safety_mode": "safe",
 }
 
 ALLOWED_KEYS = set(DEFAULTS)
 ALLOWED_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR"}
 ALLOWED_SEARCH_ENGINES = {"auto", "duckduckgo", "tavily", "brave", "serper"}
+ALLOWED_SAFETY_MODES = {"safe", "balanced"}
 MAX_CONFIG_SIZE = 256 * 1024
 
 
@@ -224,6 +226,11 @@ class ConfigManager:
         act = result["active_skill"]
         if act is not None and not isinstance(act, str):
             raise ConfigError("Invalid active_skill setting.")
+
+        mode = result["safety_mode"]
+        if not isinstance(mode, str) or mode.strip().lower() not in ALLOWED_SAFETY_MODES:
+            raise ConfigError("Invalid safety_mode setting.")
+        result["safety_mode"] = mode.strip().lower()
 
         return result
 
