@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
 import ast
+import json
 import hashlib
 import os
 import shlex
@@ -124,6 +125,213 @@ class FileStorageManager:
             return False
 
     TRASH_DIR_NAME = ".trash"
+    UNDO_LOG_FILENAME = "undo_log.jsonl"
+    MAX_UNDO_ENTRIES = 50
+
+    @staticmethod
+    def _sha256_bytes(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    @classmethod
+    def _sha256_file(cls, path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _undo_log_path(self, root: Path) -> Path:
+        return root / self.TRASH_DIR_NAME / self.UNDO_LOG_FILENAME
+
+    def _read_undo_entries(self, root: Path) -> list[dict]:
+        log_path = self._undo_log_path(root)
+        if not log_path.is_file():
+            return []
+        entries: list[dict] = []
+        try:
+            with log_path.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        parsed = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(parsed, dict) and parsed.get("undo_id"):
+                        entries.append(parsed)
+        except OSError:
+            return []
+        return entries
+
+    def _write_undo_entries(self, root: Path, entries: list[dict]) -> None:
+        log_path = self._undo_log_path(root)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode("utf-8")
+        fd, tmp_name = tempfile.mkstemp(dir=log_path.parent, prefix=".undo_", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp_path, log_path)
+        except BaseException:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def _remove_trash_bucket_quiet(self, root: Path, trash_id: str | None) -> None:
+        tid = (trash_id or "").strip()
+        if not tid or "/" in tid or "\\" in tid or tid in (".", ".."):
+            return
+        trash_root = (root / self.TRASH_DIR_NAME).resolve()
+        bucket = (trash_root / tid).resolve()
+        if bucket.is_dir() and trash_root in bucket.parents:
+            shutil.rmtree(bucket, ignore_errors=True)
+
+    def _record_undo_entry(
+        self,
+        root: Path,
+        *,
+        action: str,
+        kind: str,
+        rel_path: str,
+        trash_id: str | None = None,
+        sha256_after: str | None = None,
+    ) -> dict:
+        entry: dict = {
+            "undo_id": uuid4().hex[:12],
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "action": str(action),
+            "kind": str(kind),
+            "path": str(rel_path),
+        }
+        if trash_id:
+            entry["trash_id"] = str(trash_id)
+        if sha256_after:
+            entry["sha256_after"] = str(sha256_after)
+        entries = self._read_undo_entries(root)
+        entries.append(entry)
+        evicted: list[dict] = []
+        if len(entries) > self.MAX_UNDO_ENTRIES:
+            overflow = len(entries) - self.MAX_UNDO_ENTRIES
+            evicted = entries[:overflow]
+            entries = entries[overflow:]
+        self._write_undo_entries(root, entries)
+        if evicted:
+            still_used = {str(e.get("trash_id") or "") for e in entries if e.get("trash_id")}
+            for old in evicted:
+                old_tid = str(old.get("trash_id") or "")
+                if old_tid and old_tid not in still_used:
+                    self._remove_trash_bucket_quiet(root, old_tid)
+        return entry
+
+    def peek_last_undo(self) -> dict | None:
+        with self._io_lock:
+            root = self.ensure_ready().resolve()
+            entries = self._read_undo_entries(root)
+            return dict(entries[-1]) if entries else None
+
+    def undo_last(self, expected_undo_id: str | None = None) -> dict:
+        with self._io_lock:
+            root = self.ensure_ready().resolve()
+            entries = self._read_undo_entries(root)
+            if not entries:
+                return {"undone": False, "status": "empty", "message": "Tidak ada perubahan yang bisa dibatalkan."}
+            entry = entries[-1]
+            uid = str(entry.get("undo_id") or "")
+            if expected_undo_id is not None and str(expected_undo_id).strip() != uid:
+                return {
+                    "undone": False,
+                    "status": "stale",
+                    "undo_id": uid,
+                    "message": "Perubahan itu sudah dibatalkan atau bukan lagi yang terakhir.",
+                }
+            rel_str = str(entry.get("path") or "")
+            kind = str(entry.get("kind") or "")
+            action = str(entry.get("action") or "")
+            expected_sha = str(entry.get("sha256_after") or "")
+
+            if kind == "remove_created_dir":
+                rel = self.sanitize_relative_path(rel_str, allow_dir=True)
+                target = root / rel
+                if target.exists():
+                    if target.is_symlink() or not target.is_dir():
+                        raise ValidationError(
+                            f"Tidak bisa membatalkan '{rel.as_posix()}': target bukan folder yang aman."
+                        )
+                    self._verify_dir_inside_root(target, must_exist=True)
+                    if any(target.iterdir()):
+                        raise ValidationError(
+                            f"Tidak bisa membatalkan pembuatan folder '{rel.as_posix()}' karena folder sudah berisi file."
+                        )
+                    target.rmdir()
+            elif kind == "remove_created_file":
+                rel = self.sanitize_relative_path(rel_str, allow_dir=False)
+                target = root / rel
+                if target.exists():
+                    if target.is_symlink() or not target.is_file():
+                        raise ValidationError(
+                            f"Tidak bisa membatalkan '{rel.as_posix()}': target berubah dan tidak lagi berupa file biasa."
+                        )
+                    self._verify_no_symlink_chain(root, target)
+                    if expected_sha and self._sha256_file(target) != expected_sha:
+                        raise ValidationError(
+                            f"Tidak bisa membatalkan '{rel.as_posix()}' karena file sudah diubah secara manual setelah aksi agent."
+                        )
+                    target.unlink()
+            elif kind == "restore_trash":
+                rel = self.sanitize_relative_path(rel_str, allow_dir=False)
+                trash_id = str(entry.get("trash_id") or "").strip()
+                trash_root = (root / self.TRASH_DIR_NAME).resolve()
+                bucket = (trash_root / trash_id).resolve()
+                backup_file = bucket / rel
+                if not trash_id or trash_root not in bucket.parents or not backup_file.is_file() or backup_file.is_symlink():
+                    raise ValidationError(
+                        f"Cadangan untuk '{rel.as_posix()}' tidak ditemukan atau sudah dibersihkan."
+                    )
+                target = root / rel
+                if target.exists():
+                    if target.is_symlink() or not target.is_file():
+                        raise ValidationError(
+                            f"Tidak bisa membatalkan '{rel.as_posix()}': target berubah dan tidak lagi berupa file biasa."
+                        )
+                    self._verify_no_symlink_chain(root, target)
+                    if expected_sha and self._sha256_file(target) != expected_sha:
+                        raise ValidationError(
+                            f"Tidak bisa membatalkan '{rel.as_posix()}' karena file sudah diubah secara manual setelah aksi agent."
+                        )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(backup_file), str(target))
+                try:
+                    os.chmod(target, 0o600)
+                except OSError:
+                    pass
+            else:
+                raise ValidationError(f"Jenis entri undo tidak dikenal: '{kind}'.")
+
+            remaining = entries[:-1]
+            self._write_undo_entries(root, remaining)
+            used_tids = {str(e.get("trash_id") or "") for e in remaining if e.get("trash_id")}
+            tid = str(entry.get("trash_id") or "")
+            if tid and tid not in used_tids:
+                self._remove_trash_bucket_quiet(root, tid)
+            return {
+                "undone": True,
+                "status": "ok",
+                "undo_id": uid,
+                "action": action,
+                "kind": kind,
+                "path": rel_str,
+                "message": f"Perubahan terakhir ({action}: {rel_str}) berhasil dibatalkan.",
+            }
 
     @staticmethod
     def _check_python_syntax(path: Path) -> dict:
@@ -625,13 +833,15 @@ class FileStorageManager:
             raise ValidationError(f"Target '{clean_name}' bukan file.")
 
         backup_trash_id: str | None = None
+        existed_before = dest.exists()
         payload = content.encode("utf-8")
-        if norm_mode == "append" and dest.exists():
+        if norm_mode == "append" and existed_before:
             existing_bytes = dest.stat().st_size
             if existing_bytes + len(payload) > self.max_file_bytes:
                 raise ValidationError(
                     f"Ukuran akhir melebihi batas maksimal {format_size(self.max_file_bytes)}."
                 )
+            backup_trash_id = self._backup_to_trash(dest, root)
             with dest.open("ab") as handle:
                 handle.write(payload)
         else:
@@ -640,7 +850,7 @@ class FileStorageManager:
                     f"Ukuran file ({format_size(len(payload))}) melebihi batas maksimal "
                     f"{format_size(self.max_file_bytes)}."
                 )
-            if norm_mode == "overwrite" and dest.exists():
+            if norm_mode == "overwrite" and existed_before:
                 backup_trash_id = self._backup_to_trash(dest, root)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(payload)
@@ -649,6 +859,15 @@ class FileStorageManager:
         except OSError:
             pass
 
+        undo_entry = self._record_undo_entry(
+            root,
+            action="write_storage_file",
+            kind="restore_trash" if backup_trash_id is not None else "remove_created_file",
+            rel_path=clean_name,
+            trash_id=backup_trash_id,
+            sha256_after=self._sha256_file(dest),
+        )
+
         final_size = dest.stat().st_size
         result = {
             "name": clean_name,
@@ -656,6 +875,7 @@ class FileStorageManager:
             "size_bytes": final_size,
             "size_human": format_size(final_size),
             "path": str(dest),
+            "undo_id": undo_entry["undo_id"],
         }
         if backup_trash_id is not None:
             result["backup_trash_id"] = backup_trash_id
@@ -744,12 +964,22 @@ class FileStorageManager:
                 except OSError:
                     pass
                 raise
+            rel_target = target.relative_to(root).as_posix()
+            undo_entry = self._record_undo_entry(
+                root,
+                action="edit_storage_file",
+                kind="restore_trash",
+                rel_path=rel_target,
+                trash_id=backup_trash_id,
+                sha256_after=self._sha256_bytes(payload),
+            )
             return {
                 "name": target.name,
                 "replacements": replacements,
                 "size_bytes": len(payload),
                 "size_human": format_size(len(payload)),
                 "backup_trash_id": backup_trash_id,
+                "undo_id": undo_entry["undo_id"],
                 **self._check_python_syntax(target),
             }
 
@@ -759,9 +989,19 @@ class FileStorageManager:
         target = root / rel
         if target.exists() and not target.is_dir():
             raise ValidationError(f"Sudah ada file dengan nama '{rel.as_posix()}'.")
+        existed = target.exists()
         target.mkdir(parents=True, exist_ok=True)
         self._verify_dir_inside_root(target, must_exist=True)
-        return {"created": True, "path": rel.as_posix()}
+        result = {"created": True, "path": rel.as_posix()}
+        if not existed:
+            undo_entry = self._record_undo_entry(
+                root,
+                action="create_storage_dir",
+                kind="remove_created_dir",
+                rel_path=rel.as_posix(),
+            )
+            result["undo_id"] = undo_entry["undo_id"]
+        return result
 
     def move_item(self, source: str, destination: str) -> dict:
         root = self.ensure_ready().resolve()
@@ -805,7 +1045,19 @@ class FileStorageManager:
         dst.parent.mkdir(parents=True, exist_ok=True)
         self._verify_dir_inside_root(dst.parent, must_exist=True)
         shutil.copy2(str(src), str(dst))
-        return {"copied": True, "source": src.relative_to(root).as_posix(), "destination": dst_rel.as_posix()}
+        undo_entry = self._record_undo_entry(
+            root,
+            action="copy_storage_file",
+            kind="remove_created_file",
+            rel_path=dst_rel.as_posix(),
+            sha256_after=self._sha256_file(dst),
+        )
+        return {
+            "copied": True,
+            "source": src.relative_to(root).as_posix(),
+            "destination": dst_rel.as_posix(),
+            "undo_id": undo_entry["undo_id"],
+        }
 
     def search_text(
         self,

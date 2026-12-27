@@ -29,6 +29,7 @@ class WebChatConversationUI:
         self._dropped_events = 0
         self._pending_confirms = {}
         self._cancel_callback = None
+        self._undo_handler = None
 
     @staticmethod
     def _clean(value):
@@ -313,6 +314,29 @@ class WebChatConversationUI:
             return bool(cb())
         except Exception:
             return False
+
+    def set_undo_handler(self, handler):
+        with self._lock:
+            self._undo_handler = handler if callable(handler) else None
+
+    def notify_undo_available(self, entry):
+        if not isinstance(entry, dict) or not entry.get("undo_id"):
+            return
+        with self._lock:
+            self._publish_locked({
+                "type": "undo_available",
+                "undo_id": self._clean(entry.get("undo_id")),
+                "action": self._clean(entry.get("action")),
+                "path": self._clean(entry.get("path")),
+                "label": "Batalkan perubahan terakhir",
+            })
+
+    def run_undo(self, undo_id=None):
+        with self._lock:
+            handler = self._undo_handler
+        if handler is None:
+            return None
+        return handler(undo_id)
 
     def suspend_call(self, callback, *args, **kwargs):
         return callback(*args, **kwargs)

@@ -1428,6 +1428,9 @@
         if (providerLabel && typeof state.provider_label === "string") {
             providerLabel.textContent = state.provider_label;
         }
+        if (settingSafetyBalanced && state.settings) {
+            settingSafetyBalanced.checked = state.settings.safety_mode === "balanced";
+        }
 
         if (sessionList) {
             sessionList.replaceChildren();
@@ -2128,6 +2131,8 @@
     const manageAgentBtn = document.getElementById("manage-agent");
     const manageMemoryBtn = document.getElementById("manage-memory");
     const manageStorageBtn = document.getElementById("manage-storage");
+    const manageIzinBtn = document.getElementById("manage-izin");
+    const settingSafetyBalanced = document.getElementById("setting-safety-balanced");
     const manageModal = document.getElementById("manage-modal");
     const manageBackdrop = document.getElementById("manage-backdrop");
     const manageClose = document.getElementById("manage-close");
@@ -2832,6 +2837,77 @@
     if (manageActivityBtn) manageActivityBtn.addEventListener("click", renderActivityPanel);
     if (manageAgentBtn) manageAgentBtn.addEventListener("click", renderSkillsPanel);
     if (manageMemoryBtn) manageMemoryBtn.addEventListener("click", () => renderMemoryPanel(""));
+    async function renderIzinPanel() {
+        openManageModal("Mode Keamanan & Izin");
+        setManageNotice("Memuat informasi izin...");
+        if (manageBody) manageBody.replaceChildren();
+        const data = await runModalAction({ action: "get_permissions" });
+        if (!data || !data.ok) {
+            setManageNotice((data && data.error) || "Gagal memuat izin.", true);
+            return;
+        }
+        setManageNotice("");
+        if (!manageBody) return;
+        const summary = document.createElement("div");
+        summary.className = "manage-card";
+        const taintText = (data.taint_flags && data.taint_flags.length)
+            ? data.taint_flags.join(", ")
+            : "bersih";
+        summary.textContent = `Mode aktif: ${data.safety_mode_label || "Aman"} · Taint: ${taintText} · Python & aksi RISKY tetap wajib konfirmasi.`;
+        manageBody.appendChild(summary);
+
+        const grants = data.grants || {};
+        const providers = Object.keys(grants);
+        if (!providers.length) {
+            const empty = document.createElement("div");
+            empty.className = "manage-empty";
+            empty.textContent = "Belum ada izin khusus (sesi atau permanen) yang tersimpan.";
+            manageBody.appendChild(empty);
+        } else {
+            providers.forEach((pid) => {
+                const info = grants[pid] || {};
+                const row = document.createElement("div");
+                row.className = "manage-row";
+                const meta = document.createElement("div");
+                meta.className = "manage-meta";
+                const title = document.createElement("strong");
+                title.textContent = pid;
+                const detail = document.createElement("div");
+                const sess = (info.session && info.session.length) ? info.session.join(", ") : "-";
+                const prov = (info.provider && info.provider.length) ? info.provider.join(", ") : "-";
+                detail.textContent = `Sesi: ${sess} | Selalu: ${prov}`;
+                meta.appendChild(title);
+                meta.appendChild(detail);
+
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "manage-btn manage-btn-danger";
+                btn.textContent = "Cabut";
+                btn.addEventListener("click", async () => {
+                    const res = await runModalAction({ action: "revoke_permission", provider: pid });
+                    if (res && res.ok) {
+                        await renderIzinPanel();
+                    } else {
+                        setManageNotice((res && res.error) || "Gagal mencabut izin.", true);
+                    }
+                });
+                row.appendChild(meta);
+                row.appendChild(btn);
+                manageBody.appendChild(row);
+            });
+        }
+    }
+
+    if (settingSafetyBalanced) {
+        settingSafetyBalanced.addEventListener("change", async () => {
+            const mode = settingSafetyBalanced.checked ? "balanced" : "safe";
+            const res = await runModalAction({ action: "set_safety_mode", mode });
+            if (!res || !res.ok) {
+                settingSafetyBalanced.checked = !settingSafetyBalanced.checked;
+            }
+        });
+    }
+    if (manageIzinBtn) manageIzinBtn.addEventListener("click", renderIzinPanel);
     if (manageStorageBtn) manageStorageBtn.addEventListener("click", renderStoragePanel);
     if (manageClose) manageClose.addEventListener("click", closeManageModal);
     if (manageBackdrop) manageBackdrop.addEventListener("click", closeManageModal);
