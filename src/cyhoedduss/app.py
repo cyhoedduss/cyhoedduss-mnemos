@@ -7206,6 +7206,47 @@ class NexusApplication:
         client = TelegramBotClient(token)
         return await client.send_message(allowed_user_id, text)
 
+    def _offer_deferred_schedules(self):
+        mgr = getattr(self, "schedule_manager", None)
+        if mgr is None or not bool(getattr(getattr(self, "vault", None), "is_unlocked", False)):
+            return []
+        try:
+            deferred = mgr.deferred_jobs()
+        except Exception:
+            return []
+        if not deferred:
+            return []
+        names = ", ".join(j.name for j in deferred[:5])
+        extra = f" (+{len(deferred) - 5} lagi)" if len(deferred) > 5 else ""
+        self.output(f"Ada {len(deferred)} tugas terjadwal tertunda saat Vault terkunci: {names}{extra}.")
+        if not getattr(self, "interactive_terminal", False):
+            return []
+        from .permission_policy import BINARY_CHOICES, PermissionChoice, format_permission_prompt, parse_permission_choice
+        try:
+            raw = self.input_fn(format_permission_prompt(BINARY_CHOICES))
+        except (EOFError, KeyboardInterrupt, StopIteration):
+            return []
+        if parse_permission_choice(raw, BINARY_CHOICES) != PermissionChoice.ALLOW_ONCE:
+            self.output("Tugas tertunda tetap disimpan di antrean.")
+            return []
+        executed = []
+        for job in deferred:
+            deliver_fn = self._deliver_scheduled_telegram if job.deliver == "telegram" else None
+            try:
+                res = asyncio.run(
+                    mgr.execute_job(
+                        job.job_id,
+                        run_prompt_fn=self._run_scheduled_prompt,
+                        deliver_telegram_fn=deliver_fn,
+                    )
+                )
+                executed.append(res)
+                self.output(f"Jadwal '{res['name']}' selesai ({res['delivered']}).")
+            except Exception as exc:
+                error_log.capture_error(exc, "schedule.deferred_failed")
+                self.output(f"Jadwal '{job.name}' gagal: {exc}")
+        return executed
+
     def run_due_schedules(self):
         with self.schedule_manager.run_lock(blocking=False) as acquired:
             if not acquired:
@@ -7227,6 +7268,7 @@ class NexusApplication:
             skipped_locked = 0
             for job in due:
                 if not vault_unlocked and (job.deliver == "telegram" or provider_needs_key):
+                    self.schedule_manager.defer_job(job.job_id, reason="vault_locked")
                     skipped_locked += 1
                     continue
                 deliver_fn = (
@@ -9432,6 +9474,7 @@ class NexusApplication:
         try:
             if not self._ensure_vault_gate():
                 return
+            self._offer_deferred_schedules()
 
             first_setup = not bool(self.config.get("setup_completed"))
             if setup and not first_setup:

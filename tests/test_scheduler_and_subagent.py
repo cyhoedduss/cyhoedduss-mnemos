@@ -242,7 +242,7 @@ def test_run_due_schedules_skips_when_vault_locked(tmp_path):
     assert any("Vault masih terkunci" in line for line in output)
     cur = app.schedule_manager.get_job(job.job_id)
     assert cur.enabled is True
-    assert cur.last_status == "pending"
+    assert cur.last_status == "deferred_vault_locked"
 
 
 def test_manual_run_failure_keeps_future_once_schedule(tmp_path):
