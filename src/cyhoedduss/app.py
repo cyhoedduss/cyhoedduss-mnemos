@@ -9113,14 +9113,47 @@ class NexusApplication:
                 return
 
             first_setup = not bool(self.config.get("setup_completed"))
-            if setup or first_setup:
-                if first_setup:
-                    self.output(
-                        "Setup awal CYHOEDDUSS-MNEMOS: atur Provider, "
-                        "Smart Memory, Agent, Storage, dan UI lalu pilih 1."
-                    )
+            if setup and not first_setup:
                 self.run()
                 self.config.update(setup_completed=True)
+                return
+            if first_setup:
+                from .onboarding import run_onboarding_wizard
+
+                def _wizard_has_key(pid):
+                    try:
+                        return bool(self.vault.is_unlocked and self.vault.get_api_key(pid))
+                    except Exception:
+                        return False
+
+                def _wizard_save_key(pid, api_key):
+                    if self.vault.is_unlocked and api_key:
+                        self.vault.set_api_key(pid, api_key)
+
+                def _wizard_test_conn(pid):
+                    if pid in self.engine.list_providers():
+                        return True, "adapter siap"
+                    return False, "provider belum terdaftar"
+
+                result = run_onboarding_wizard(
+                    input_fn=self.input_fn,
+                    secret_fn=self.secret_fn,
+                    output=self.output,
+                    save_api_key_fn=_wizard_save_key,
+                    has_api_key_fn=_wizard_has_key,
+                    test_connection_fn=_wizard_test_conn,
+                )
+                if not result.completed:
+                    return
+                updates = {
+                    "setup_completed": True,
+                    "storage_agent_access": bool(result.storage_agent_access),
+                    "safety_mode": result.safety_mode,
+                }
+                if result.provider_id and result.provider_id in self.engine.list_providers():
+                    self.selected_provider = result.provider_id
+                    updates["default_provider"] = result.provider_id
+                self.config.update(**updates)
                 return
 
             while self.running:
