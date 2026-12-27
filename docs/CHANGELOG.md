@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.6.0] - 2026-12-27
+
+### Added
+- Atomic `/undo` journal (`.trash/undo_log.jsonl`, max 50 entries with automatic pruning of evicted undo backup buckets) covering `write_storage_file` (`create`, `overwrite`, `append`), `edit_storage_file`, `create_storage_dir`, and `copy_storage_file`, with strict safe-fail conflict detection on manual modification.
+- One-tap undo controls across channels: Telegram inline button (`undo:<id>`), Web Chat `POST /api/undo` & `undo_available` event, and Terminal `/undo [status]`.
+- Balanced safety mode activation (`undo_ready=True` when `safety_mode == "balanced"`, while `web`/`private_data` taint escalation and `RISKY`/Python confirmation rules remain enforced).
+- `/safety [aman|seimbang|status]` and `/izin [list|cabut|audit]` commands, menu item `14. Mode Keamanan & Izin` in `cyhoedduss setup`, Web UI `Izin ▸` panel with revoke buttons, and active mode indicators in `/status`, opening header, terminal header, and Web UI topbar.
+- Deterministic 0-token quick actions (`src/cyhoedduss/quick_actions.py`) translating natural-language setting/permission/schedule requests into confirmation cards while blocking credential/passphrase/vault phrases.
+- Vault-locked scheduled job queueing (`deferred_vault_locked` persisted atomically under file lock) with interactive re-offer on Vault unlock.
+
+### Tests
+- Full test suite: `1081 passed, 3 skipped`.
+
 ## [3.5.0]
 
 ### Ditambahkan
