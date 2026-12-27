@@ -698,6 +698,17 @@ def build_tool_confirm_keyboard(confirm_id, choices=None):
     }
 
 
+def build_undo_keyboard(undo_id):
+    """Build single-button inline keyboard to undo the last reversible storage change."""
+    uid = str(undo_id or "").strip()
+    callback = f"undo:{uid}"[:64]
+    return {
+        "inline_keyboard": [
+            [{"text": "↩ Batalkan perubahan terakhir", "callback_data": callback}]
+        ]
+    }
+
+
 def build_storage_list_keyboard(folders, *, current_path="", is_all=False, columns=2):
     """Build inline folder navigation keyboard for /storage list."""
     rows = []

@@ -2677,6 +2677,7 @@ class NexusApplication:
         from .web_chat.session import WebChatSession
 
         ui = WebChatConversationUI()
+        ui.set_undo_handler(lambda undo_id=None: self._run_undo(undo_id))
         previous_output = self.output
 
         def on_message(message):
@@ -3345,6 +3346,21 @@ class NexusApplication:
             data = str(callback_query.get("data") or "").strip()
 
             if sender_id != allowed_user_id or chat_id is None:
+                return
+            if data.startswith("undo:"):
+                uid = data[5:].strip() or None
+                try:
+                    res = self._run_undo(uid)
+                    ack = str(res.get("message") or ("Perubahan dibatalkan." if res.get("undone") else "Tidak ada yang dibatalkan."))
+                except Exception as exc:
+                    ack = f"Gagal membatalkan: {exc}"
+                if cb_id and hasattr(client, "answer_callback_query"):
+                    asyncio.run(client.answer_callback_query(cb_id, text=ack[:190]))
+                if hasattr(client, "send_message"):
+                    try:
+                        asyncio.run(client.send_message(chat_id, f"↩ {ack}"))
+                    except Exception:
+                        pass
                 return
             if cb_id and hasattr(client, "answer_callback_query"):
                 text_ack = "Konfirmasi ini sudah kedaluwarsa." if data.startswith("confirm:") else None
@@ -4442,6 +4458,7 @@ class NexusApplication:
             ("/storage write NAMA|ISI", "Buat atau timpa file teks di storage"),
             ("/storage info", "Status folder kerja storage"),
             ("/storage access on|off|status", "Atur izin baca & tulis storage untuk Agent"),
+            ("/undo [status]", "Batalkan perubahan storage terakhir atau lihat status"),
             ("/brankas", "Brankas enkripsi/dekripsi file .cyenc (terpisah)"),
             ("/proot list", "Daftar inbox & job workspace proot"),
             ("/proot import FILE", "Salin file storage ke inbox proot"),
@@ -5241,12 +5258,58 @@ class NexusApplication:
             return ui.suspend_call(self.secret_fn, prompt)
         return self.secret_fn(prompt)
 
+    def _sync_permission_policy_mode(self, policy=None):
+        target = policy if policy is not None else getattr(self, "permission_policy", None)
+        if target is None:
+            return None
+        try:
+            mode = str(self.config.get("safety_mode") or "safe").strip().lower()
+        except Exception:
+            mode = "safe"
+        target.undo_ready = (mode == "balanced")
+        return target
+
     def _get_permission_policy(self):
         policy = getattr(self, "permission_policy", None)
         if policy is None:
             policy = PermissionPolicy(getattr(self.engine, "permission_manager", None))
             self.permission_policy = policy
-        return policy
+        return self._sync_permission_policy_mode(policy)
+
+    def _run_undo(self, expected_undo_id=None):
+        return self.file_storage.undo_last(expected_undo_id=expected_undo_id)
+
+    def _notify_last_undo_if_new(self):
+        try:
+            entry = self.file_storage.peek_last_undo()
+        except Exception:
+            return
+        if not entry:
+            return
+        uid = str(entry.get("undo_id") or "")
+        if not uid or uid == getattr(self, "_last_notified_undo_id", None):
+            return
+        self._last_notified_undo_id = uid
+        ui = getattr(self, "_conversation_ui", None)
+        if ui is not None and callable(getattr(ui, "notify_undo_available", None)):
+            try:
+                ui.notify_undo_available(entry)
+                return
+            except Exception:
+                pass
+        if getattr(self, "_telegram_active_chat_id", None) is not None and getattr(self, "_telegram_client", None) is not None:
+            try:
+                import asyncio
+                from .telegram_bot.client import build_undo_keyboard
+                asyncio.run(self._telegram_client.send_message(
+                    self._telegram_active_chat_id,
+                    f"Perubahan tersimpan ({entry.get('action')}: {entry.get('path')}).",
+                    reply_markup=build_undo_keyboard(uid),
+                ))
+                return
+            except Exception:
+                pass
+        self.output(f"Tersimpan · ketik /undo untuk batal ({entry.get('path')})")
 
     def _restore_smart_memory_permissions(self):
         try:
@@ -8475,6 +8538,28 @@ class NexusApplication:
 
         parts = text.split()
         ds_command = parts[0].lower()
+
+        if ds_command == "/undo":
+            sub = parts[1].lower() if len(parts) > 1 else ""
+            if sub == "status":
+                entry = self.file_storage.peek_last_undo()
+                if not entry:
+                    self.output("Belum ada perubahan storage yang bisa dibatalkan.")
+                else:
+                    self.output(
+                        f"Perubahan terakhir: {entry.get('action')} · {entry.get('path')} "
+                        f"(id={entry.get('undo_id')}, {entry.get('ts')})."
+                    )
+                return
+            if sub:
+                self.output("Gunakan /undo atau /undo status.")
+                return
+            try:
+                res = self._run_undo()
+                self.output(str(res.get("message") or "Selesai."))
+            except Exception as exc:
+                self.output(f"Tidak bisa membatalkan: {exc}")
+            return
 
         if ds_command == "/python":
             choice = parts[1].lower() if len(parts) > 1 else "status"

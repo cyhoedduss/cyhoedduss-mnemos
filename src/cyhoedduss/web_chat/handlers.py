@@ -341,6 +341,31 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                 resp["choice"] = parsed_choice.value
             self._reply_json(200, resp)
 
+        def _post_undo(self):
+            target_ui = ui if ui is not None else getattr(self.server, "conversation_ui", None)
+            if target_ui is None or not callable(getattr(target_ui, "run_undo", None)):
+                self._reply_json(503, {"error": "undo_unavailable"})
+                return
+            undo_id = None
+            raw_len = self.headers.get("Content-Length")
+            if raw_len and str(raw_len).strip() not in ("0", ""):
+                payload, error = self._read_body()
+                if error:
+                    self._reply_json(400, {"error": error})
+                    return
+                if isinstance(payload, dict) and payload.get("undo_id") is not None:
+                    undo_id = str(payload.get("undo_id") or "").strip() or None
+            try:
+                result = target_ui.run_undo(undo_id)
+            except Exception as exc:
+                self._reply_json(409, {"ok": False, "undone": False, "error": str(exc)})
+                return
+            if result is None:
+                self._reply_json(503, {"error": "undo_unavailable"})
+                return
+            status_code = 200 if result.get("undone") or result.get("status") in ("empty", "stale") else 409
+            self._reply_json(status_code, {"ok": bool(result.get("undone")), **result})
+
         def _post_action(self):
             if apply_action is None:
                 self._reply_json(503, {"error": "action_unavailable"})
@@ -556,6 +581,10 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
             if path == "/api/confirm":
                 self._post_confirm()
+                return
+
+            if path == "/api/undo":
+                self._post_undo()
                 return
 
             if path == "/api/action":
