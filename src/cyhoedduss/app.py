@@ -5859,7 +5859,7 @@ class NexusApplication:
         meta_parts = []
         shown_keys = set()
         for key in (
-            "name", "path", "file_path", "target", "filename",
+            "name", "url", "path", "file_path", "target", "filename",
             "source", "destination", "dir_path", "directory",
         ):
             val = args.get(key)
@@ -5931,7 +5931,14 @@ class NexusApplication:
                 except Exception:
                     pass
 
-    def _confirm_agent_tool_call(self, spec, arguments) -> bool:
+    def _confirm_agent_tool_call(
+        self,
+        spec,
+        arguments,
+        *,
+        force_confirm: bool = False,
+        confirm_reason: str = "",
+    ) -> bool | None:
         args_preview = self._format_tool_confirm_preview(spec, arguments)
         ui = getattr(self, "_conversation_ui", None)
         has_ui_confirm = ui is not None and callable(getattr(ui, "confirm", None))
@@ -5941,10 +5948,19 @@ class NexusApplication:
             try: ui.stop_activity()
             except Exception: pass
         try:
-            from .permission_policy import format_permission_prompt, parse_permission_choice
+            from .permission_policy import (
+                PermissionChoice,
+                format_permission_prompt,
+                parse_permission_choice,
+            )
             policy = self._get_permission_policy()
             provider_id = getattr(self, "selected_provider", None)
-            decision = policy.evaluate(spec.name, provider_id=provider_id)
+            decision = policy.evaluate(
+                spec.name,
+                provider_id=provider_id,
+                force_confirm=force_confirm,
+                confirm_reason=confirm_reason,
+            )
             if decision.allowed:
                 policy.record_auto_decision(spec.name, decision, provider_id=provider_id)
                 return True
@@ -7844,6 +7860,7 @@ class NexusApplication:
                     task_token_budget=agent_profile.task_token_budget,
                     max_steps=(12 if getattr(self, '_deep_agent_enabled', False) else 4),
                     on_tool_call=self._record_agent_tool_call,
+                    taint_state=self._get_permission_policy().taint,
                     confirm_fn=self._confirm_agent_tool_call,
                     max_tool_output_chars=agent_profile.max_tool_output_chars,
                     max_working_chars=agent_profile.max_working_chars,
@@ -8904,6 +8921,11 @@ class NexusApplication:
             if sub == "rebaseline":
                 fp_info = self.file_storage.rebaseline_proot_rootfs()
                 self.output(f"Sidik ctime rootfs diperbarui: {fp_info['entries']} entri (sha256: {str(fp_info['sha256'])[:12]}...)")
+                diff_summary = fp_info.get("diff_summary") or []
+                if diff_summary:
+                    self.output(f"Ringkasan perubahan ({len(diff_summary)} contoh pertama):")
+                    for item in diff_summary:
+                        self.output(f"  - {item}")
                 return
             raise ValidationError("Gunakan: /proot list | /proot import <file> | /proot export <job_id> <file> [nama] | /proot clean <job_id|--all|--inbox> | /proot rebaseline")
 
@@ -9211,6 +9233,10 @@ class NexusApplication:
             self._active_conversation_provider = None
             self._skill_nudge_cooldown = 0
             self._skill_nudge_count = 0
+            try:
+                self._get_permission_policy().taint.reset_session()
+            except Exception:
+                pass
             self.output("Sesi percakapan baru siap dimulai.")
         elif command.name == "project":
             self._project_command(*args)

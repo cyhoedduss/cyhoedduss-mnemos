@@ -364,6 +364,14 @@ class AgentLoopRunner:
 
     MAX_TOOL_OUTPUT_CHARS = 6_000
     DEFAULT_WEB_READ_TOOLS = frozenset({"web_search", "read_url", "delegate_task", "delegate_tasks"})
+    DEFAULT_PRIVATE_DATA_TAINT_TOOLS = frozenset({
+        "memory_search",
+        "history_search",
+        "read_storage_file",
+        "search_storage",
+        "list_storage_files",
+        "read_workspace_file",
+    })
     DEFAULT_CACHEABLE_TOOLS = frozenset({"web_search", "read_url", "memory_search", "history_search", "list_storage_files", "read_storage_file", "search_storage"})
     DEFAULT_FILE_CACHE_TOOLS = frozenset({"list_storage_files", "read_storage_file", "search_storage"})
     DEFAULT_MUTATING_TOOLS = frozenset({
@@ -384,6 +392,7 @@ class AgentLoopRunner:
         max_steps: int = 4,
         confirm_fn: Callable[[ToolSpec, dict[str, Any]], bool] | None = None,
         on_tool_call: Callable[[str, dict[str, Any]], None] | None = None,
+        taint_state: Any | None = None,
         supports_native_tools: bool = False,
         max_tool_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
         max_working_chars: int = 24_000,
@@ -409,6 +418,7 @@ class AgentLoopRunner:
         self.max_steps = max_steps
         self.confirm_fn = confirm_fn
         self.on_tool_call = on_tool_call
+        self.taint_state = taint_state
         self.supports_native_tools = bool(supports_native_tools)
         self.max_tool_output_chars = int(max_tool_output_chars) if max_tool_output_chars > 0 else self.MAX_TOOL_OUTPUT_CHARS
         self.max_working_chars = int(max_working_chars) if max_working_chars > 0 else 24_000
@@ -560,7 +570,18 @@ class AgentLoopRunner:
         if spec is None:
             return f"[TOOL_ERROR] Tool '{name}' tidak ditemukan."
         if spec.requires_confirmation or force_confirm:
-            answer = False if self.confirm_fn is None else self.confirm_fn(spec, arguments)
+            if self.confirm_fn is None:
+                answer = False
+            else:
+                try:
+                    answer = self.confirm_fn(
+                        spec,
+                        arguments,
+                        force_confirm=force_confirm,
+                        confirm_reason=confirm_reason,
+                    )
+                except TypeError:
+                    answer = self.confirm_fn(spec, arguments)
             if not answer:
                 if self.confirm_fn is not None and answer is None:
                     return (
@@ -627,7 +648,8 @@ class AgentLoopRunner:
         repeat_count = 0
         seen_calls: dict[str, int] = {}
         storage_search_count = 0
-        web_tainted = _WEB_TAINT.get()
+        web_tainted = _WEB_TAINT.get() or bool(getattr(self.taint_state, "web_tainted", False))
+        private_tainted = bool(getattr(self.taint_state, "private_data_tainted", False))
         cumulative_tokens = 0
         native_hint = (
             "[CYHOEDDUSS AGENT]\n"
@@ -853,8 +875,15 @@ class AgentLoopRunner:
                             tool_output = self.tool_cache[cache_key]
                         else:
                             is_web_mut = web_tainted and (tool_name in self.mutating_tools)
-                            confirm_reason = "peringatan: aksi mutasi setelah membaca konten web (risiko prompt injection)" if is_web_mut else ""
-                            tool_output = await self._execute_tool(tool_name, arguments, force_confirm=is_web_mut, confirm_reason=confirm_reason)
+                            is_priv_url = private_tainted and tool_name == "read_url"
+                            must_confirm = is_web_mut or is_priv_url
+                            if is_priv_url:
+                                confirm_reason = "eskalasi keamanan: read_url setelah konteks menyentuh data pribadi (periksa URL lengkap)"
+                            elif is_web_mut:
+                                confirm_reason = "peringatan: aksi mutasi setelah membaca konten web (risiko prompt injection)"
+                            else:
+                                confirm_reason = ""
+                            tool_output = await self._execute_tool(tool_name, arguments, force_confirm=must_confirm, confirm_reason=confirm_reason)
                             if self.tool_cache is not None and tool_name in self.DEFAULT_CACHEABLE_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
                                 self.tool_cache[cache_key] = tool_output
                         if tool_name == "muat_tool" and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
@@ -866,10 +895,15 @@ class AgentLoopRunner:
                                             newly_loaded_tools.append(_lt)
                             except Exception:
                                 pass
-                        if tool_name in self.DEFAULT_WEB_READ_TOOLS and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
-                            web_tainted = True
-                            self.used_web = True
-                            _WEB_TAINT.set(True)
+                        if not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
+                            if self.taint_state is not None and hasattr(self.taint_state, "mark_tool_used"):
+                                self.taint_state.mark_tool_used(tool_name)
+                            if tool_name in self.DEFAULT_WEB_READ_TOOLS:
+                                web_tainted = True
+                                self.used_web = True
+                                _WEB_TAINT.set(True)
+                            if tool_name in self.DEFAULT_PRIVATE_DATA_TAINT_TOOLS:
+                                private_tainted = True
                         if (
                             tool_name in self.mutating_tools
                             and not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]"))

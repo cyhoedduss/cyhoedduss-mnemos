@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import stat
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -115,22 +116,42 @@ def encrypt_file_to_file(
     dest_path: Path,
     passphrase: str,
 ) -> dict:
-    if source_path.is_symlink() or not source_path.is_file():
-        raise ValidationError(f"File sumber tidak ditemukan: {source_path.name}")
-    size = source_path.stat().st_size
-    if size > MAX_PORTABLE_BYTES:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(source_path, flags)
+    except OSError as exc:
+        raise ValidationError(f"File sumber tidak ditemukan: {source_path.name}") from exc
+    with os.fdopen(fd, "rb") as handle:
+        st = os.fstat(handle.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise ValidationError(f"File sumber tidak ditemukan: {source_path.name}")
+        if st.st_size > MAX_PORTABLE_BYTES:
+            raise ValidationError("Ukuran file melebihi batas maksimal 50 MB.")
+        raw = handle.read(MAX_PORTABLE_BYTES + 1)
+    if len(raw) > MAX_PORTABLE_BYTES:
         raise ValidationError("Ukuran file melebihi batas maksimal 50 MB.")
-    return encrypt_bytes_to_file(source_path.read_bytes(), dest_path, passphrase)
+    return encrypt_bytes_to_file(raw, dest_path, passphrase)
 
 
 def decrypt_file_to_bytes(source_path: Path, passphrase: str) -> bytes:
-    if source_path.is_symlink() or not source_path.is_file():
-        raise ValidationError(f"File tidak ditemukan: {source_path.name}")
     if not isinstance(passphrase, str) or not passphrase:
         raise ValidationError("Passphrase wajib diisi.")
-
-    raw = source_path.read_bytes()
     header_len = len(MAGIC) + SALT_SIZE + NONCE_SIZE
+    max_enc_bytes = MAX_PORTABLE_BYTES + header_len + 16  # 16-byte GCM tag
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(source_path, flags)
+    except OSError as exc:
+        raise ValidationError(f"File tidak ditemukan: {source_path.name}") from exc
+    with os.fdopen(fd, "rb") as handle:
+        st = os.fstat(handle.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise ValidationError(f"File tidak ditemukan: {source_path.name}")
+        if st.st_size > max_enc_bytes:
+            raise ValidationError("Ukuran file .cyenc melebihi batas maksimal.")
+        raw = handle.read(max_enc_bytes + 1)
+    if len(raw) > max_enc_bytes:
+        raise ValidationError("Ukuran file .cyenc melebihi batas maksimal.")
     if len(raw) <= header_len or not raw.startswith(MAGIC):
         raise ValidationError("Format file .cyenc tidak valid atau rusak.")
 

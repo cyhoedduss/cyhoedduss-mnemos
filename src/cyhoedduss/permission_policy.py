@@ -73,8 +73,13 @@ TOOL_TO_PROVIDER_PERMISSION: dict[str, str] = {
     "history_search": "history",
 }
 
-WEB_READ_TOOLS: frozenset[str] = frozenset({"web_search", "read_url"})
+WEB_READ_TOOLS: frozenset[str] = frozenset({"web_search", "read_url", "delegate_task", "delegate_tasks"})
 PRIVATE_DATA_TOOLS: frozenset[str] = frozenset({"memory_search", "history_search"})
+# Read-only local file tools remain ApprovalTier.SAFE (no prompt to read),
+# but mark session private_data taint so subsequent read_url / mutations escalate.
+PRIVATE_DATA_TAINT_TOOLS: frozenset[str] = PRIVATE_DATA_TOOLS | frozenset(
+    {"read_storage_file", "search_storage", "list_storage_files", "read_workspace_file"}
+)
 OUTBOUND_OR_MUTATING_TIERS: frozenset[ApprovalTier] = frozenset(
     {ApprovalTier.REVERSIBLE, ApprovalTier.RISKY}
 )
@@ -99,7 +104,7 @@ class ContextTaintState:
         name = (tool_name or "").strip().lower()
         if name in WEB_READ_TOOLS:
             self.mark_web()
-        elif name in PRIVATE_DATA_TOOLS:
+        elif name in PRIVATE_DATA_TAINT_TOOLS:
             self.mark_private_data()
 
     def reset_turn(self) -> None:
@@ -345,6 +350,19 @@ class PermissionPolicy:
                 taint_escalated=False,
                 taint_flags=flags,
                 scope="locked",
+            )
+
+        # Escalate read_url whenever the session has touched private data (exfiltration guard).
+        if name == "read_url" and state.private_data_tainted:
+            return PermissionDecision(
+                allowed=False,
+                requires_confirmation=True,
+                tier=tier,
+                choices=BINARY_CHOICES,
+                reason=confirm_reason or "eskalasi keamanan: read_url setelah konteks menyentuh data pribadi (periksa URL lengkap)",
+                taint_escalated=True,
+                taint_flags=flags,
+                scope="prompt",
             )
 
         if tier == ApprovalTier.SAFE and not force_confirm:

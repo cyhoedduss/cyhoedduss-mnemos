@@ -298,13 +298,18 @@ class FileStorageManager:
                     raise ValidationError(
                         f"Cadangan untuk '{rel.as_posix()}' tidak ditemukan atau sudah dibersihkan."
                     )
+                self._verify_no_symlink_chain(bucket, backup_file)
                 target = root / rel
+                if target.is_symlink():
+                    raise ValidationError(
+                        f"Tidak bisa membatalkan '{rel.as_posix()}': target adalah symlink yang tidak aman."
+                    )
+                self._verify_no_symlink_chain(root, target)
                 if target.exists():
-                    if target.is_symlink() or not target.is_file():
+                    if not target.is_file():
                         raise ValidationError(
                             f"Tidak bisa membatalkan '{rel.as_posix()}': target berubah dan tidak lagi berupa file biasa."
                         )
-                    self._verify_no_symlink_chain(root, target)
                     if expected_sha and self._sha256_file(target) != expected_sha:
                         raise ValidationError(
                             f"Tidak bisa membatalkan '{rel.as_posix()}' karena file sudah diubah secara manual setelah aksi agent."
@@ -352,6 +357,10 @@ class FileStorageManager:
         dst = root / self.TRASH_DIR_NAME / trash_id / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(str(target), str(dst))
+        try:
+            os.chmod(dst, 0o600)
+        except OSError:
+            pass
         return trash_id
 
     def sanitize_relative_path(
@@ -1313,9 +1322,14 @@ class FileStorageManager:
         ws = self._proot_workspace()
         ws.ensure_ready()
         with ws.execution_lock():
+            old_fp = _proot_sb.load_rootfs_fingerprint(ws.root)
             fp = _proot_sb.compute_rootfs_fingerprint(rootfs)
+            diff_summary = _proot_sb.diff_rootfs_special_entries(old_fp, fp)
             _proot_sb.save_rootfs_fingerprint(ws.root, fp)
-        return dict(fp)
+        out = dict(fp)
+        if diff_summary:
+            out["diff_summary"] = diff_summary
+        return out
 
     def _probe_proot_python(self, distro: str) -> tuple[bool, str]:
         if not shutil.which("proot"):
