@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.7.0] - 2026-12-28
+
+### Security & Sandbox Hardening
+- New raw-`proot` sandbox module (`src/cyhoedduss/storage/proot_sandbox.py`) invoking `proot` directly without `-0`, `/proc`, or `/sys`, with minimal `/dev` (`null`, `zero`, `urandom`, `random`), strict env whitelist, and `python3 -I -B`.
+- Moved proot `jobs/` and `inbox/` to host Termux (`~/.local/share/cyhoedduss/proot_workspace`) so `list`, `clean`, `import`, and `export` run purely on the host without executing Python inside Debian; `/tmp` and `/var/tmp` bind to the active job's private `.sandbox_tmp`.
+- Added whole-rootfs `ctime`/lstat SHA-256 fingerprint verification (skipping only `dev`, `proc`, `sys`, `tmp`; monitoring `workspace`), direct rootfs path check before `--get-proot-cmd` fallback (preventing `termux-profile.sh` false alarms), and `/proot rebaseline` (plus `/proot_rebaseline` Telegram alias and help entries).
+- Installed `RLIMIT_AS=512 MB`, `RLIMIT_CPU`, `RLIMIT_FSIZE=20 MB`, `PR_SET_NO_NEW_PRIVS`, and fail-closed `aarch64` `seccomp` BPF blocking network, cross-process signals/inspection (`kill`, `tkill`, `tgkill`, `ptrace`, `process_vm_*`, `pidfd_*`), and namespace/mount syscalls.
+- Added streaming stdout/stderr cap (16,000 chars, stops reading & appends `[output dipotong]`), bounded `SIGKILL` wait, per-job disk quota watchdog (`64 MB` / `256` files), `_posixsubprocess` AST guard, anti-TOCTOU `stage_bytes`, and cross-thread/cross-process `execution_lock()` (`threading.Lock` + `fcntl.flock`).
+
+### Known Limitations
+- Rootfs `ctime` fingerprint detects modifications after they happen rather than preventing writes during execution.
+- `RLIMIT_NPROC` is intentionally left untouched on Android/Termux because it counts processes per UID.
+- `SYS_mount` (40) is intercepted/emulated in userspace by `proot` (not a real kernel mount).
+- `seccomp` BPF filter is currently verified for `aarch64` only (fail-closed on other architectures).
+- Heavy C-extension libraries (e.g., `numpy`/`matplotlib`/`Pillow`) have not yet been tested without `/proc` and `/sys`.
+
+### Tests
+- Full test suite: `1091 passed, 3 skipped`.
+
 ## [3.6.0] - 2026-12-27
 
 ### Added

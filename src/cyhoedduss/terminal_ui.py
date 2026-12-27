@@ -104,6 +104,7 @@ class CursesConversationUI:
         "/proot import": "Salin file storage ke inbox proot (<file>)",
         "/proot export": "Ekspor file job ke storage (<job_id> <file> [nama])",
         "/proot clean": "Hapus job atau inbox (<job_id|--all|--inbox>)",
+        "/proot rebaseline": "Perbarui sidik ctime rootfs Debian",
         "/python": "Cek status eksekusi Python (proot)",
         "/python on": "Aktifkan eksekusi Python di proot",
         "/python off": "Matikan eksekusi Python",

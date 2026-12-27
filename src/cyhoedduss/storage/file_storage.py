@@ -22,6 +22,7 @@ import tarfile
 import zipfile
 
 from ..errors import ValidationError
+from . import proot_sandbox as _proot_sb
 
 
 MAX_STORAGE_FILE_BYTES = 50 * 1024 * 1024  # 50 MB
@@ -1238,7 +1239,7 @@ class FileStorageManager:
         except SyntaxError as exc:
             raise ValidationError(f"Syntax error di script Python: {exc}") from exc
 
-        blocked_modules = {"subprocess", "pty", "ctypes"}
+        blocked_modules = {"subprocess", "_posixsubprocess", "pty", "ctypes"}
         blocked_os_attrs = {
             "system", "popen", "fork", "forkpty",
             "spawnl", "spawnle", "spawnlp", "spawnlpe",
@@ -1294,27 +1295,49 @@ class FileStorageManager:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            out, err = proc.communicate()
+            try:
+                out, err = proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                out, err = "", ""
             return -1, (out or ""), (err or ""), True
 
-    def _probe_proot_python(self, distro: str) -> tuple[bool, str]:
-        if not shutil.which("proot-distro"):
-            return False, "proot-distro tidak ditemukan di PATH"
-        cmd = [
-            "proot-distro", "login", "--isolated", distro, "--",
-            "python3", "-I", "-c", "pass",
-        ]
+    def _proot_workspace(self) -> _proot_sb.HostProotWorkspace:
+        return _proot_sb.HostProotWorkspace()
+
+    def rebaseline_proot_rootfs(self) -> dict:
+        distro = self._proot_distro_name()
         try:
-            rc, _out, err, timed_out = self._run_subprocess_with_pgkill(
-                cmd,
-                cwd=str(self.ensure_ready().resolve()),
-                env=os.environ.copy(),
-                timeout=8,
-            )
-        except OSError as exc:
+            rootfs = _proot_sb.resolve_proot_rootfs(distro)
+        except RuntimeError as exc:
+            raise ValidationError(str(exc)) from exc
+        ws = self._proot_workspace()
+        ws.ensure_ready()
+        with ws.execution_lock():
+            fp = _proot_sb.compute_rootfs_fingerprint(rootfs)
+            _proot_sb.save_rootfs_fingerprint(ws.root, fp)
+        return dict(fp)
+
+    def _probe_proot_python(self, distro: str) -> tuple[bool, str]:
+        if not shutil.which("proot"):
+            return False, "proot tidak ditemukan di PATH"
+        try:
+            rootfs = _proot_sb.resolve_proot_rootfs(distro)
+        except RuntimeError as exc:
             return False, str(exc)
+        bootstrap = _proot_sb.build_seccomp_bootstrap(audit_wrapper_code="print('ok')\n", cpu_limit_sec=5)
+        with tempfile.TemporaryDirectory(prefix="mnemos_probe_") as td:
+            jdir = Path(td)
+            tmpd = jdir / ".sandbox_tmp"
+            tmpd.mkdir(parents=True, exist_ok=True)
+            cmd, env = _proot_sb.build_raw_proot_command(
+                rootfs=rootfs, job_dir=jdir, sandbox_tmp=tmpd, guest_script_argv=["-c", bootstrap],
+            )
+            try:
+                rc, _out, err, timed_out = _proot_sb.run_streaming_capped(cmd, cwd=str(jdir), env=env, timeout=8)
+            except OSError as exc:
+                return False, str(exc)
         if timed_out:
-            return False, "probe python3 di container timeout (8s)"
+            return False, "probe proot+seccomp timeout (8s)"
         if rc != 0:
             detail = (err or "").strip().splitlines()
             return False, (detail[-1] if detail else f"exit code {rc}")
@@ -1488,31 +1511,11 @@ class FileStorageManager:
             except ValidationError:
                 pass
 
-    def _proot_inbox_call(self, distro: str, clear: bool = False) -> list[str]:
-        code = (
-            "import json, os, shutil, sys\n"
-            "d = sys.argv[1]\n"
-            "names = sorted(os.listdir(d)) if os.path.isdir(d) else []\n"
-            "if sys.argv[2] == '1' and names:\n"
-            "    shutil.rmtree(d)\n"
-            "print(json.dumps(names))\n"
-        )
-        rc, out, err, timed_out = self._run_proot_internal_py(
-            distro, code, [self.PROOT_INBOX, "1" if clear else "0"], work_dir="/", timeout=15
-        )
-        if timed_out or rc != 0:
-            raise ValidationError(f"Gagal mengakses inbox proot: {(err or '').strip()[:300] or f'rc={rc}'}")
-        import json
-        try:
-            return json.loads((out or "").strip() or "[]")
-        except ValueError as exc:
-            raise ValidationError("Output inbox proot tidak valid.") from exc
-
     def list_proot_inbox(self) -> list[str]:
-        return self._proot_inbox_call(self._proot_distro_name())
+        return self._proot_workspace().list_inbox()
 
     def clean_proot_inbox(self) -> list[str]:
-        return self._proot_inbox_call(self._proot_distro_name(), clear=True)
+        return self._proot_workspace().clean_inbox()
 
     @staticmethod
     def _validate_proot_job_id(job_id: str) -> str:
@@ -1537,325 +1540,118 @@ class FileStorageManager:
             raise ValidationError("File '.cyenc' tidak diizinkan untuk transfer proot.")
         return joined
 
-    def _run_proot_internal_py(
-        self,
-        distro: str,
-        code: str,
-        args: list[str],
-        *,
-        binds: list[str] | None = None,
-        work_dir: str = "/",
-        timeout: int = 15,
-    ) -> tuple[int, str, str, bool]:
-        cmd = ["proot-distro", "login", "--isolated"]
-        for b in (binds or []):
-            cmd.extend(["--bind", b])
-        cmd.extend([
-            "--work-dir", work_dir,
-            "--env", "LANG=C.UTF-8",
-            "--env", "LC_ALL=C.UTF-8",
-            "--env", "PYTHONNOUSERSITE=1",
-            "--env", "PYTHONDONTWRITEBYTECODE=1",
-            distro, "--",
-            "python3", "-I", "-c", code, *args,
-        ])
-        return self._run_subprocess_with_pgkill(
-            cmd,
-            cwd=str(self.ensure_ready().resolve()),
-            env=os.environ.copy(),
-            timeout=timeout,
-        )
-
-    def _stage_file_into_proot(
-        self,
-        src_file: Path,
-        rel_dest: str,
-        job_id: str,
-        distro: str,
-        *,
-        timeout: int = 15,
-    ) -> str:
+    def _stage_bytes_into_proot(self, data: bytes, rel_dest: str, job_id: str) -> str:
         jid = self._validate_proot_job_id(job_id)
         safe_rel = self._validate_proot_rel_path(rel_dest)
-        job_dir = f"{self.PROOT_WORKSPACE_ROOT}/{jid}"
-        stage_code = (
-            "import os, shutil, sys\n"
-            "src, job_dir, rel_dest = sys.argv[1], sys.argv[2], sys.argv[3]\n"
-            "os.makedirs(os.path.join(job_dir, '.sandbox_tmp'), exist_ok=True)\n"
-            "dst = os.path.join(job_dir, rel_dest)\n"
-            "os.makedirs(os.path.dirname(dst), exist_ok=True)\n"
-            "shutil.copyfile(src, dst)\n"
-            "print(dst)\n"
-        )
-        with tempfile.TemporaryDirectory(prefix="mnemos_stage_in_") as td:
-            staged_src = Path(td) / src_file.name
-            shutil.copyfile(src_file, staged_src)
-            rc, _out, err, timed_out = self._run_proot_internal_py(
-                distro,
-                stage_code,
-                [f"/stage_in/{src_file.name}", job_dir, safe_rel],
-                binds=[f"{td}:/stage_in"],
-                work_dir="/",
-                timeout=timeout,
-            )
-        if timed_out or rc != 0:
-            raise ValidationError(
-                f"Gagal menyalin file ke workspace proot '{jid}': {(err or '').strip()[:300] or f'rc={rc}'}"
-            )
-        return f"{job_dir}/{safe_rel}"
+        ws = self._proot_workspace()
+        ws.ensure_ready()
+        try:
+            ws.stage_bytes(jid, safe_rel, data)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        return f"/workspace/job/{safe_rel}"
+
+    def _stage_file_into_proot(self, src_file: Path, rel_dest: str, job_id: str, distro: str, *, timeout: int = 15) -> str:
+        del distro, timeout
+        return self._stage_bytes_into_proot(Path(src_file).read_bytes(), rel_dest, job_id)
 
     def _list_proot_job_files(self, distro: str, job_id: str, *, timeout: int = 10) -> list[str]:
-        jid = self._validate_proot_job_id(job_id)
-        job_dir = f"{self.PROOT_WORKSPACE_ROOT}/{jid}"
-        list_code = (
-            "import json, os, sys\n"
-            "base = sys.argv[1]\n"
-            "out = []\n"
-            "if os.path.isdir(base):\n"
-            "    for cur, dirs, files in os.walk(base):\n"
-            "        dirs[:] = sorted(d for d in dirs if not d.startswith('.'))\n"
-            "        for name in sorted(files):\n"
-            "            if name.startswith('.'):\n"
-            "                continue\n"
-            "            fp = os.path.join(cur, name)\n"
-            "            if os.path.islink(fp):\n"
-            "                continue\n"
-            "            out.append(os.path.relpath(fp, base).replace(os.sep, '/'))\n"
-            "print(json.dumps(out))\n"
-        )
-        rc, out, _err, timed_out = self._run_proot_internal_py(
-            distro, list_code, [job_dir], work_dir="/", timeout=timeout
-        )
-        if timed_out or rc != 0:
-            return []
-        try:
-            import json
-            data = json.loads((out or "").strip() or "[]")
-            return data if isinstance(data, list) else []
-        except Exception:
-            return []
+        del distro, timeout
+        return self._proot_workspace().list_job_files(self._validate_proot_job_id(job_id))
 
     def list_proot_jobs(self) -> list[dict]:
-        distro = self._proot_distro_name()
-        ok, reason = self._probe_proot_python(distro)
-        if not ok:
-            raise ValidationError(f"Workspace proot tidak tersedia ({distro}): {reason}")
-        list_code = (
-            "import json, os, sys\n"
-            "root = sys.argv[1]\n"
-            "jobs = []\n"
-            "if os.path.isdir(root):\n"
-            "    for jid in sorted(os.listdir(root)):\n"
-            "        if jid.startswith('.'):\n"
-            "            continue\n"
-            "        jdir = os.path.join(root, jid)\n"
-            "        if not os.path.isdir(jdir) or os.path.islink(jdir):\n"
-            "            continue\n"
-            "        files = []\n"
-            "        for cur, dirs, fnames in os.walk(jdir):\n"
-            "            dirs[:] = sorted(d for d in dirs if not d.startswith('.'))\n"
-            "            for name in sorted(fnames):\n"
-            "                if name.startswith('.'):\n"
-            "                    continue\n"
-            "                fp = os.path.join(cur, name)\n"
-            "                if os.path.islink(fp):\n"
-            "                    continue\n"
-            "                files.append(os.path.relpath(fp, jdir).replace(os.sep, '/'))\n"
-            "        jobs.append({'job_id': jid, 'files': files})\n"
-            "print(json.dumps(jobs))\n"
-        )
-        rc, out, err, timed_out = self._run_proot_internal_py(
-            distro, list_code, [self.PROOT_WORKSPACE_ROOT], work_dir="/", timeout=10
-        )
-        if timed_out or rc != 0:
-            raise ValidationError(f"Gagal membaca daftar job proot: {(err or '').strip()[:300] or f'rc={rc}'}")
-        import json
-        try:
-            data = json.loads((out or "").strip() or "[]")
-            return data if isinstance(data, list) else []
-        except Exception as exc:
-            raise ValidationError("Output daftar job proot tidak valid.") from exc
+        return self._proot_workspace().list_jobs()
 
     def import_to_proot_inbox(self, rel_path: str) -> dict:
-        distro = self._proot_distro_name()
-        ok, reason = self._probe_proot_python(distro)
-        if not ok:
-            raise ValidationError(f"Workspace proot tidak tersedia ({distro}): {reason}")
         src_file = self.resolve_file(rel_path)
         name = self._validate_proot_rel_path(src_file.name)
-        code = (
-            "import os, shutil, sys\n"
-            "os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)\n"
-            "shutil.copyfile(sys.argv[1], sys.argv[2])\n"
-        )
-        with tempfile.TemporaryDirectory(prefix="mnemos_stage_in_") as td:
-            shutil.copyfile(src_file, Path(td) / name)
-            rc, _out, err, timed_out = self._run_proot_internal_py(
-                distro,
-                code,
-                [f"/stage_in/{name}", f"{self.PROOT_INBOX}/{name}"],
-                binds=[f"{td}:/stage_in"],
-                work_dir="/",
-            )
-        if timed_out or rc != 0:
-            raise ValidationError(f"Gagal menyalin ke inbox proot: {(err or '').strip()[:300] or f'rc={rc}'}")
-        return {"name": name, "script_path": f"inbox/{name}", "distro": distro}
+        if src_file.stat().st_size > self.PROOT_MAX_EXPORT_BYTES:
+            raise ValidationError("Ukuran file melebihi batas impor (20 MB).")
+        ws = self._proot_workspace()
+        ws.ensure_ready()
+        dst = ws.inbox_dir / name
+        shutil.copyfile(src_file, dst)
+        os.chmod(dst, 0o600)
+        return {"name": name, "script_path": f"inbox/{name}", "distro": self._proot_distro_name()}
 
-    def export_from_proot_job(
-        self,
-        job_id: str,
-        rel_file: str,
-        dest_name: str | None = None,
-    ) -> dict:
-        distro = self._proot_distro_name()
-        ok, reason = self._probe_proot_python(distro)
-        if not ok:
-            raise ValidationError(f"Workspace proot tidak tersedia ({distro}): {reason}")
+    def export_from_proot_job(self, job_id: str, rel_file: str, dest_name: str | None = None) -> dict:
         jid = self._validate_proot_job_id(job_id)
         safe_rel = self._validate_proot_rel_path(rel_file)
         out_name = self._validate_proot_rel_path(dest_name or Path(safe_rel).name).split("/")[-1]
-        src_in_proot = f"{self.PROOT_WORKSPACE_ROOT}/{jid}/{safe_rel}"
-        export_code = (
-            "import os, shutil, sys\n"
-            "src, dst_dir, out_name, max_bytes = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])\n"
-            "if not os.path.exists(src) or os.path.islink(src) or not os.path.isfile(src):\n"
-            "    print('File tidak ditemukan atau bukan file reguler.', file=sys.stderr)\n"
-            "    sys.exit(2)\n"
-            "if os.path.getsize(src) > max_bytes:\n"
-            "    print('Ukuran file melebihi batas ekspor (20 MB).', file=sys.stderr)\n"
-            "    sys.exit(3)\n"
-            "shutil.copyfile(src, os.path.join(dst_dir, out_name))\n"
-        )
+        ws = self._proot_workspace()
+        jdir = ws.job_path(jid)
+        src_path = jdir / safe_rel
+        if not src_path.exists() or src_path.is_symlink() or not src_path.is_file():
+            raise ValidationError("File tidak ditemukan atau bukan file reguler.")
+        resolved_src = src_path.resolve()
+        try:
+            resolved_src.relative_to(jdir)
+        except ValueError as exc:
+            raise ValidationError("Path file keluar dari direktori job.") from exc
+        if resolved_src.stat().st_size > self.PROOT_MAX_EXPORT_BYTES:
+            raise ValidationError("Ukuran file melebihi batas ekspor (20 MB).")
         root = self.ensure_ready().resolve()
         out_dir = root / "proot_out" / jid
-        with tempfile.TemporaryDirectory(prefix="mnemos_stage_out_") as td:
-            rc, _out, err, timed_out = self._run_proot_internal_py(
-                distro,
-                export_code,
-                [src_in_proot, "/stage_out", out_name, str(self.PROOT_MAX_EXPORT_BYTES)],
-                binds=[f"{td}:/stage_out"],
-                work_dir="/",
-                timeout=15,
-            )
-            if timed_out or rc != 0:
-                raise ValidationError(
-                    f"Gagal mengekspor '{safe_rel}' dari job '{jid}': {(err or '').strip()[:300] or f'rc={rc}'}"
-                )
-            staged_out = Path(td) / out_name
-            if not staged_out.is_file():
-                raise ValidationError("File hasil ekspor tidak ditemukan.")
-            out_dir.mkdir(parents=True, exist_ok=True)
-            final_path = out_dir / out_name
-            stem, suffix = Path(out_name).stem, Path(out_name).suffix
-            n = 1
-            while final_path.exists():
-                final_path = out_dir / f"{stem}_{n}{suffix}"
-                n += 1
-            shutil.copyfile(staged_out, final_path)
-        return {
-            "job_id": jid,
-            "source": src_in_proot,
-            "dest": final_path.relative_to(root).as_posix(),
-            "bytes": final_path.stat().st_size,
-        }
+        out_dir.mkdir(parents=True, exist_ok=True)
+        final_path = out_dir / out_name
+        stem, suffix = Path(out_name).stem, Path(out_name).suffix
+        n = 1
+        while final_path.exists():
+            final_path = out_dir / f"{stem}_{n}{suffix}"
+            n += 1
+        shutil.copyfile(resolved_src, final_path)
+        os.chmod(final_path, 0o600)
+        return {"job_id": jid, "source": f"/workspace/job/{safe_rel}", "dest": final_path.relative_to(root).as_posix(), "bytes": final_path.stat().st_size}
 
     def clean_proot_job(self, job_id: str | None = None, *, remove_all: bool = False) -> dict:
-        distro = self._proot_distro_name()
-        ok, reason = self._probe_proot_python(distro)
-        if not ok:
-            raise ValidationError(f"Workspace proot tidak tersedia ({distro}): {reason}")
         if not remove_all and not job_id:
             raise ValidationError("Tentukan job_id atau gunakan --all.")
-        jid = "" if remove_all else self._validate_proot_job_id(job_id or "")
-        clean_code = (
-            "import json, os, shutil, sys\n"
-            "root = os.path.realpath(sys.argv[1])\n"
-            "jid = sys.argv[2]\n"
-            "removed = []\n"
-            "if os.path.isdir(root) and not os.path.islink(root):\n"
-            "    targets = [d for d in sorted(os.listdir(root)) if not d.startswith('.')] if not jid else [jid]\n"
-            "    for name in targets:\n"
-            "        if name in ('.', '..') or '/' in name or '\\\\' in name or name.startswith('.'):\n"
-            "            continue\n"
-            "        cand = os.path.join(root, name)\n"
-            "        if os.path.islink(cand) or not os.path.isdir(cand):\n"
-            "            continue\n"
-            "        rp = os.path.realpath(cand)\n"
-            "        if not rp.startswith(root + os.sep):\n"
-            "            continue\n"
-            "        shutil.rmtree(cand)\n"
-            "        removed.append(name)\n"
-            "print(json.dumps(removed))\n"
-        )
-        rc, out, err, timed_out = self._run_proot_internal_py(
-            distro, clean_code, [self.PROOT_WORKSPACE_ROOT, jid], work_dir="/", timeout=15
-        )
-        if timed_out or rc != 0:
-            raise ValidationError(f"Gagal membersihkan job proot: {(err or '').strip()[:300] or f'rc={rc}'}")
-        import json
-        try:
-            removed = json.loads((out or "").strip() or "[]")
-        except Exception as exc:
-            raise ValidationError("Output pembersihan job proot tidak valid.") from exc
-        return {"removed": removed if isinstance(removed, list) else [], "distro": distro}
+        jid = None if remove_all else self._validate_proot_job_id(job_id or "")
+        return {"removed": self._proot_workspace().clean_job(jid, remove_all=remove_all), "distro": self._proot_distro_name()}
 
-    def _execute_in_proot(
-        self,
-        root: Path,
-        target: Path,
-        args: list[str],
-        timeout: int,
-        distro: str,
-        job_id: str | None = None,
-    ) -> dict:
+    def _execute_in_proot(self, root: Path, target: Path, args: list[str], timeout: int, distro: str, job_id: str | None = None, script_bytes: bytes | None = None) -> dict:
         rel_script = target.relative_to(root).as_posix()
         jid = self._validate_proot_job_id(job_id or f"run_{uuid4().hex[:8]}")
-        container_root = f"{self.PROOT_WORKSPACE_ROOT}/{jid}"
-        container_target = self._stage_file_into_proot(target, Path(rel_script).name, jid, distro)
-        container_tmp = f"{container_root}/.sandbox_tmp"
-        audit_wrapper = self._build_python_audit_wrapper(force_home_tmp=True)
-        # Zero --bind to cyhoedduss-storage during execution!
-        cmd = [
-            "proot-distro", "login", "--isolated",
-            "--work-dir", container_root,
-            "--env", f"HOME={container_tmp}",
-            "--env", f"TMPDIR={container_tmp}",
-            "--env", "LANG=C.UTF-8",
-            "--env", "LC_ALL=C.UTF-8",
-            "--env", "PYTHONNOUSERSITE=1",
-            "--env", "PYTHONDONTWRITEBYTECODE=1",
-            distro, "--",
-            "python3", "-I", "-c", audit_wrapper,
-            container_root, container_target, *args,
-        ]
-        rc, out, err, timed_out = self._run_subprocess_with_pgkill(
-            cmd, cwd=str(root), env=os.environ.copy(), timeout=timeout,
-        )
-        listed = [f for f in self._list_proot_job_files(distro, jid) if not f.startswith("inbox/")]
-        script_name = Path(rel_script).name
-        artifacts = [f for f in listed if f != script_name]
-        # Hapus hanya jika daftar terbaca dan isinya cuma salinan skrip
-        if listed == [script_name]:
+        ws = self._proot_workspace()
+        ws.ensure_ready()
+        with ws.execution_lock():
             try:
-                self.clean_proot_job(jid)
-                jid, container_root = "", ""
-            except ValidationError:
-                pass
-        return {
-            "script": rel_script,
-            "backend": "proot-debian",
-            "job_id": jid,
-            "proot_job_dir": container_root,
-            "artifacts": artifacts,
-            "returncode": -1 if timed_out else rc,
-            "stdout": out[:8000],
-            "stderr": (
-                (err + f"\n[Timeout setelah {timeout} detik]").strip()[:8000]
-                if timed_out
-                else err[:8000]
-            ),
-            "timed_out": timed_out,
-        }
+                rootfs = _proot_sb.resolve_proot_rootfs(distro)
+            except RuntimeError as exc:
+                raise ValidationError(str(exc)) from exc
+            fp_ok, fp_msg, _fp = _proot_sb.verify_or_init_rootfs_fingerprint(rootfs, ws.root)
+            if not fp_ok:
+                raise ValidationError(fp_msg)
+            data = script_bytes if script_bytes is not None else target.read_bytes()
+            container_target = self._stage_bytes_into_proot(data, Path(rel_script).name, jid)
+            ws.copy_inbox_to_job(jid)
+            jdir = ws.job_path(jid)
+            sandbox_tmp = jdir / ".sandbox_tmp"
+            sandbox_tmp.mkdir(parents=True, exist_ok=True)
+            audit_wrapper = self._build_python_audit_wrapper(force_home_tmp=False)
+            bootstrap = _proot_sb.build_seccomp_bootstrap(audit_wrapper_code=audit_wrapper, cpu_limit_sec=timeout)
+            cmd, clean_env = _proot_sb.build_raw_proot_command(
+                rootfs=rootfs, job_dir=jdir, sandbox_tmp=sandbox_tmp,
+                guest_script_argv=["-c", bootstrap, "/workspace/job", container_target, *args],
+            )
+            rc, out, err, timed_out = _proot_sb.run_streaming_capped(cmd, cwd=str(ws.root), env=clean_env, timeout=timeout, watch_dir=jdir)
+            listed = [f for f in ws.list_job_files(jid) if not f.startswith("inbox/")]
+            script_name = Path(rel_script).name
+            artifacts = [f for f in listed if f != script_name]
+            container_root = f"{self.PROOT_WORKSPACE_ROOT}/{jid}"
+            if listed == [script_name]:
+                try:
+                    ws.clean_job(jid)
+                    jid, container_root = "", ""
+                except Exception:
+                    pass
+            return {
+                "script": rel_script, "backend": "proot-debian", "job_id": jid,
+                "proot_job_dir": container_root, "artifacts": artifacts,
+                "returncode": -1 if timed_out else rc, "stdout": out,
+                "stderr": (err + f"\n[Timeout setelah {timeout} detik]").strip() if timed_out else err,
+                "timed_out": timed_out,
+            }
 
     def prepare_python_run(
         self,
@@ -1946,15 +1742,18 @@ class FileStorageManager:
             for rel, src, digest in inputs:
                 path = (root / src).resolve()
                 path.relative_to(root)
-                if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                if not path.is_file():
+                    raise ValidationError(f"File '{src}' tidak ditemukan setelah permintaan konfirmasi.")
+                raw_bytes = path.read_bytes()
+                if hashlib.sha256(raw_bytes).hexdigest() != digest:
                     raise ValidationError(
                         f"File '{src}' berubah setelah permintaan konfirmasi; silakan minta ulang eksekusi."
                     )
-                sources.append((path, rel))
+                sources.append((raw_bytes, rel))
             jid = f"run_{uuid4().hex[:8]}"
-            for path, rel in sources:
-                self._stage_file_into_proot(path, rel, jid, distro)
-            res = self._execute_in_proot(root, target, args, timeout, distro, job_id=jid)
+            for raw_bytes, rel in sources:
+                self._stage_bytes_into_proot(raw_bytes, rel, jid)
+            res = self._execute_in_proot(root, target, args, timeout, distro, job_id=jid, script_bytes=code.encode("utf-8"))
             if res.get("returncode") == 0:
                 self._export_proot_outputs(root, res, inputs)
             return res
