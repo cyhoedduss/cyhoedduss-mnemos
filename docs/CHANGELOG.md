@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.7.1] - 2026-12-28
+
+### Security & Hardening
+- **Taint & izin (`permission_policy.py`, `agent_loop.py`, `app.py`):** teruskan `force_confirm` dan `confirm_reason` ke kebijakan izin agar eskalasi taint web aktif di mode Seimbang; satukan taint sesi di `policy.taint` (aktif untuk tool `SAFE` termasuk baca storage lokal tanpa popup baca, di-reset saat `/new`); eskalasikan `read_url` ke konfirmasi dengan tampilan URL lengkap saat konteks sudah menyentuh data pribadi; impor eksplisit `PermissionChoice` di `_confirm_agent_tool_call`.
+- **Sandbox `proot` (`proot_sandbox.py`, `file_storage.py`, `app.py`):** blokir `rt_sigqueueinfo` (138), `rt_tgsigqueueinfo` (240), `io_uring_setup/enter/register` (425–427), dan `prlimit64` (261, bersyarat `pid != 0`); tambah `--kill-on-exit`; cek symlink & kuota di `copy_inbox_to_job()`; buat file `.tmp` fingerprint langsung `0o600`; pantau entri non-node `dev`/`proc`/`sys` + ringkasan diff saat `/proot rebaseline`.
+- **Penyimpanan, `/undo`, & `.cyenc` (`file_storage.py`, `portable_crypto.py`):** tutup celah *dangling symlink* pada `undo_last()` (`restore_trash`), cek rantai symlink di `.trash/`, paksa `chmod 0o600` pada cadangan `_backup_to_trash()`; buka file `.cyenc` dengan `O_NOFOLLOW`, validasi `stat.S_ISREG(fstat.st_mode)`, dan cek `MAX_PORTABLE_BYTES` sebelum baca.
+- **Verifikasi:** `1099 passed, 3 skipped` + uji langsung di HP (seccomp `138`/`240`/`425`/`261` + proses umpan + `--kill-on-exit`).
+
 ## [3.7.0] - 2026-12-28
 
 ### Security & Sandbox Hardening

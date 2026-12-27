@@ -25,7 +25,9 @@ MAX_JOB_FILES = 256
 DEFAULT_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
 DEFAULT_KILL_WAIT_SEC = 3.0
 
-ROOTFS_SKIP_TOP_DIRS = frozenset({"dev", "proc", "sys", "tmp"})
+ROOTFS_SKIP_TOP_DIRS = frozenset({"tmp"})
+ROOTFS_SPECIAL_TOP_DIRS = frozenset({"dev", "proc", "sys"})
+MAX_REBASELINE_DIFF_ITEMS = 20
 MINIMAL_DEV_NODES = ("null", "zero", "urandom", "random")
 
 SAFE_ENV_BASE = {
@@ -41,9 +43,12 @@ BLOCKED_AARCH64_SYSCALLS: dict[str, int] = {
     "connect": 203, "sendto": 206, "sendmsg": 211, "accept4": 242, "sendmmsg": 269,
     "ptrace": 117, "kill": 129, "tkill": 130, "tgkill": 131,
     "process_vm_readv": 270, "process_vm_writev": 271,
+    "rt_sigqueueinfo": 138, "rt_tgsigqueueinfo": 240,
     "pidfd_send_signal": 424, "pidfd_open": 434, "pidfd_getfd": 438,
+    "io_uring_setup": 425, "io_uring_enter": 426, "io_uring_register": 427,
     "umount2": 39, "mount": 40, "pivot_root": 41, "unshare": 97, "setns": 268,
 }
+AARCH64_SYS_PRLIMIT64 = 261
 
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}")
 
@@ -132,17 +137,69 @@ def compute_rootfs_fingerprint(rootfs: Path) -> dict[str, object]:
                 st = entry.stat(follow_symlinks=False)
             except OSError:
                 continue
+            # Track unexpected entries inside dev/proc/sys (skip only bind-mounted minimal dev nodes).
+            if rel_prefix == "dev" and name in MINIMAL_DEV_NODES:
+                continue
             row = f"{rel}|{st.st_mode}|{st.st_ino}|{st.st_size}|{st.st_ctime_ns}|{st.st_mtime_ns}\n"
             h.update(row.encode("utf-8", errors="surrogateescape"))
             file_count += 1
             if entry.is_dir(follow_symlinks=False):
                 stack.append((Path(entry.path), rel, False))
+    special_entries: dict[str, str] = {}
+    for top in sorted(ROOTFS_SPECIAL_TOP_DIRS):
+        top_dir = rootfs / top
+        if not top_dir.is_dir() or top_dir.is_symlink():
+            continue
+        try:
+            for entry in sorted(os.scandir(top_dir), key=lambda e: e.name):
+                if top == "dev" and entry.name in MINIMAL_DEV_NODES:
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                special_entries[f"{top}/{entry.name}"] = f"{st.st_mode}:{st.st_size}:{st.st_ctime_ns}"
+        except OSError:
+            continue
     return {
         "rootfs": str(rootfs),
         "sha256": h.hexdigest(),
         "entries": file_count,
         "recorded_at": int(time.time()),
+        "special_entries": special_entries,
     }
+
+
+def diff_rootfs_special_entries(
+    old_fp: dict[str, object] | None,
+    new_fp: dict[str, object],
+    *,
+    limit: int = MAX_REBASELINE_DIFF_ITEMS,
+) -> list[str]:
+    if not isinstance(old_fp, dict):
+        return []
+    old_sp = old_fp.get("special_entries")
+    new_sp = new_fp.get("special_entries")
+    if not isinstance(old_sp, dict):
+        old_sp = {}
+    if not isinstance(new_sp, dict):
+        new_sp = {}
+    changes: list[str] = []
+    for key in sorted(set(old_sp) | set(new_sp)):
+        if key not in old_sp:
+            changes.append(f"+ {key}")
+        elif key not in new_sp:
+            changes.append(f"- {key}")
+        elif old_sp[key] != new_sp[key]:
+            changes.append(f"~ {key}")
+        if len(changes) >= limit:
+            break
+    if not changes and old_fp.get("sha256") != new_fp.get("sha256"):
+        changes.append(
+            f"sha256: {str(old_fp.get('sha256') or '')[:12]} -> {str(new_fp.get('sha256') or '')[:12]} "
+            f"(entries: {old_fp.get('entries', '?')} -> {new_fp.get('entries', '?')})"
+        )
+    return changes
 
 
 def _fingerprint_path(workspace_root: Path) -> Path:
@@ -153,9 +210,26 @@ def save_rootfs_fingerprint(workspace_root: Path, fp: dict[str, object]) -> Path
     workspace_root.mkdir(parents=True, exist_ok=True)
     path = _fingerprint_path(workspace_root)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(fp, indent=2, sort_keys=True), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    payload = json.dumps(fp, indent=2, sort_keys=True).encode("utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fd = -1
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return path
 
 
@@ -208,7 +282,7 @@ def build_raw_proot_command(
     guest_script_argv: list[str],
     dev_nodes: tuple[str, ...] = MINIMAL_DEV_NODES,
 ) -> tuple[list[str], dict[str, str]]:
-    cmd = ["proot", "--link2symlink", "-r", str(rootfs)]
+    cmd = ["proot", "--kill-on-exit", "--link2symlink", "-r", str(rootfs)]
     for node in dev_nodes:
         host_dev = f"/dev/{node}"
         if os.path.exists(host_dev):
@@ -261,6 +335,10 @@ def build_seccomp_bootstrap(
         "for _nr in _BLOCKED:\n"
         "    _insns.append(_SockFilter(0x15, 0, 1, _nr))\n"
         "    _insns.append(_SockFilter(0x06, 0, 0, 0x00050000 | errno.EPERM))\n"
+        f"_insns.append(_SockFilter(0x15, 0, 3, {AARCH64_SYS_PRLIMIT64}))\n"
+        "_insns.append(_SockFilter(0x20, 0, 0, 16))\n"
+        "_insns.append(_SockFilter(0x15, 1, 0, 0))\n"
+        "_insns.append(_SockFilter(0x06, 0, 0, 0x00050000 | errno.EPERM))\n"
         "_insns.append(_SockFilter(0x06, 0, 0, 0x7FFF0000))\n"
         "_arr = (_SockFilter * len(_insns))(*_insns)\n"
         "_prog = _SockFprog(len(_insns), _arr)\n"
@@ -549,8 +627,26 @@ class HostProotWorkspace:
         if not names:
             return
         dst_inbox = jdir / "inbox"
+        if dst_inbox.is_symlink():
+            raise ValueError("Direktori inbox job tidak boleh berupa symlink.")
         dst_inbox.mkdir(parents=True, exist_ok=True)
+        dst_inbox_resolved = dst_inbox.resolve()
+        dst_inbox_resolved.relative_to(jdir)
+        total_bytes = 0
+        total_files = 0
         for name in names:
             src = self.inbox_dir / name
-            if src.is_file() and not src.is_symlink():
-                shutil.copyfile(src, dst_inbox / name)
+            if not (src.is_file() and not src.is_symlink()):
+                continue
+            dst = dst_inbox / name
+            if dst.is_symlink():
+                raise ValueError(f"Target inbox '{name}' tidak boleh berupa symlink.")
+            dst_resolved = dst.resolve()
+            dst_resolved.relative_to(dst_inbox_resolved)
+            total_files += 1
+            total_bytes += src.stat().st_size
+            if total_files > MAX_JOB_FILES:
+                raise ValueError(f"Jumlah file inbox melebihi batas kuota ({MAX_JOB_FILES} file).")
+            if total_bytes > MAX_JOB_DISK_BYTES:
+                raise ValueError(f"Ukuran file inbox melebihi batas kuota ({MAX_JOB_DISK_BYTES // (1024 * 1024)} MB).")
+            shutil.copyfile(src, dst_resolved)
