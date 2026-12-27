@@ -302,3 +302,14 @@ def test_default_telegram_commands_are_valid_and_include_modern_features():
     assert translate_telegram_command("/agent_on") == ("/agent on", None)
     assert translate_telegram_command("/schedule_delete 1") == ("/schedule delete 1", None)
     assert translate_telegram_command("/storage_access_on") == ("/storage access on", None)
+
+
+def test_split_telegram_message_preserves_code_fences():
+    from cyhoedduss.telegram_bot.conversation_ui import split_telegram_message
+
+    body = "```python\n" + "\n".join(f"print({i})" for i in range(40)) + "\n```"
+    chunks = split_telegram_message(body, limit=120)
+    assert len(chunks) >= 2
+    for ch in chunks:
+        assert ch.startswith("```python\n")
+        assert ch.rstrip().endswith("```")

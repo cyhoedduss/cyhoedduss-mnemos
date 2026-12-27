@@ -117,6 +117,16 @@ _FILE_EXT_RE = re.compile(
 )
 
 
+def _matches_any_kw(text: str, keywords: tuple[str, ...]) -> bool:
+    for kw in keywords:
+        if any(ch in kw for ch in "/. ") or kw.endswith(" "):
+            if kw in text:
+                return True
+        elif re.search(rf"\b{re.escape(kw)}\b", text):
+            return True
+    return False
+
+
 def select_tools_for_prompt(
     user_prompt: str | None,
     *,
@@ -160,23 +170,23 @@ def select_tools_for_prompt(
         "sticker", "generate image", "image gen",
     )
 
-    if has_file_ext or any(k in text for k in storage_basic_kw):
+    if has_file_ext or _matches_any_kw(text, storage_basic_kw):
         allowed.update(_STORAGE_BASIC_TOOLS)
-    if any(k in text for k in storage_manage_kw):
+    if _matches_any_kw(text, storage_manage_kw):
         allowed.update(_STORAGE_MANAGE_TOOLS)
         allowed.add("list_storage_files")
         allowed.add("search_storage")
-    if any(k in text for k in python_kw):
+    if _matches_any_kw(text, python_kw):
         allowed.add("run_storage_python")
         allowed.update(_STORAGE_BASIC_TOOLS)
-    if any(k in text for k in workspace_kw):
+    if _matches_any_kw(text, workspace_kw):
         allowed.update(_WORKSPACE_SYSTEM_TOOLS)
-    if deep_agent or any(k in text for k in skill_delegate_kw):
+    if deep_agent or _matches_any_kw(text, skill_delegate_kw):
         allowed.update(_SKILL_DELEGATE_TOOLS)
-    if any(k in text for k in image_kw):
+    if _matches_any_kw(text, image_kw):
         allowed.add("generate_image")
     todo_kw = ("rencana", "todo", "langkah", "bertahap", "checklist", "lanjutkan", "proyek")
-    if deep_agent or any(k in text for k in todo_kw):
+    if deep_agent or _matches_any_kw(text, todo_kw):
         allowed.update(_TODO_TOOLS)
 
     return allowed
@@ -610,7 +620,13 @@ def build_readonly_agent_registry(
                     "menggunakan tool read-only yang tersedia, lalu kembalikan ringkasan finalnya saja."
                 ),
             )
-            resp = await child_runner.run(child_req)
+            try:
+                resp = await asyncio.wait_for(
+                    child_runner.run(child_req),
+                    timeout=max(0.01, float(subagent_timeout_sec)),
+                )
+            except asyncio.TimeoutError:
+                return f"Subagent timeout setelah {subagent_timeout_sec:g} detik."
             return resp.content
 
         async def _delegate_tasks(args: dict[str, Any]) -> Any:

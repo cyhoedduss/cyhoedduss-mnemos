@@ -80,26 +80,48 @@ def split_telegram_message(text, limit=TELEGRAM_MESSAGE_LIMIT):
     if not value:
         return []
 
+    def _update_open_fence(chunk_text, current_fence):
+        fence = current_fence
+        for line in chunk_text.splitlines():
+            stripped = line.lstrip()
+            if stripped.startswith("```"):
+                if fence is None:
+                    fence = stripped.strip()
+                else:
+                    fence = None
+        return fence
+
     chunks = []
     remaining = value
+    open_fence = None
 
     while len(remaining) > limit:
-        window = remaining[:limit]
+        prefix = f"{open_fence}\n" if open_fence else ""
+        reserve_close = 4
+        eff_limit = max(1, limit - len(prefix) - reserve_close)
+        window = remaining[:eff_limit]
         split_at = window.rfind("\n\n")
-        if split_at < limit // 3:
+        if split_at < eff_limit // 3:
             split_at = window.rfind("\n")
-        if split_at < limit // 3:
+        if split_at < eff_limit // 3:
             split_at = window.rfind(" ")
-        if split_at < limit // 3:
-            split_at = limit
+        if split_at < eff_limit // 3:
+            split_at = eff_limit
 
-        part = remaining[:split_at].rstrip()
-        if part:
-            chunks.append(part)
+        raw_part = remaining[:split_at].rstrip()
         remaining = remaining[split_at:].lstrip()
+        if not raw_part:
+            continue
+        candidate = f"{prefix}{raw_part}"
+        next_fence = _update_open_fence(raw_part, open_fence)
+        if next_fence is not None and remaining:
+            candidate = f"{candidate}\n```"
+        chunks.append(candidate)
+        open_fence = next_fence
 
     if remaining:
-        chunks.append(remaining)
+        prefix = f"{open_fence}\n" if open_fence else ""
+        chunks.append(f"{prefix}{remaining}")
 
     return chunks
 

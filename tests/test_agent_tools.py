@@ -149,3 +149,33 @@ def test_app_agent_history_search_tool_end_to_end(tmp_path=None):
     app.handle_line("Cari port server lama")
     assert any("Menjalankan tool: history_search" in line for line in output)
     assert any("Ditemukan di riwayat: port 9090." in line for line in output)
+
+
+def test_select_tools_uses_word_boundaries():
+    from cyhoedduss.agent_tools import _WORKSPACE_SYSTEM_TOOLS, select_tools_for_prompt
+
+    tools = select_tools_for_prompt("Jelaskan program report digital secara singkat")
+    assert tools is not None
+    assert not (_WORKSPACE_SYSTEM_TOOLS & tools)
+
+    tools_real = select_tools_for_prompt("Cek penggunaan ram dan status git")
+    assert tools_real is not None
+    assert bool(_WORKSPACE_SYSTEM_TOOLS & tools_real)
+
+
+def test_delegate_task_respects_subagent_timeout():
+    import asyncio
+    from cyhoedduss.agent_tools import build_readonly_agent_registry
+
+    async def slow_send(_req):
+        await asyncio.sleep(0.3)
+        raise AssertionError("seharusnya timeout")
+
+    reg = build_readonly_agent_registry(
+        selected_provider="echo",
+        selected_model="m1",
+        delegate_send_fn=slow_send,
+        subagent_timeout_sec=0.05,
+    )
+    res = asyncio.run(reg.get("delegate_task").handler({"task": "tugas lambat"}))
+    assert "timeout" in str(res).lower()
