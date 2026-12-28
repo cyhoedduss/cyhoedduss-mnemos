@@ -5168,9 +5168,17 @@ class NexusApplication:
                     if isinstance(item, dict):
                         content = item.get("content")
                         category = item.get("category", "general")
+                        updated_at = item.get("updated_at")
+                        date_tag = (
+                            f" | {updated_at[:10]}"
+                            if isinstance(updated_at, str) and len(updated_at) >= 10
+                            else ""
+                        )
                         if isinstance(content, str) and content.strip():
-                            entries.append(f"- [{category}] {content}")
-                add_section("Memori yang relevan", "\n".join(entries))
+                            entries.append(f"- [{category}{date_tag}] {content}")
+                if entries:
+                    header = "Jika ada dua memori yang bertentangan, utamakan yang bertanggal lebih baru."
+                    add_section("Memori yang relevan", header + "\n" + "\n".join(entries))
 
             if package.confirmed_decisions:
                 add_section(

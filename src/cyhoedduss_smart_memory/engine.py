@@ -1044,10 +1044,32 @@ class SmartMemory:
         ), "project"),
     )
 
+    _PASTED_CONTENT_RE = re.compile(
+        r"(?:forwarded\s+message|pesan\s+diteruskan|begin\s+forwarded|"
+        r"(?:tolong\s+|bisa\s+|coba\s+)?(?:ringkas|rangkum|terjemah(?:kan)?|analisis|koreksi|cek|review|baca|periksa)"
+        r"\s+(?:pesan|chat|email|surel|teks|artikel|dokumen|kutipan|kalimat|catatan)\s+(?:ini|berikut|di\s+bawah))",
+        re.I,
+    )
+    _ATTRIBUTION_RE = re.compile(
+        r"\b(?:kata\s+(?:dia|mereka|klien|teman|bos|atasan|rekan)|menurut(?:nya|\s+mereka)|"
+        r"(?:pesan|email|surel|chat)\s+dari\s+\S+|dikutip\s+dari)\b",
+        re.I,
+    )
+
+    @classmethod
+    def _is_pasted_message(cls, content: str) -> bool:
+        if "```" in content:
+            return True
+        return bool(cls._PASTED_CONTENT_RE.search(content[:400]))
+
     @classmethod
     def _is_blocked_for_auto_memory(cls, sentence: str) -> bool:
         s = (sentence or "").strip()
         if len(s) < 15 or len(s) > 300:
+            return True
+        if s.startswith(">"):
+            return True
+        if (s[0] in ('"', "'", "“") and s[-1] in ('"', "'", "”")) or cls._ATTRIBUTION_RE.search(s):
             return True
         if s.endswith("?") or cls._QUESTION_START_RE.search(s):
             return True
@@ -1067,6 +1089,8 @@ class SmartMemory:
         if role != "user" or not isinstance(content, str) or not content.strip():
             return []
         content = content.strip()[:20000]
+        if self._is_pasted_message(content):
+            return []
         if project_id is not None:
             self.get_project(project_id)
         existing_memories = {m.content.casefold() for m in self.all_memories()}
@@ -1108,23 +1132,37 @@ class SmartMemory:
 
     @_synchronized
     def auto_save_memories(self, content: str, *, role="user", project_id=None, source_ref=None):
-        """Detect durable user statements with strict filters and persist them directly."""
+        """Detect durable user statements with strict filters and persist them directly.
+
+        Updates an existing memory in-place only when a clear polarity contradiction
+        is detected on the same core topic (preserving history for restore_memory),
+        so distinct rules with similar boilerplate words are never overwritten.
+        """
         saved = []
         for sentence, category, _target in self._match_durable_memories(
             content, role=role, project_id=project_id
         ):
+            conflict_target = self._find_contradiction_target(
+                sentence, category=category, project_id=project_id
+            )
+            old_content = None
+            if conflict_target is not None:
+                prev = self.store.get(conflict_target)
+                if prev and prev.get("kind") == "memory":
+                    old_content = (prev.get("payload") or {}).get("content")
             mid, action = self.save_memory(
                 sentence,
                 category=category,
                 project_id=project_id,
                 source_ref=source_ref,
+                target_memory_id=conflict_target,
             )
             saved.append({
                 "memory_id": mid,
                 "action": action,
                 "category": category,
                 "content": sentence,
-                "old_content": None,
+                "old_content": old_content,
             })
         return saved
 
@@ -1212,6 +1250,53 @@ class SmartMemory:
     @_synchronized
     def delete_candidate(self, candidate_id: str) -> bool:
         return self.reject_memory(candidate_id)
+
+    def _find_contradiction_target(self, content: str, *, category: str | None = None, project_id: str | None = None) -> str | None:
+        """Find an existing memory with the same core topic but opposite polarity."""
+        neg_words = {
+            "tidak", "tak", "nggak", "gak", "bukan", "jangan", "berhenti",
+            "stop", "hindari", "dilarang", "tanpa",
+            "not", "no", "never", "dont", "don't", "avoid", "stop", "without",
+        }
+        boiler_words = {
+            "saya", "aku", "kami", "kita", "yang", "dan", "atau", "dengan",
+            "di", "ke", "dari", "untuk", "pada", "ini", "itu", "adalah",
+            "mulai", "sekarang", "lebih", "lagi", "pernah", "selalu", "harus",
+            "akan", "bisa", "boleh", "suka", "ingin", "mau", "tolong", "pakai",
+            "gunakan", "berikan", "ubah", "ganti", "jadi",
+            "i", "my", "we", "our", "the", "a", "an", "is", "are", "to",
+            "of", "with", "and", "or", "in", "on", "for", "that", "this",
+            "now", "prefer", "always", "please", "use", "instead", "more",
+        }
+
+        def _analyze(text: str) -> tuple[bool, set[str]]:
+            toks = {_SYNONYM_MAP.get(t, t) for t in _tokens(text)}
+            # "don't" bisa terpecah menjadi {"don", "t"} oleh regex kata
+            is_neg = bool(toks & neg_words) or ("don't" in text.casefold())
+            core = {t for t in toks if t not in neg_words and t not in boiler_words and len(t) > 1}
+            return is_neg, core
+
+        new_neg, new_core = _analyze(content)
+        if len(new_core) < 2:
+            return None
+        best_id = None
+        best_score = 0.0
+        for rec in self.memories(project_id=project_id):
+            if category and rec.category != category:
+                continue
+            if rec.content.casefold() == content.casefold():
+                continue
+            old_neg, old_core = _analyze(rec.content)
+            if old_neg == new_neg or len(old_core) < 2:
+                continue
+            shared = new_core & old_core
+            if len(shared) < 2:
+                continue
+            jaccard = len(shared) / len(new_core | old_core)
+            if (new_core == old_core or jaccard >= 0.70) and jaccard > best_score:
+                best_score = jaccard
+                best_id = rec.memory_id
+        return best_id
 
     def _find_patch_target(self, content: str, *, category: str | None = None, project_id: str | None = None) -> str | None:
         stopwords = {
@@ -1517,6 +1602,7 @@ class SmartMemory:
                 "content": record["payload"]["content"],
                 "category": record["payload"]["category"],
                 "score": round(score, 4),
+                "updated_at": record["updated_at"],
             }
             for score, record in scored[:limit]
         ]

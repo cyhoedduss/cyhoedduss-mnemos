@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.7.7] - 2026-12-28
+
+### Security
+- `file_storage.py`: inspeksi metadata arsip ZIP/TAR dipusatkan ke `_inspect_archive_safely()` dengan pre-check EOCD untuk ZIP, iterasi streaming TAR (tanpa `getmembers()`), batas `10_000` entri dan `512 MB` unpacked, penandaan symlink/hardlink & path tidak aman, serta penanganan error terkontrol (menutup MNEMOS-001 & MNEMOS-003).
+- Pembersihan metadata stale `src/cyhoedduss.egg-info/` (v3.4.0) pada paket sumber (MNEMOS-002).
+
+### Fixed
+- `cyhoedduss_smart_memory/engine.py`: tambah `_find_contradiction_target()` agar `auto_save_memories()` memperbarui memori lama secara in-place saat ada kontradiksi polaritas pada topik inti yang sama (riwayat tetap bisa dipulihkan via `restore_memory()`), tanpa menimpa aturan berbeda yang berpolaritas sama.
+- `cyhoedduss_smart_memory/engine.py`: tambah filter teks salin-tempel/kutipan pihak ketiga (`_is_pasted_message`, blokir kutipan `>` / `"..."` / atribusi ucapan orang lain) agar teks orang lain tidak otomatis tersimpan sebagai memori pengguna.
+- `cyhoedduss_smart_memory/engine.py` & `app.py`: `retrieve()` menyertakan `updated_at`, dan bagian `Memori yang relevan` menampilkan tanggal `[kategori | YYYY-MM-DD]` beserta aturan presedensi untuk mengutamakan memori terbaru bila bertentangan.
+
+### Tests
+- Tambah 4 tes regresi arsip di `tests/test_file_storage.py` dan 5 tes konflik/filter salin-tempel Smart Memory di `tests/test_v377_memory_conflict.py`.
+- Total: `1127 passed, 3 skipped`.
+
 ## [3.7.6] - 2026-12-28
 
 ### Security
