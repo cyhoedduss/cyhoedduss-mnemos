@@ -1505,6 +1505,7 @@
 
                         btn.addEventListener("click", async () => {
                             await runAction({ action: "select_session", session_id: item.id });
+                            clearPendingUpload();
                             closeSidebar();
                         });
 
@@ -1554,6 +1555,7 @@
                                 action: "delete_session",
                                 session_id: item.id,
                             });
+                            clearPendingUpload();
                         });
 
                         const noBtn = document.createElement("button");
@@ -1714,6 +1716,7 @@
     if (newSessionButton) {
         newSessionButton.addEventListener("click", async () => {
             await runAction({ action: "new_session" });
+            clearPendingUpload();
             closeSidebar();
         });
     }
@@ -1975,7 +1978,8 @@
             if (!ending) setStatus("Menghubungkan kembali...");
         } finally {
             polling = false;
-            if (!ending) window.setTimeout(pollEvents, (activeStream || busy) ? 80 : 250);
+            const pollDelay = document.hidden ? 1000 : ((activeStream || busy) ? 80 : 250);
+            if (!ending) window.setTimeout(pollEvents, pollDelay);
         }
     }
 

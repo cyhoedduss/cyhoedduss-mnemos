@@ -273,23 +273,38 @@ class TelegramBotClient:
 
     async def _call(self, method, *, payload=None, timeout=None):
         effective_timeout = timeout or self._request_timeout
-        try:
-            response = await _on_io_loop(
-                self._request(method, payload, effective_timeout)
-            )
-        except httpx.TimeoutException as exc:
-            raise TelegramBotError(
-                f"Permintaan Telegram API ({method}) melewati batas waktu."
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise TelegramBotError(
-                f"Gagal terhubung ke Telegram API ({method})."
-            ) from exc
+        response = None
+        for attempt in range(3):
+            try:
+                response = await _on_io_loop(
+                    self._request(method, payload, effective_timeout)
+                )
+            except httpx.TimeoutException as exc:
+                raise TelegramBotError(
+                    f"Permintaan Telegram API ({method}) melewati batas waktu."
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise TelegramBotError(
+                    f"Gagal terhubung ke Telegram API ({method})."
+                ) from exc
 
-        if response.status_code != 200:
-            raise TelegramBotError(
-                f"Telegram API ({method}) mengembalikan HTTP {response.status_code}."
-            )
+            if response.status_code == 429 and attempt < 2:
+                retry_after = 1.0
+                try:
+                    err_body = response.json()
+                    params = err_body.get("parameters") if isinstance(err_body, dict) else None
+                    if isinstance(params, dict) and params.get("retry_after") is not None:
+                        retry_after = float(params["retry_after"])
+                except (ValueError, TypeError):
+                    retry_after = 1.0
+                await asyncio.sleep(max(0.5, min(30.0, retry_after)))
+                continue
+
+            if response.status_code != 200:
+                raise TelegramBotError(
+                    f"Telegram API ({method}) mengembalikan HTTP {response.status_code}."
+                )
+            break
 
         try:
             data = response.json()

@@ -1,5 +1,25 @@
 # Changelog
 
+## [4.0.0] - 2026-12-29
+
+### Fixed
+- **Web Chat streaming Stop (`src/cyhoedduss/app.py`):** jalur `live_stream` dan fallback pada mode percakapan Web kini berjalan lewat `_run_cancellable_async(..., ui=ui)` sehingga tombol Stop membatalkan task streaming secara nyata.
+- **Konfirmasi hapus semua memori (`src/cyhoedduss/app.py`):** `/ingat hapus semua` (tanpa `ya`) saat `_conversation_ui` aktif tidak lagi memanggil `input_fn` terminal yang membuat sesi macet; kini langsung menampilkan petunjuk `/ingat hapus semua ya`.
+- **Konfirmasi tool Telegram (`src/cyhoedduss/app.py`):** `_telegram_confirm_tool` tidak langsung menggugurkan dialog saat satu panggilan `get_updates` gagal; kini mencoba ulang singkat hingga `deadline` (tetap fail-closed saat waktu habis).
+- **HTTP 429 Telegram (`src/cyhoedduss/telegram_bot/client.py`):** `_call()` kini membaca `parameters.retry_after` (maks 30 detik) dan mencoba ulang hingga 2 kali.
+- **Upload Web (`src/cyhoedduss/web_chat/handlers.py`):** `_post_upload()` kini menangani `BrokenPipeError`, `ConnectionResetError`, `ConnectionAbortedError`, dan `TimeoutError` dengan respons `client_disconnected`.
+- **Lampiran gambar lintas sesi (`src/cyhoedduss/app.py`, `src/cyhoedduss/web_chat/static/app.js`):** `_pending_images` dikosongkan bersamaan dengan `_pending_python_exec` saat `new_session`, `select_session`, atau `delete_session`, dan pratinjau lampiran di Web UI ikut dibersihkan.
+- **Fallback versi paket (`src/cyhoedduss/app.py`):** `importlib.metadata.version('cyhoedduss-storage')` diperbaiki ke `version('cyhoedduss')` dan fallback basi `"v2.4.0"` dihapus.
+
+### Hardened
+- **Smart Memory SQLite (`src/cyhoedduss_smart_memory/store.py`):** menambahkan `PRAGMA busy_timeout=5000` dan `PRAGMA trusted_schema=OFF` agar setara standar hardening `storage/database.py`.
+- **Installer (`installer.sh`):** menambahkan guard *dirty tree* sebelum `git checkout` dan memperluas smoke-test import untuk `plain_terminal_ui`, `onboarding`, `web_chat.handlers`, dan `cyhoedduss_smart_memory`.
+
+### Optimized
+- **Cache TLS context (`src/cyhoedduss/providers/transport.py`):** `create_secure_ssl_context()` men-cache konteks default secara aman (tetap mengikuti monkeypatch saat pengujian).
+- **Polling Web UI (`src/cyhoedduss/web_chat/static/app.js`):** memperlambat polling menjadi `1000ms` saat tab tersembunyi (`document.hidden`).
+- **Prekompilasi regex:** `_INLINE_MD_RE` di `terminal_ui.py` dan cache `_tg_mention_re_cache` di `app.py`.
+
 ## [3.7.9] - 2026-12-29
 
 ### Fixed

@@ -475,7 +475,11 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
             if self.headers.get_content_type() != "application/json":
                 self._reply_json(400, {"error": "invalid_content_type"})
                 return
-            raw = self.rfile.read(length)
+            try:
+                raw = self.rfile.read(length)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+                self._reply_json(400, {"error": "client_disconnected"})
+                return
             if len(raw) != length:
                 self._reply_json(400, {"error": "incomplete_body"})
                 return

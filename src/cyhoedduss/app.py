@@ -566,9 +566,9 @@ class NexusApplication:
         try:
             from importlib.metadata import version
 
-            return f"v{version('cyhoedduss-storage')}"
+            return f"v{version('cyhoedduss')}"
         except Exception:
-            return "v2.4.0"
+            return "v0.0.0"
 
     def render_header(self):
         self._header_rendered = False
@@ -2813,6 +2813,7 @@ class NexusApplication:
             action = payload.get("action")
             if action in ("new_session", "select_session", "delete_session"):
                 self._pending_python_exec = None
+                self._pending_images = ()
             with state_lock:
                 if action == "new_session":
                     self._active_conversation_id = None
@@ -3373,7 +3374,11 @@ class NexusApplication:
             try:
                 updates = asyncio.run(client.get_updates(offset=offset, timeout=wait_s))
             except Exception:
-                break
+                rem = deadline - _time.monotonic()
+                if rem <= 0.2:
+                    break
+                _time.sleep(min(0.5, rem))
+                continue
             upd_list = list(updates or [])
             for idx, upd in enumerate(upd_list):
                 uid = upd.get("update_id")
@@ -3859,7 +3864,12 @@ class NexusApplication:
             return
         if any(k in message for k in ("forward_origin", "forward_date", "forward_from", "forward_from_chat")):
             return
-        mention = re.compile(rf"(?<![A-Za-z0-9_])@{re.escape(username)}(?![A-Za-z0-9_])", re.I)
+        cached_re = getattr(self, "_tg_mention_re_cache", None)
+        if cached_re is not None and cached_re[0] == username:
+            mention = cached_re[1]
+        else:
+            mention = re.compile(rf"(?<![A-Za-z0-9_])@{re.escape(username)}(?![A-Za-z0-9_])", re.I)
+            self._tg_mention_re_cache = (username, mention)
         if text.lstrip().startswith("/") or not mention.search(text):
             return
         question = mention.sub("", text).strip()
@@ -7890,12 +7900,13 @@ class NexusApplication:
 
                 try:
                     try:
-                        response = asyncio.run(
+                        response = self._run_cancellable_async(
                             self.engine.send_stream(
                                 self.selected_provider,
                                 request,
                                 on_ui_chunk,
-                            )
+                            ),
+                            ui=ui,
                         )
                     except Exception as stream_exc:
                         if emitted_any or not self._is_transient_provider_error(stream_exc):
@@ -7908,8 +7919,9 @@ class NexusApplication:
                         self.output(
                             f"↻ Streaming {self.selected_provider} gagal ({reason}), beralih ke retry/fallback..."
                         )
-                        response = asyncio.run(
-                            self._send_with_resilience(self.selected_provider, request)
+                        response = self._run_cancellable_async(
+                            self._send_with_resilience(self.selected_provider, request),
+                            ui=ui,
                         )
                         if response.content:
                             ui.begin_stream(
@@ -8541,6 +8553,12 @@ class NexusApplication:
                     return
                 confirmed = lowered == "semua ya"
                 if not confirmed:
+                    if getattr(self, "_conversation_ui", None) is not None:
+                        self.output(
+                            f"Untuk menghapus SEMUA ({len(memories)}) memori jangka panjang dari Web/Telegram, "
+                            "kirim perintah '/ingat hapus semua ya'."
+                        )
+                        return
                     try:
                         ans = self.input_fn(
                             f"Yakin hapus SEMUA ({len(memories)}) memori jangka panjang? Ketik 'ya' untuk konfirmasi > "
@@ -8549,7 +8567,7 @@ class NexusApplication:
                     except (EOFError, KeyboardInterrupt):
                         confirmed = False
                 if not confirmed:
-                    self.output("Penghapusan semua memori dibatalkan. (Di Telegram, gunakan '/ingat hapus semua ya'.)")
+                    self.output("Penghapusan semua memori dibatalkan. (Di Web/Telegram, gunakan '/ingat hapus semua ya'.)")
                     return
                 for item in memories:
                     memory.delete_memory(item.memory_id, approved=True)

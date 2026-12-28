@@ -55,7 +55,7 @@ def test_header_uses_nexus_identity_and_hint(tmp_path):
     rendered = "\n".join(output)
     assert "CYHOEDDUSS-MNEMOS" in rendered
     assert "Intelligent & Secure AI Provider Gateway" in rendered
-    assert "v3." in rendered
+    assert app._app_version_label() in rendered
 
 
 def test_help_advertises_history_and_persona_but_not_memory(tmp_path):

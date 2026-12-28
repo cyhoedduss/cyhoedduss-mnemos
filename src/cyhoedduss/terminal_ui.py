@@ -11,6 +11,7 @@ import time
 
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_INLINE_MD_RE = re.compile(r"(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)")
 
 
 class CursesConversationUI:
@@ -754,9 +755,8 @@ class CursesConversationUI:
                 spans.append((kv_match.group(1), "bullet"))
                 rest = kv_match.group(2)
 
-        pattern = re.compile(r"(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)")
         pos = 0
-        for m in pattern.finditer(rest):
+        for m in _INLINE_MD_RE.finditer(rest):
             if m.start() > pos:
                 spans.append((rest[pos:m.start()], "text"))
             tok = m.group(0)

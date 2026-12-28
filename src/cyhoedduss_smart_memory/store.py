@@ -145,9 +145,11 @@ class EncryptedStore:
             raise
         self._fernet = None
         try:
+            self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA secure_delete=ON")
+            self._conn.execute("PRAGMA trusted_schema=OFF")
             self._conn.executescript("""
               CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value BLOB NOT NULL);
               CREATE TABLE IF NOT EXISTS records (

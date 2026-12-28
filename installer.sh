@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v3.7.9}"
+REF_TAG="${CYHOEDDUSS_REF:-v4.0.0}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v3.7.9 Installer"
+echo "  CYHOEDDUSS-MNEMOS v4.0.0 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -24,6 +24,10 @@ fi
 
 echo "[2/5] Menyiapkan repositori di $INSTALL_DIR..."
 if [ -d "$INSTALL_DIR/.git" ]; then
+    if ! git -C "$INSTALL_DIR" diff --quiet || ! git -C "$INSTALL_DIR" diff --cached --quiet; then
+        echo "Peringatan: repo di $INSTALL_DIR memiliki perubahan lokal belum di-commit. Amankan dulu dengan 'git stash' atau 'git status'."
+        exit 1
+    fi
     git -C "$INSTALL_DIR" fetch --tags origin
     git -C "$INSTALL_DIR" checkout "$REF_TAG"
     if git -C "$INSTALL_DIR" symbolic-ref -q HEAD >/dev/null; then
@@ -40,7 +44,7 @@ if [ ! -d "$VENV_DIR" ]; then
 fi
 "$VENV_DIR/bin/python" -m pip install --upgrade pip setuptools wheel
 "$VENV_DIR/bin/pip" install --retries 5 --timeout 60 -e "$INSTALL_DIR"
-"$VENV_DIR/bin/python" -c "import httpx, cryptography, prompt_toolkit, cyhoedduss.app, cyhoedduss.hermes_terminal_ui, cyhoedduss.providers.model_discovery, cyhoedduss.providers.model_probe"
+"$VENV_DIR/bin/python" -c "import httpx, cryptography, prompt_toolkit, cyhoedduss.app, cyhoedduss.hermes_terminal_ui, cyhoedduss.plain_terminal_ui, cyhoedduss.onboarding, cyhoedduss.web_chat.handlers, cyhoedduss.providers.model_discovery, cyhoedduss.providers.model_probe, cyhoedduss_smart_memory"
 
 DEFAULT_PREFIX="/data/data/com.termux/files/usr"
 if [ -n "${CYHOEDDUSS_DIR:-}" ] && [ "$INSTALL_DIR" != "$HOME/MNEMOS" ] && [ "${PREFIX:-$DEFAULT_PREFIX}" = "$DEFAULT_PREFIX" ] && [ "${CYHOEDDUSS_WRITE_LAUNCHER:-0}" != "1" ]; then
@@ -137,7 +141,7 @@ else
 fi
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v3.7.9 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v4.0.0 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Sandbox  : $PROOT_STATUS"
 echo "Jalankan : cyhoedduss"

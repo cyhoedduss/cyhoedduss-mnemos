@@ -12,8 +12,16 @@ import httpx
 from ..errors import ProviderError, ProviderHTTPError
 
 
+_ORIGINAL_SSL_DEFAULT_CONTEXT = ssl.create_default_context
+_CACHED_SSL_CONTEXT: ssl.SSLContext | None = None
+
+
 def create_secure_ssl_context() -> ssl.SSLContext:
     """Create a verified client TLS context with no insecure fallback."""
+    global _CACHED_SSL_CONTEXT
+    use_cache = ssl.create_default_context is _ORIGINAL_SSL_DEFAULT_CONTEXT
+    if use_cache and _CACHED_SSL_CONTEXT is not None:
+        return _CACHED_SSL_CONTEXT
     try:
         context = ssl.create_default_context(
             purpose=ssl.Purpose.SERVER_AUTH
@@ -28,6 +36,8 @@ def create_secure_ssl_context() -> ssl.SSLContext:
             raise ProviderError("TLS hostname verification is required.")
         if context.minimum_version < ssl.TLSVersion.TLSv1_2:
             raise ProviderError("TLS 1.2 or newer is required.")
+        if use_cache:
+            _CACHED_SSL_CONTEXT = context
         return context
     except ProviderError:
         raise
