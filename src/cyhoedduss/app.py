@@ -5991,9 +5991,15 @@ class NexusApplication:
                 return policy.apply_choice(
                     spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
                 )
-            self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
+            import os as _cf_os
+            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;220;110;110m"
+            _red_s = "" if _cf_os.environ.get("NO_COLOR") else "\033[38;2;220;110;110m"
+            _rst = "" if _cf_os.environ.get("NO_COLOR") else "\033[0m"
+            self.output(f"\n{_red}⚠ Konfirmasi tool '{spec.name}':{_rst}")
+            if args_preview:
+                self.output(f"  {args_preview}")
             if decision.reason:
-                self.output(f"Alasan: {decision.reason}")
+                self.output(f"{_red_s}Alasan: {decision.reason}{_rst}")
             answer = self.input_fn(format_permission_prompt(decision.choices))
             picked = parse_permission_choice(answer, decision.choices)
             return policy.apply_choice(

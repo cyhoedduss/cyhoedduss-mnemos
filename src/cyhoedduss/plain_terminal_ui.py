@@ -409,7 +409,7 @@ class PlainTerminalConversationUI:
                     width=width,
                     initial_indent=prefix,
                     subsequent_indent=sub_indent,
-                    break_long_words=True,
+                    break_long_words=False,
                     break_on_hyphens=False,
                 ) or [plain]
         m_list = re.match(r"^(\s*(?:\[\d+\]|\d+\.)\s+)(.+)$", plain)
@@ -422,7 +422,7 @@ class PlainTerminalConversationUI:
                     width=width,
                     initial_indent=prefix,
                     subsequent_indent=sub_indent,
-                    break_long_words=True,
+                    break_long_words=False,
                     break_on_hyphens=False,
                 ) or [plain]
         return textwrap.wrap(

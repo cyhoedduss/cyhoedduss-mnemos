@@ -688,15 +688,22 @@ class CursesConversationUI:
         subsequent = ""
         if m and len(m.group(1)) < safe_width - 8:
             subsequent = " " * len(m.group(1))
-        return textwrap.wrap(
+        raw_lines = textwrap.wrap(
             line,
             width=safe_width,
             subsequent_indent=subsequent,
             replace_whitespace=True,
             drop_whitespace=True,
-            break_long_words=True,
+            break_long_words=False,
             break_on_hyphens=False,
         ) or [""]
+        out: list[str] = []
+        for row in raw_lines:
+            if len(row) <= safe_width:
+                out.append(row)
+            else:
+                out.extend(row[i : i + safe_width] for i in range(0, len(row), safe_width))
+        return out or [""]
 
     def _wrapped_lines_and_colors(self, width):
         lines_out = []
@@ -1610,11 +1617,15 @@ class CursesConversationUI:
         )
 
         def _ask():
-            print(f"\n⚠ Konfirmasi tool '{tool_name}':", flush=True)
+            import os as _cf_os
+            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;220;110;110m"
+            _red_s = "" if _cf_os.environ.get("NO_COLOR") else "\033[38;2;220;110;110m"
+            _rst = "" if _cf_os.environ.get("NO_COLOR") else "\033[0m"
+            print(f"\n{_red}⚠ Konfirmasi tool '{tool_name}':{_rst}", flush=True)
             if reason:
-                print(f"Alasan: {reason}", flush=True)
+                print(f"{_red_s}Alasan: {reason}{_rst}", flush=True)
             if preview:
-                print(preview, flush=True)
+                print(f"  {preview}", flush=True)
             try:
                 answer = input(format_permission_prompt(choices))
             except (EOFError, KeyboardInterrupt):
