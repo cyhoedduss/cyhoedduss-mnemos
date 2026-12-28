@@ -449,7 +449,7 @@ def test_main_menu_contains_numbered_options(tmp_path):
         " 8. Project & Persona",
         " 9. Skill & Schedule",
         "[Keamanan & Sistem]",
-        "10. Vault",
+        "10. Vault & API Key",
         "11. Status Sistem",
         "12. Bantuan",
         " 0. Keluar",

@@ -492,6 +492,8 @@ class PlainTerminalConversationUI:
 
     def _reset_stream_style_state_locked(self):
         self._stream_line_buf = ""
+        self._stream_col = 0
+        self._stream_word_buf = ""
         self._in_bold = False
         self._in_code = False
         self._in_num_prefix = False
@@ -499,9 +501,58 @@ class PlainTerminalConversationUI:
         self._line_is_heading = False
         self._at_line_start = True
 
-    def _write_stream_raw_locked(self, text: str):
-        if not text:
+    def _wrap_stream_chunk_locked(self, text: str, *, flush: bool = False) -> str:
+        """Buffer partial words so streamed lines wrap on word boundaries."""
+        if not text and not flush:
+            return ""
+        term_w = max(24, shutil.get_terminal_size(fallback=(64, 24)).columns - 2)
+        col = getattr(self, "_stream_col", 0)
+        word = getattr(self, "_stream_word_buf", "")
+        out = []
+
+        def _flush_word():
+            nonlocal col, word
+            if not word:
+                return
+            wlen = len(word)
+            if col > 0 and col + wlen > term_w:
+                out.append("\n")
+                col = 0
+            out.append(word)
+            col += wlen
+            word = ""
+
+        for ch in text:
+            if ch == "\n":
+                _flush_word()
+                out.append("\n")
+                col = 0
+            elif ch in (" ", "\t"):
+                _flush_word()
+                step = 4 if ch == "\t" else 1
+                if col > 0 and col + step > term_w:
+                    out.append("\n")
+                    col = 0
+                else:
+                    out.append(ch)
+                    col += step
+            else:
+                word += ch
+                if len(word) >= term_w:
+                    _flush_word()
+
+        if flush:
+            _flush_word()
+
+        self._stream_col = col
+        self._stream_word_buf = word
+        return "".join(out)
+
+    def _write_stream_raw_locked(self, text: str, *, flush_word: bool = False):
+        wrapped_text = self._wrap_stream_chunk_locked(text or "", flush=flush_word)
+        if not wrapped_text:
             return
+        text = wrapped_text
         self._clear_stream_cursor_locked()
         show_cursor = bool(self.color and getattr(sys.stdout, "isatty", lambda: False)())
         if not self.color:
@@ -643,7 +694,7 @@ class PlainTerminalConversationUI:
             if self._activity_label:
                 self.stop_activity()
             if not getattr(sys.stdout, "isatty", lambda: False)():
-                self._write_stream_raw_locked(text)
+                self._write_stream_raw_locked(text, flush_word=True)
                 return
             if self.color and not getattr(self, "_stream_cursor_hidden", False):
                 sys.stdout.write(HIDE_CURSOR)
@@ -674,11 +725,11 @@ class PlainTerminalConversationUI:
     def finish_stream(self):
         with self._lock:
             pending = getattr(self, "_stream_pending_line", "")
-            if pending:
+            if pending or getattr(self, "_stream_word_buf", ""):
                 self._stream_pending_line = ""
                 if self.color:
                     sys.stdout.write(SYNC_START)
-                self._write_stream_raw_locked(pending)
+                self._write_stream_raw_locked(pending, flush_word=True)
                 if self.color:
                     sys.stdout.write(SYNC_END)
             self._stream_prev_blank = True

@@ -1649,6 +1649,25 @@ html, body {
     font-size: 0.85rem;
     font-weight: 600;
 }
+.setting-action-btn {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: #ffd700;
+    border: 1px solid rgba(245, 166, 35, 0.55);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.setting-action-btn:hover:not(:disabled) {
+    background: rgba(255, 215, 0, 0.08);
+}
+.setting-action-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
 .undo-shortcut-btn {
     color: #ffd700;
     border-color: rgba(245, 166, 35, 0.55);

@@ -764,7 +764,7 @@ class NexusApplication:
         self.output(_item(" 9", "Skill & Schedule"))
         self.output(_sec_line())
         self.output(_sec_title("[Keamanan & Sistem]"))
-        self.output(_item("10", "Vault"))
+        self.output(_item("10", "Vault & API Key"))
         self.output(_item("11", "Status Sistem"))
         self.output(_item("12", "Bantuan"))
         self.output(_item("13", "Brankas File (.cyenc)"))
@@ -1651,7 +1651,7 @@ class NexusApplication:
             self.output("")
             self.output("1. Plain Terminal UI")
             self.output("2. Curses UI")
-            self.output("3. Web Chat (Default)")
+            self.output("3. Web Chat")
             self.output("4. Telegram Bot")
             self.output("5. Konfigurasi Token & User ID Telegram")
             self.output("0. Kembali")
@@ -5599,17 +5599,50 @@ class NexusApplication:
         return "\n".join(lines)
 
     def _menu_safety_and_izin(self):
+        gold = "\033[1;38;2;255;215;0m"
+        amber = "\033[38;2;255;176;0m"
+        green = "\033[38;2;80;220;120m"
+        orange = "\033[38;2;255;140;0m"
+        red_b = "\033[1;38;2;255;85;85m"
+        ivory = "\033[38;5;252m"
+        muted = "\033[38;5;244m"
+
+        def _c(code, txt):
+            return f"{code}{txt}{RESET}" if self.color else txt
+
         while True:
             self._clear_screen()
-            self.output("=== Mode Keamanan & Izin ===")
-            self.output(self._format_safety_status())
+            try:
+                mode = str(self.config.get("safety_mode") or "safe").strip().lower()
+            except Exception:
+                mode = "safe"
+            policy = self._get_permission_policy()
+            flags = policy.taint.active_flags()
+
+            self.output(_c(gold, "=== Mode Keamanan & Izin ==="))
+            if mode == "balanced":
+                self.output(f"  Mode aktif  : {_c(orange, 'Seimbang')}")
+                self.output(_c(muted, "                (REVERSIBLE otomatis, ada /undo)"))
+            else:
+                self.output(f"  Mode aktif  : {_c(green, 'Aman')}")
+                self.output(_c(muted, "                (konfirmasi sekali untuk ubahan)"))
+            if flags:
+                self.output(f"  Taint aktif : {_c(red_b, ', '.join(flags))}")
+                self.output(_c(amber, "                (memaksa konfirmasi ulang)"))
+            else:
+                self.output(f"  Taint aktif : {_c(green, 'bersih')}")
+            self.output(
+                f"  Catatan     : Aksi {_c(red_b, 'RISKY')} & eksekusi {_c(red_b, 'Python')}"
+            )
+            self.output("                tetap wajib konfirmasi.")
+            self.output(_c(amber, "─" * 44))
+            self.output(f"  {_c(green, '1.')} {_c(green, 'Mode Aman')} " + _c(muted, "(tanya sekali untuk ubahan)"))
+            self.output(f"  {_c(orange, '2.')} {_c(orange, 'Mode Seimbang')} " + _c(muted, "(REVERSIBLE otomatis)"))
+            self.output(f"  {_c(gold, '3.')} {_c(ivory, 'Lihat izin aktif per provider')}")
+            self.output(f"  {_c(gold, '4.')} {_c(ivory, 'Cabut izin provider')}")
+            self.output(f"  {_c(gold, '5.')} {_c(ivory, 'Ringkasan audit izin')}")
+            self.output(f"  {_c(muted, '0. Kembali')}")
             self.output("")
-            self.output("1. Mode Aman (tanya sekali untuk semua ubahan)")
-            self.output("2. Mode Seimbang (REVERSIBLE otomatis dengan /undo)")
-            self.output("3. Lihat izin aktif per provider")
-            self.output("4. Cabut izin provider")
-            self.output("5. Ringkasan audit izin")
-            self.output("0. Kembali")
             try:
                 pick = self.input_fn("Pilih [0-5] > ").strip()
             except (EOFError, KeyboardInterrupt, StopIteration):

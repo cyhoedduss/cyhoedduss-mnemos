@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.7.8] - 2026-12-29
+
+### Peningkatan UI & Pengalaman Pengguna
+- **Wizard setup awal (`src/cyhoedduss/onboarding.py`, `src/cyhoedduss/app.py`):** desain ulang 3 langkah (Provider → Mode Keamanan → Tampilan Percakapan: `Curses UI`, `Plain UI`, `Web UI`) dengan satu header utama, layar bersih tiap perpindahan langkah beserta ringkasan pilihan, penanda hijau untuk opsi rekomendasi & oranye untuk `Seimbang`, panduan ringkas (`/back`, `/exit`, `cyhoedduss`, `cyhoedduss setup`, plus info keluar pojok kanan atas untuk Web UI), navigasi `[0]` kembali, sinkronisasi otomatis model default via `_select_provider()` + `_verified_models_for()`, dan perbaikan `cyhoedduss --wizard` agar menyimpan konfigurasi lalu langsung masuk percakapan.
+- **Plain UI (`src/cyhoedduss/plain_terminal_ui.py`):** menambahkan *word-wrap* berbasis batas kata saat streaming (`_wrap_stream_chunk_locked`) agar jawaban tidak terpotong di tepi kanan layar Termux.
+- **Web UI (`src/cyhoedduss/web_chat/`):** memindahkan tombol `#undo-button` dari kotak input chat ke bilah samping Setelan, menghilangkan kilatan `#thinking-indicator` & *re-render* penuh pada `finalizeStream()` agar akhir jawaban mulus, melonggarkan ambang penyusutan `turnSpacer`, serta menangani `BrokenPipeError`/`ConnectionResetError` diam-diam di `handlers.py`.
+- **Menu utama (`src/cyhoedduss/app.py`):** mengubah label `10. Vault` menjadi `10. Vault & API Key`, menghapus `(Default)` dari `3. Web Chat` di submenu Antarmuka Percakapan, dan merapikan tampilan serta warna submenu `14. Mode Keamanan & Izin`.
+- **Pengujian:** memperbarui `tests/test_onboarding_wizard.py`, `tests/test_app_setup_flow.py`, dan `tests/test_app.py`.
+
 ## [3.7.7] - 2026-12-28
 
 ### Security

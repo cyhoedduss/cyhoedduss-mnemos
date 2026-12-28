@@ -734,7 +734,7 @@
         const usedH = Math.max(lastUserEl.offsetHeight, spacerTop - userTop) + 24;
         const needed = Math.max(0, Math.floor(viewH - usedH));
         const prev = parseInt(turnSpacer.style.height || "0", 10) || 0;
-        if (Math.abs(needed - prev) >= 8 || (needed === 0 && prev !== 0)) {
+        if (needed > prev || prev - needed >= 32 || (needed === 0 && prev !== 0)) {
             turnSpacer.style.height = `${needed}px`;
         }
         return needed;
@@ -1000,9 +1000,29 @@
         }
         const { card, body, rawText } = stream;
         body.classList.remove("is-streaming");
-        renderMarkdown(body, rawText);
-        if (!stream.flushedLiveLines) {
-            applyCascadeWave(body);
+        const needsFullMarkdown = /(^|\n)\s*(\|.*\||```|>\s)/.test(rawText);
+        if (stream.flushedLiveLines && !needsFullMarkdown) {
+            const tail = rawText.slice(stream.shownLen);
+            if (tail) {
+                for (const lineText of tail.split("\n")) {
+                    appendLiveMarkdownLine(body, lineText);
+                }
+                stream.shownLen = rawText.length;
+            }
+        } else {
+            const prevH = body.offsetHeight;
+            if (prevH > 0) {
+                body.style.minHeight = `${prevH}px`;
+            }
+            renderMarkdown(body, rawText);
+            if (!stream.flushedLiveLines) {
+                applyCascadeWave(body);
+            }
+            if (prevH > 0) {
+                window.requestAnimationFrame(() => {
+                    body.style.minHeight = "";
+                });
+            }
         }
 
         if (rawText.trim() && !card.querySelector(".assistant-actions")) {
@@ -1016,7 +1036,9 @@
             actions.appendChild(copyBtn);
             card.appendChild(actions);
         }
-        updateThinking();
+        if (thinkingIndicator) {
+            thinkingIndicator.hidden = true;
+        }
         updateTurnBottomSpace(card);
 
     }
