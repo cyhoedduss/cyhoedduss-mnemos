@@ -207,11 +207,12 @@ def _fingerprint_path(workspace_root: Path) -> Path:
 
 
 def save_rootfs_fingerprint(workspace_root: Path, fp: dict[str, object]) -> Path:
+    import secrets
     workspace_root.mkdir(parents=True, exist_ok=True)
     path = _fingerprint_path(workspace_root)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f".rootfs_fingerprint-{secrets.token_hex(8)}.tmp")
     payload = json.dumps(fp, indent=2, sort_keys=True).encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(tmp, flags, 0o600)
     try:
         if hasattr(os, "fchmod"):
@@ -234,11 +235,21 @@ def save_rootfs_fingerprint(workspace_root: Path, fp: dict[str, object]) -> Path
 
 
 def load_rootfs_fingerprint(workspace_root: Path) -> dict[str, object] | None:
+    import stat
     path = _fingerprint_path(workspace_root)
-    if not path.is_file():
-        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        fd = os.open(path, flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            with os.fdopen(fd, "r", encoding="utf-8") as fh:
+                fd = -1
+                data = json.load(fh)
+        finally:
+            if fd >= 0:
+                os.close(fd)
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
@@ -322,6 +333,13 @@ def build_seccomp_bootstrap(
         "resource.setrlimit(resource.RLIMIT_AS, (_MEM, _MEM))\n"
         "resource.setrlimit(resource.RLIMIT_CPU, (_CPU, _CPU))\n"
         "resource.setrlimit(resource.RLIMIT_FSIZE, (_FSIZE, _FSIZE))\n"
+        "try:\n"
+        "    _nf_soft, _nf_hard = resource.getrlimit(resource.RLIMIT_NOFILE)\n"
+        "    _nf_cap = 128 if _nf_hard == resource.RLIM_INFINITY else min(128, _nf_hard)\n"
+        "    if _nf_cap >= 16:\n"
+        "        resource.setrlimit(resource.RLIMIT_NOFILE, (_nf_cap, _nf_cap))\n"
+        "except (OSError, ValueError):\n"
+        "    pass\n"
         "class _SockFilter(ctypes.Structure):\n"
         "    _fields_ = [('code', ctypes.c_ushort), ('jt', ctypes.c_ubyte), ('jf', ctypes.c_ubyte), ('k', ctypes.c_uint)]\n"
         "class _SockFprog(ctypes.Structure):\n"
@@ -460,7 +478,7 @@ def run_streaming_capped(
                 buf = buffers[stream_name]
                 if len(buf) < max_bytes:
                     buf.extend(chunk[: max_bytes - len(buf)])
-                if len(buf.decode("utf-8", errors="replace")) >= max_output_chars:
+                if len(buf) >= max_output_chars and len(buf.decode("utf-8", errors="replace")) >= max_output_chars:
                     truncated[stream_name] = True
                     sel.unregister(key.fileobj)
                     key.fileobj.close()
@@ -613,10 +631,16 @@ class HostProotWorkspace:
         jdir = self.job_path(job_id)
         jdir.mkdir(parents=True, exist_ok=True)
         (jdir / ".sandbox_tmp").mkdir(parents=True, exist_ok=True)
-        dst = (jdir / rel_dest).resolve()
+        raw_dst = jdir / rel_dest
+        if raw_dst.is_symlink():
+            raise ValueError("Target stage tidak boleh berupa symlink.")
+        dst = raw_dst.resolve()
         dst.relative_to(jdir)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(data)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(dst, flags, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
         return dst
 
     def copy_inbox_to_job(self, job_id: str) -> None:

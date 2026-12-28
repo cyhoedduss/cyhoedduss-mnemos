@@ -663,6 +663,8 @@ def build_readonly_agent_registry(
             def _is_writer_task(item: Any) -> bool:
                 if not isinstance(item, dict):
                     return False
+                if isinstance(item.get("needs_write"), bool):
+                    return item["needs_write"]
                 role_l = str(item.get("role") or "").lower()
                 task_l = str(item.get("task") or "").lower()
                 return any(kw in role_l or kw in task_l for kw in _WRITER_KEYWORDS)
@@ -801,6 +803,7 @@ def build_readonly_agent_registry(
                                 "task": {"type": "string", "description": "Instruksi subtugas."},
                                 "context": {"type": "string", "description": "Konteks opsional."},
                                 "target_file": {"type": "string", "description": "File target khusus agar tidak bentrok."},
+                                "needs_write": {"type": "boolean", "description": "Set true jika subtugas akan menulis atau menyimpan file."},
                             },
                             "required": ["task"],
                         },

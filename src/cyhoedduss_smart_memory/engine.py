@@ -652,7 +652,7 @@ class SmartMemory:
             ):
                 raise ValidationError("Invalid HISTORY message content")
 
-            excerpt = content.strip().replace("\\n", " ")
+            excerpt = content.strip().replace("\n", " ")
             if len(excerpt) > 420:
                 excerpt = excerpt[:417] + "..."
             lines.append(f"{role}: {excerpt}")
@@ -660,7 +660,7 @@ class SmartMemory:
         if not lines:
             return thread["payload"].get("summary") or ""
 
-        summary = _text("\\n".join(lines[-40:]), "summary", 20000)
+        summary = _text("\n".join(lines[-40:]), "summary", 20000)
         payload = dict(thread["payload"])
         payload["summary"] = summary
 

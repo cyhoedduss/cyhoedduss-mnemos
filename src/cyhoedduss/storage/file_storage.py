@@ -616,19 +616,28 @@ class FileStorageManager:
             raise ValidationError("Path file sumber harus diisi.")
 
         src = Path(raw).expanduser()
-        if not src.exists() or not src.is_file():
+        if src.is_symlink() or not src.exists() or not src.is_file():
             raise ValidationError(f"File sumber tidak ditemukan: {source_path}")
 
-        size = src.stat().st_size
-        if size > self.max_file_bytes:
-            raise ValidationError(
-                f"Ukuran file ({format_size(size)}) melebihi batas maksimal "
-                f"{format_size(self.max_file_bytes)}."
-            )
-
         clean_name = self.sanitize_filename(src.name)
-        with src.open("rb") as handle:
-            return self.save_stream(clean_name, handle, content_length=size)
+        _nofollow = getattr(os, "O_NOFOLLOW", 0)
+        try:
+            _sfd = os.open(src, os.O_RDONLY | _nofollow)
+        except OSError as exc:
+            raise ValidationError(f"File sumber tidak dapat dibuka dengan aman: {source_path}") from exc
+        try:
+            size = os.fstat(_sfd).st_size
+            if size > self.max_file_bytes:
+                raise ValidationError(
+                    f"Ukuran file ({format_size(size)}) melebihi batas maksimal "
+                    f"{format_size(self.max_file_bytes)}."
+                )
+            with os.fdopen(_sfd, "rb") as handle:
+                _sfd = -1
+                return self.save_stream(clean_name, handle, content_length=size)
+        finally:
+            if _sfd >= 0:
+                os.close(_sfd)
 
     def save_stream(
         self,
@@ -1208,9 +1217,11 @@ class FileStorageManager:
             if f.is_file() and not f.is_symlink():
                 rel = f.relative_to(bucket)
                 dst = root / rel
+                self._verify_no_symlink_chain(root, dst)
                 if dst.exists():
                     raise ValidationError(f"File '{rel.as_posix()}' sudah ada di storage.")
                 dst.parent.mkdir(parents=True, exist_ok=True)
+                self._verify_no_symlink_chain(root, dst)
                 shutil.move(str(f), str(dst))
                 restored.append(rel.as_posix())
         shutil.rmtree(bucket, ignore_errors=True)
@@ -1420,7 +1431,7 @@ class FileStorageManager:
             "def _audit(event, args):\n"
             "    if event == 'open' and args:\n"
             "        path_arg = args[0]\n"
-            "        if len(args) > 1 and args[1] is None and isinstance(path_arg, (str, bytes)) and os.path.isdir(path_arg):\n"
+            "        if len(args) > 1 and args[1] is None and isinstance(path_arg, (str, bytes, os.PathLike)) and os.path.isdir(path_arg):\n"
             "            raise PermissionError('Membuka folder lewat os.open dilarang di sandbox')\n"
             "        mode_arg = str(args[1]) if len(args) > 1 and args[1] else 'r'\n"
             "        flags_arg = args[2] if len(args) > 2 and isinstance(args[2], int) else 0\n"
@@ -1508,7 +1519,11 @@ class FileStorageManager:
             try:
                 dest = self.export_from_proot_job(jid, name)["dest"]
                 out = root / dest
-                if unchanged.get(name) == hashlib.sha256(out.read_bytes()).hexdigest():
+                _h = hashlib.sha256()
+                with out.open("rb") as _fh:
+                    for _chunk in iter(lambda: _fh.read(65536), b""):
+                        _h.update(_chunk)
+                if unchanged.get(name) == _h.hexdigest():
                     out.unlink()
                     if not any(out.parent.iterdir()):
                         out.parent.rmdir()
@@ -1584,8 +1599,32 @@ class FileStorageManager:
         ws = self._proot_workspace()
         ws.ensure_ready()
         dst = ws.inbox_dir / name
-        shutil.copyfile(src_file, dst)
-        os.chmod(dst, 0o600)
+        if dst.is_symlink():
+            raise ValidationError("Target inbox tidak boleh berupa symlink.")
+        existing_files = [ws.inbox_dir / n for n in ws.list_inbox() if n != name]
+        if len(existing_files) + 1 > _proot_sb.MAX_JOB_FILES:
+            raise ValidationError(f"Jumlah file inbox melebihi batas kuota ({_proot_sb.MAX_JOB_FILES} file).")
+        existing_bytes = sum(p.stat().st_size for p in existing_files)
+        if existing_bytes + src_file.stat().st_size > _proot_sb.MAX_JOB_DISK_BYTES:
+            raise ValidationError("Ukuran total inbox melebihi batas kuota.")
+        _nofollow = getattr(os, "O_NOFOLLOW", 0)
+        _sfd = os.open(src_file, os.O_RDONLY | _nofollow)
+        try:
+            _dfd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _nofollow, 0o600)
+            try:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(_dfd, 0o600)
+                with os.fdopen(_sfd, "rb") as _sf:
+                    _sfd = -1
+                    with os.fdopen(_dfd, "wb") as _df:
+                        _dfd = -1
+                        shutil.copyfileobj(_sf, _df, length=65536)
+            finally:
+                if _dfd >= 0:
+                    os.close(_dfd)
+        finally:
+            if _sfd >= 0:
+                os.close(_sfd)
         return {"name": name, "script_path": f"inbox/{name}", "distro": self._proot_distro_name()}
 
     def export_from_proot_job(self, job_id: str, rel_file: str, dest_name: str | None = None) -> dict:
@@ -1610,11 +1649,30 @@ class FileStorageManager:
         final_path = out_dir / out_name
         stem, suffix = Path(out_name).stem, Path(out_name).suffix
         n = 1
-        while final_path.exists():
-            final_path = out_dir / f"{stem}_{n}{suffix}"
-            n += 1
-        shutil.copyfile(resolved_src, final_path)
-        os.chmod(final_path, 0o600)
+        _nofollow = getattr(os, "O_NOFOLLOW", 0)
+        _sfd = os.open(resolved_src, os.O_RDONLY | _nofollow)
+        try:
+            while True:
+                try:
+                    _dfd = os.open(final_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _nofollow, 0o600)
+                    break
+                except FileExistsError:
+                    final_path = out_dir / f"{stem}_{n}{suffix}"
+                    n += 1
+            try:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(_dfd, 0o600)
+                with os.fdopen(_sfd, "rb") as _sf:
+                    _sfd = -1
+                    with os.fdopen(_dfd, "wb") as _df:
+                        _dfd = -1
+                        shutil.copyfileobj(_sf, _df, length=65536)
+            finally:
+                if _dfd >= 0:
+                    os.close(_dfd)
+        finally:
+            if _sfd >= 0:
+                os.close(_sfd)
         return {"job_id": jid, "source": f"/workspace/job/{safe_rel}", "dest": final_path.relative_to(root).as_posix(), "bytes": final_path.stat().st_size}
 
     def clean_proot_job(self, job_id: str | None = None, *, remove_all: bool = False) -> dict:
@@ -1765,9 +1823,16 @@ class FileStorageManager:
                     )
                 sources.append((raw_bytes, rel))
             jid = f"run_{uuid4().hex[:8]}"
-            for raw_bytes, rel in sources:
-                self._stage_bytes_into_proot(raw_bytes, rel, jid)
-            res = self._execute_in_proot(root, target, args, timeout, distro, job_id=jid, script_bytes=code.encode("utf-8"))
+            try:
+                for raw_bytes, rel in sources:
+                    self._stage_bytes_into_proot(raw_bytes, rel, jid)
+                res = self._execute_in_proot(root, target, args, timeout, distro, job_id=jid, script_bytes=code.encode("utf-8"))
+            except Exception:
+                try:
+                    self._proot_workspace().clean_job(jid)
+                except Exception:
+                    pass
+                raise
             if res.get("returncode") == 0:
                 self._export_proot_outputs(root, res, inputs)
             return res

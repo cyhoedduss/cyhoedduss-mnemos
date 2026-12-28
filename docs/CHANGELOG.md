@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.7.6] - 2026-12-28
+
+### Security
+- `agent_loop.py`: `is_web_mut` kini membaca ulang `taint_state.web_tainted` bersama untuk subagent paralel.
+- `proot_sandbox.py`: batas aman `RLIMIT_NOFILE` (maks. 128), temp acak `O_EXCL|O_NOFOLLOW` dan `S_ISREG` untuk sidik rootfs, serta penulisan `stage_bytes` dengan penolakan symlink & mode `0o600`.
+- `file_storage.py`: cek `os.PathLike` pada blokir `os.open` direktori, `O_NOFOLLOW`/kuota/`0o600` sejak buka di `import_to_proot_inbox` & `export_from_proot_job`, `O_NOFOLLOW` + `fstat` di `upload_from_path`, dan `_verify_no_symlink_chain` di `restore_trash`.
+- `store.py`: sinkronisasi pola rahasia berkeyakinan tinggi dari `engine.py` (`pwd`, `sandi`, `pin`, `gsk_`, `hf_`, token bot Telegram, JWT).
+
+### Fixed
+- `engine.py`: perbaiki literal `\\n` menjadi `\n` pada `update_summary_from_history`.
+- `file_storage.py`: bersihkan folder job `proot` yang gagal sebelum/saat eksekusi, serta gunakan SHA-256 bertahap (chunk 64 KB) di `_export_proot_outputs`.
+- `proot_sandbox.py`: optimasi `run_streaming_capped` agar mengecek panjang byte sebelum decode UTF-8 penuh.
+- `credential_vault.py`: cache kunci Fernet turunan `Scrypt` selama `salt` & `passphrase` belum berubah.
+- `agent_tools.py`: tambah field boolean eksplisit `needs_write` di `delegate_tasks` (tetap fallback ke `_WRITER_KEYWORDS`).
+
 ## [3.7.5] - 2026-12-28
 
 ### Added

@@ -388,7 +388,16 @@ class CredentialVault:
             ):
                 raise CredentialError("Invalid vault ciphertext.")
 
-            fernet = self._derive_fernet(passphrase, salt)
+            cached_salt = getattr(self, "_salt", None)
+            cached_fernet = getattr(self, "_fernet", None)
+            if (
+                cached_fernet is not None
+                and cached_salt == salt
+                and passphrase == self._passphrase
+            ):
+                fernet = cached_fernet
+            else:
+                fernet = self._derive_fernet(passphrase, salt)
             plaintext = fernet.decrypt(
                 raw["ciphertext"].encode("ascii")
             )
