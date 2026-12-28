@@ -39,6 +39,7 @@ from .providers.cloudflare import CloudflareProviderAdapter
 from .providers.powerbrain import PowerBrainProviderAdapter
 from .providers.deepseek_web import DeepSeekWebProviderAdapter
 from .permission_policy import (
+    ContextTaintState,
     PermissionAuditLog,
     PermissionChoice,
     PermissionPolicy,
@@ -3299,7 +3300,10 @@ class NexusApplication:
         cid = _uuid.uuid4().hex[:10]
         keyboard = build_tool_confirm_keyboard(cid, choices=choices)
         clean_tool = str(tool_name or "tool").strip().replace("`", "")
-        clean_prev = str(preview or "").strip()[:1200].replace("```", "` ` `")
+        clean_prev = str(preview or "").strip().replace("```", "` ` `")
+        if len(clean_prev) > 3000:
+            hidden = len(clean_prev) - 2600
+            clean_prev = f"{clean_prev[:1800]}\n[... {hidden} karakter disembunyikan ...]\n{clean_prev[-800:]}"
         text = f"⚠ **Konfirmasi Tool:** `{clean_tool}`"
         if reason:
             text += f"\n_Alasan: {str(reason).strip()[:200]}_"
@@ -3356,8 +3360,9 @@ class NexusApplication:
                         pending.extend(upd_list[idx + 1:])
                     break
                 pending.append(upd)
-        allowed = bool(decision)
-        status_label = "✅ Diizinkan" if allowed else ("❌ Ditolak" if decision is False else "⏱ Kedaluwarsa (ditolak otomatis)")
+        # PermissionChoice adalah str, jadi DENY pun bernilai truthy: bandingkan eksplisit.
+        allowed = decision is not None and decision not in (False, PermissionChoice.DENY)
+        status_label = "⏱ Kedaluwarsa (ditolak otomatis)" if decision is None else ("✅ Diizinkan" if allowed else "❌ Ditolak")
         deleted = False
         if msg_id is not None and hasattr(client, "delete_message"):
             try:
@@ -3371,7 +3376,9 @@ class NexusApplication:
             except Exception:
                 pass
         # None = kedaluwarsa (tetap dianggap tidak diizinkan).
-        return None if decision is None else allowed
+        if decision is None:
+            return None
+        return decision if choices is not None else allowed
 
     def _process_telegram_update(self, client, ui, allowed_user_id, update):
         callback_query = update.get("callback_query")
@@ -3439,8 +3446,9 @@ class NexusApplication:
 
         if ui is not None and callable(getattr(ui, "set_confirm_handler", None)):
             ui.set_confirm_handler(
-                lambda t_name, t_prev="", timeout=60.0: self._telegram_confirm_tool(
-                    client, chat_id, allowed_user_id, t_name, t_prev, timeout=timeout
+                lambda t_name, t_prev="", timeout=60.0, choices=None, reason="": self._telegram_confirm_tool(
+                    client, chat_id, allowed_user_id, t_name, t_prev,
+                    timeout=timeout, choices=choices, reason=reason,
                 )
             )
         lowered = cleaned.lower()
@@ -5860,16 +5868,22 @@ class NexusApplication:
     @staticmethod
     def _format_tool_confirm_preview(spec, arguments) -> str:
         import json as _json
+        import re as _re
+
+        def _clean(text):
+            # Buang ANSI/kontrol/bidi agar argumen model tidak bisa memalsukan prompt.
+            return _re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "?", text)
+
         args = arguments if isinstance(arguments, dict) else {}
         meta_parts = []
         shown_keys = set()
         for key in (
             "name", "url", "path", "file_path", "target", "filename",
-            "source", "destination", "dir_path", "directory",
+            "source", "destination", "dir_path", "directory", "query", "prompt",
         ):
             val = args.get(key)
             if isinstance(val, str) and val.strip():
-                meta_parts.append(f"{key}={val.strip()}")
+                meta_parts.append(f"{key}={' '.join(_clean(val).split())}")
                 shown_keys.add(key)
         for key in ("content", "text", "new_text", "old_text", "code", "data", "replacement"):
             val = args.get(key)
@@ -5888,6 +5902,7 @@ class NexusApplication:
             raw_json = _json.dumps(preview_args, ensure_ascii=False) if preview_args else ""
         except Exception:
             raw_json = str(arguments or "")
+        raw_json = _clean(raw_json)
         snippet = raw_json[:200] + "..." if len(raw_json) > 200 else raw_json
         if meta_parts:
             return (" | ".join(meta_parts) + (f"\n{snippet}" if snippet else ""))
@@ -6976,7 +6991,7 @@ class NexusApplication:
                     last_exc = fb_exc
         raise last_exc
 
-    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None, todo_state=None, provider_id=None, tool_cache=None):
+    def _build_agent_registry(self, sources_out=None, *, allow_python_exec=True, generated_images_out=None, search_engine_out=None, user_prompt=None, todo_state=None, provider_id=None, tool_cache=None, taint_state=None, unattended=False):
         from .agent_tools import build_readonly_agent_registry
 
         return build_readonly_agent_registry(
@@ -6997,7 +7012,8 @@ class NexusApplication:
             search_engine_out=search_engine_out,
             search_client_factory=self._build_web_search_client,
             on_tool_call=self._record_agent_tool_call,
-            delegate_confirm_fn=self._confirm_agent_tool_call,
+            delegate_confirm_fn=None if unattended else self._confirm_agent_tool_call,
+            taint_state=taint_state if taint_state is not None else self._get_permission_policy().taint,
             user_prompt=user_prompt,
             todo_state=todo_state,
             provider_id=provider_id or self.selected_provider,
@@ -7189,9 +7205,15 @@ class NexusApplication:
             ),
             before_fallback=lambda p, m, r: AgentLoopRunner.compact_request_for_profile(r, p, m),
         )
+        # Jadwal berjalan tanpa pengawas: taint sendiri, semua konfirmasi ditolak.
+        sched_taint = ContextTaintState()
         runner = AgentLoopRunner(
             send_fn=_sched_send,
-            registry=self._build_agent_registry(allow_python_exec=False, user_prompt=prompt_text),
+            registry=self._build_agent_registry(
+                allow_python_exec=False, user_prompt=prompt_text,
+                taint_state=sched_taint, unattended=True,
+            ),
+            taint_state=sched_taint,
             max_steps=4,
             on_tool_call=lambda name, _args: self.output(
                 f"⚙ Menjalankan tool jadwal: {name}"
@@ -7231,7 +7253,7 @@ class NexusApplication:
         token = self.vault.get("telegram_bot")
         allowed_user_id = self.config.get("telegram_allowed_user_id")
         if not token or not allowed_user_id:
-            raise ValidationError("Konfigurasi Bot Telegram belum lengkap (Menu 7 -> 5).")
+            raise ValidationError("Konfigurasi Bot Telegram belum lengkap (Menu 3 -> 5).")
         from .telegram_bot.client import TelegramBotClient
 
         client = TelegramBotClient(token)

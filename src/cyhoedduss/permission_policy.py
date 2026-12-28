@@ -80,9 +80,16 @@ PRIVATE_DATA_TOOLS: frozenset[str] = frozenset({"memory_search", "history_search
 PRIVATE_DATA_TAINT_TOOLS: frozenset[str] = PRIVATE_DATA_TOOLS | frozenset(
     {"read_storage_file", "search_storage", "list_storage_files", "read_workspace_file"}
 )
+# Tool yang mengirim teks buatan model ke layanan luar.
+OUTBOUND_TOOLS: frozenset[str] = frozenset({"read_url", "web_search", "generate_image"})
 OUTBOUND_OR_MUTATING_TIERS: frozenset[ApprovalTier] = frozenset(
     {ApprovalTier.REVERSIBLE, ApprovalTier.RISKY}
 )
+
+
+def outbound_reason(tool_name: str) -> str:
+    what = "URL lengkap" if tool_name == "read_url" else "seluruh teks yang dikirim"
+    return f"eskalasi keamanan: {tool_name} setelah konteks menyentuh data pribadi (periksa {what})"
 
 
 @dataclass
@@ -353,13 +360,13 @@ class PermissionPolicy:
             )
 
         # Escalate read_url whenever the session has touched private data (exfiltration guard).
-        if name == "read_url" and state.private_data_tainted:
+        if name in OUTBOUND_TOOLS and state.private_data_tainted:
             return PermissionDecision(
                 allowed=False,
                 requires_confirmation=True,
                 tier=tier,
                 choices=BINARY_CHOICES,
-                reason=confirm_reason or "eskalasi keamanan: read_url setelah konteks menyentuh data pribadi (periksa URL lengkap)",
+                reason=confirm_reason or outbound_reason(name),
                 taint_escalated=True,
                 taint_flags=flags,
                 scope="prompt",

@@ -17,6 +17,8 @@ from .models import ProviderRequest, ProviderResponse
 ToolHandler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
 
 
+from .permission_policy import OUTBOUND_TOOLS, outbound_reason
+
 _WEB_TAINT: contextvars.ContextVar[bool] = contextvars.ContextVar("web_taint", default=False)
 
 
@@ -875,10 +877,13 @@ class AgentLoopRunner:
                             tool_output = self.tool_cache[cache_key]
                         else:
                             is_web_mut = web_tainted and (tool_name in self.mutating_tools)
-                            is_priv_url = private_tainted and tool_name == "read_url"
-                            must_confirm = is_web_mut or is_priv_url
-                            if is_priv_url:
-                                confirm_reason = "eskalasi keamanan: read_url setelah konteks menyentuh data pribadi (periksa URL lengkap)"
+                            # Baca ulang taint bersama: subagent paralel bisa mengubahnya.
+                            is_priv_out = tool_name in OUTBOUND_TOOLS and (
+                                private_tainted or bool(getattr(self.taint_state, "private_data_tainted", False))
+                            )
+                            must_confirm = is_web_mut or is_priv_out
+                            if is_priv_out:
+                                confirm_reason = outbound_reason(tool_name)
                             elif is_web_mut:
                                 confirm_reason = "peringatan: aksi mutasi setelah membaca konten web (risiko prompt injection)"
                             else:

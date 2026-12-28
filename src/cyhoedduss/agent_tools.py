@@ -222,6 +222,7 @@ def build_readonly_agent_registry(
     provider_id: str | None = None,
     tool_cache: dict[str, str] | None = None,
     delegate_confirm_fn: Any = None,
+    taint_state: Any = None,
 ) -> ToolRegistry:
     """Create a ToolRegistry populated with safe read-only tools."""
     registry = ToolRegistry()
@@ -610,8 +611,10 @@ def build_readonly_agent_registry(
                 registry=child_registry,
                 max_steps=3,
                 tool_cache=tool_cache,
+                taint_state=taint_state,
             )
             _child_ref["obj"] = child_runner
+            child_runner.confirm_fn = delegate_confirm_fn
             child_runner.apply_provider_profile(provider_id, selected_model)
             child_req = ProviderRequest(
                 message=full_task[:ProviderRequest.MAX_MESSAGE_LENGTH],
@@ -730,6 +733,7 @@ def build_readonly_agent_registry(
                     max_steps=3,
                     on_tool_call=child_hook,
                     tool_cache=tool_cache,
+                    taint_state=taint_state,
                 )
                 _child_ref["obj"] = child_runner
                 # Konteks riset web membuat aksi tulis subagent wajib dikonfirmasi.

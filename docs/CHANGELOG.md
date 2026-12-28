@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.7.3] - 2026-12-28
+
+### Security & Perbaikan
+- Subagent mewarisi taint data pribadi.
+- `web_search` dan `generate_image` minta konfirmasi setelah data pribadi terbaca.
+- Konfirmasi Telegram menampilkan alasan, dan Tolak tidak terbaca sebagai izin.
+- Pratinjau konfirmasi membuang karakter kontrol dan menandai potongan.
+- Keep-alive Telegram memakai satu event loop I/O tetap.
+- Tugas terjadwal menolak aksi yang butuh konfirmasi.
+
 ## [3.7.2] - 2026-12-28
 
 ### Diperbaiki & Dipoles
