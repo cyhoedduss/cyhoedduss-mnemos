@@ -9353,7 +9353,7 @@ class NexusApplication:
                 self._close_smart_memory()
             finally:
                 self.vault.close()
-            self.output("CYHOEDDUSS NEXUS ditutup.")
+            self.output("CYHOEDDUSS-MNEMOS ditutup.")
 
 
     def _play_diamond_loader(self, label, *, duration=1.0, interval=0.016):
