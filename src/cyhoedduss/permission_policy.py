@@ -98,6 +98,7 @@ class ContextTaintState:
     private_data_tainted: bool = False
     turn_web_tainted: bool = False
     turn_private_data_tainted: bool = False
+    memory_in_context: bool = False
 
     def mark_web(self) -> None:
         self.web_tainted = True
@@ -119,6 +120,7 @@ class ContextTaintState:
         self.turn_private_data_tainted = False
 
     def reset_session(self) -> None:
+        self.memory_in_context = False
         self.web_tainted = False
         self.private_data_tainted = False
         self.turn_web_tainted = False

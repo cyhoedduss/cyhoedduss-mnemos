@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.7.5] - 2026-12-28
+
+### Added
+- **Telegram grup:** bot menjawab hanya bila pemilik memanggil `@namabot`, dengan `web_search` dan `read_url` saja, tanpa memori, riwayat, file, persona, atau perintah.
+
+### Security
+- Filter rahasia diperketat untuk simpan otomatis dan penyimpanan memori.
+- `read_url` meminta konfirmasi bila memori ada di prompt dan konten web sudah dibaca; hasil `/cari` dihitung sebagai konten web.
+- Pesan Telegram terusan tidak disimpan ke memori dan perintah di dalamnya diabaikan.
+
+### Fixed
+- Pesan yang menumpuk saat bot Telegram mati tidak lagi dijawab saat bot dinyalakan.
+- Simpan otomatis tidak lagi menimpa memori lama.
+- Menu edit memori: meminta konfirmasi dan tidak error saat isian dikosongkan.
+
 ## [3.7.4] - 2026-12-28
 
 ### Changed

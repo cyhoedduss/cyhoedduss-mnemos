@@ -111,7 +111,7 @@ class CoreEngine:
 
         persona_instruction = None
 
-        if self.permission_manager.is_allowed(resolved_id, "persona"):
+        if not request.skip_persona and self.permission_manager.is_allowed(resolved_id, "persona"):
             getter = getattr(
                 self.persona_manager,
                 "instruction_for_active",

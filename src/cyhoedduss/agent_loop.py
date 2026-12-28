@@ -881,8 +881,14 @@ class AgentLoopRunner:
                             is_priv_out = tool_name in OUTBOUND_TOOLS and (
                                 private_tainted or bool(getattr(self.taint_state, "private_data_tainted", False))
                             )
-                            must_confirm = is_web_mut or is_priv_out
-                            if is_priv_out:
+                            # Memori di prompt + konten web: URL bisa membawa memori keluar.
+                            is_mem_out = (
+                                tool_name == "read_url"
+                                and bool(getattr(self.taint_state, "memory_in_context", False))
+                                and (web_tainted or bool(getattr(self.taint_state, "web_tainted", False)))
+                            )
+                            must_confirm = is_web_mut or is_priv_out or is_mem_out
+                            if is_priv_out or is_mem_out:
                                 confirm_reason = outbound_reason(tool_name)
                             elif is_web_mut:
                                 confirm_reason = "peringatan: aksi mutasi setelah membaca konten web (risiko prompt injection)"

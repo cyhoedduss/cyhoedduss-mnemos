@@ -329,6 +329,13 @@ class TelegramBotClient:
         )
         return result if isinstance(result, list) else []
 
+    async def drain_backlog(self):
+        """Lewati pesan yang menumpuk saat bot mati. Kembalikan offset berikutnya."""
+        updates = await self.get_updates(offset=-1, timeout=0)
+        ids = [u.get("update_id") for u in updates if isinstance(u, dict)]
+        ids = [i for i in ids if isinstance(i, int)]
+        return max(ids) + 1 if ids else None
+
     async def set_my_commands(self, commands):
         payload_commands = [
             {

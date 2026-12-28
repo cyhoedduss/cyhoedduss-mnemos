@@ -148,3 +148,10 @@ CYHOEDDUSS-MNEMOS memisahkan secara tegas **2 lokasi akses agen**:
   - `/logs E-xxxxxx` untuk melihat detail `where` dan `trace`.
   - `/logs clear` untuk mengosongkan log.
 - **Catatan:** Error berulang dicatat pada kejadian ke-1, 10, 100, dst. (ditandai `10+`), dan error provider tetap tercatat meski berhasil diselamatkan fallback. Sensor rahasia berbasis pola, jadi periksa isi pesan sebelum membagikannya.
+
+## Bot Telegram di Grup
+
+- Sebut bot di dalam pesan, misalnya `apa kabar @namabot`. Hanya pemilik yang dijawab.
+- Tersedia pencarian web dan baca tautan. Memori, riwayat, file, persona, dan perintah `/` tidak aktif.
+- Bila tombol kirim hilang saat pesan diawali `@namabot`, matikan Inline Mode di @BotFather.
+- Pesan yang dikirim saat bot mati tidak akan dijawab.

@@ -31,6 +31,7 @@ class ProviderRequest:
     tools: tuple[dict[str, Any], ...] = ()
     images: tuple[tuple[str, str], ...] = ()
     tool_history: tuple[dict[str, Any], ...] = ()
+    skip_persona: bool = False
 
     def __post_init__(self):
         self.validate()

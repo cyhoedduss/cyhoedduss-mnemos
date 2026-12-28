@@ -981,13 +981,28 @@ class SmartMemory:
             created_at=item["created_at"], version=item["version"] + 1,
         )
 
-    _SECRET_RE = re.compile(
-        r"(?:\b(?:api[_\s-]?key|password|passwd|pwd|secret|access[_\s-]?token|auth[_\s-]?token|"
-        r"refresh[_\s-]?token|bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{8,}|"
-        r"AIza[0-9A-Za-z_-]{10,}|ghp_[0-9A-Za-z]{10,}|xox[baprs]-[0-9A-Za-z-]+|"
-        r"pin\s*[:=]|token\s*[:=])\b|\b\d{12,}\b)",
+    # Nilai rahasia: ditolak untuk semua penyimpanan memori.
+    _SECRET_VALUE_RE = re.compile(
+        r"(?:\b(?:sk-|gsk_|ghp_|gho_|github_pat_|hf_|AIza|xox[baprs]-)[A-Za-z0-9_-]{8,}"
+        r"|\bAKIA[0-9A-Z]{16}\b"
+        r"|\b\d{6,12}:[A-Za-z0-9_-]{30,}"
+        r"|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\."
+        r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+        r"|(?<!\d)\d(?:[ -]?\d){11,}(?!\d)"
+        r"|(?:api[_ -]?key|token|secret|password|passwd|pwd|sandi|(?<![a-z])pin)\s*[:=]\s*\S{4,})",
         re.I,
     )
+    # Sekadar menyebut: cukup untuk melewati simpan otomatis.
+    _SECRET_MENTION_RE = re.compile(
+        r"(?<![A-Za-z])(?:api[_ -]?key|password|passwd|pwd|kata[_ -]?sandi|sandi|secret|"
+        r"(?:access|auth|refresh)[_ -]?token|bearer|otp|cvv)(?![A-Za-z])"
+        r"|(?<![A-Za-z])pin(?![A-Za-z])[^.\n]{0,30}\d{4,}",
+        re.I,
+    )
+    _RANDOM_STRING_RE = re.compile(
+        r"\b(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}\b"
+    )
+
     _QUESTION_START_RE = re.compile(
         r"^(?:apa|apakah|bagaimana|kenapa|mengapa|siapa|kapan|dimana|di\s+mana|"
         r"berapa|mana|bisakah|bolehkah|tolong|bisa\s+kah|"
@@ -1038,7 +1053,11 @@ class SmartMemory:
             return True
         if "```" in s or "`" in s or "http://" in s or "https://" in s or "Traceback (most recent" in s:
             return True
-        if cls._SECRET_RE.search(s):
+        if (
+            cls._SECRET_VALUE_RE.search(s)
+            or cls._SECRET_MENTION_RE.search(s)
+            or cls._RANDOM_STRING_RE.search(s)
+        ):
             return True
         if cls._TRANSIENT_RE.search(s):
             return True
@@ -1091,27 +1110,21 @@ class SmartMemory:
     def auto_save_memories(self, content: str, *, role="user", project_id=None, source_ref=None):
         """Detect durable user statements with strict filters and persist them directly."""
         saved = []
-        for sentence, category, target_id in self._match_durable_memories(
+        for sentence, category, _target in self._match_durable_memories(
             content, role=role, project_id=project_id
         ):
-            old_content = None
-            if target_id:
-                existing_rec = self.store.get(target_id)
-                if existing_rec and existing_rec["kind"] == "memory":
-                    old_content = existing_rec["payload"].get("content")
             mid, action = self.save_memory(
                 sentence,
                 category=category,
                 project_id=project_id,
                 source_ref=source_ref,
-                target_memory_id=target_id,
             )
             saved.append({
                 "memory_id": mid,
                 "action": action,
                 "category": category,
                 "content": sentence,
-                "old_content": old_content,
+                "old_content": None,
             })
         return saved
 
@@ -1119,6 +1132,8 @@ class SmartMemory:
     def save_memory(self, content: str, *, category="general", project_id=None, source_ref=None, target_memory_id=None):
         """Persist or update a long-term memory directly without pending approval."""
         content = _text(content, "memory", 10000)
+        if self._SECRET_VALUE_RE.search(content):
+            raise ValidationError("Content appears to contain a credential; it was not stored")
         category = _text(category, "category", 100)
         if source_ref is not None:
             source_ref = _text(source_ref, "source reference", 500)
@@ -1360,6 +1375,8 @@ class SmartMemory:
         r=self.store.get(memory_id)
         if not r or r["kind"]!="memory": raise NotFoundError("Memory not found")
         content=_text(new_content,"memory",10000); p=r["payload"]
+        if self._SECRET_VALUE_RE.search(content):
+            raise ValidationError("Content appears to contain a credential; it was not stored")
         history = p.setdefault("history", [])
         if not isinstance(history, list):
             raise ValidationError("Stored memory history is invalid")
