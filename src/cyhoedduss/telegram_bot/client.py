@@ -1,3 +1,4 @@
+import asyncio
 """Minimal secure Telegram Bot API client using httpx."""
 
 import re
@@ -206,6 +207,8 @@ class TelegramBotClient:
         self._token = token.strip()
         self._transport = transport
         self._request_timeout = request_timeout
+        self._cached_client = None
+        self._cached_loop = None
 
     def _endpoint(self, method):
         return f"{self.BASE_URL}/bot{self._token}/{method}"
@@ -215,6 +218,7 @@ class TelegramBotClient:
             "timeout": timeout,
             "follow_redirects": False,
             "trust_env": False,
+            "limits": httpx.Limits(max_keepalive_connections=4, keepalive_expiry=60.0),
         }
         if self._transport is not None:
             kwargs["transport"] = self._transport
@@ -222,17 +226,36 @@ class TelegramBotClient:
             kwargs["verify"] = create_secure_ssl_context()
         return httpx.AsyncClient(**kwargs)
 
+    def _get_loop_client(self):
+        loop = asyncio.get_running_loop()
+        if self._cached_client is not None and not self._cached_client.is_closed and self._cached_loop is loop:
+            return self._cached_client
+        client = self._build_client(self._request_timeout)
+        self._cached_client = client
+        self._cached_loop = loop
+        return client
+
+    async def aclose(self):
+        if self._cached_client is not None and not self._cached_client.is_closed:
+            try:
+                await self._cached_client.aclose()
+            except Exception:
+                pass
+        self._cached_client = None
+        self._cached_loop = None
+
     async def _call(self, method, *, payload=None, timeout=None):
         effective_timeout = timeout or self._request_timeout
         try:
-            async with self._build_client(effective_timeout) as client:
-                if payload is None:
-                    response = await client.get(self._endpoint(method))
-                else:
-                    response = await client.post(
-                        self._endpoint(method),
-                        json=payload,
-                    )
+            client = self._get_loop_client()
+            if payload is None:
+                response = await client.get(self._endpoint(method), timeout=effective_timeout)
+            else:
+                response = await client.post(
+                    self._endpoint(method),
+                    json=payload,
+                    timeout=effective_timeout,
+                )
         except httpx.TimeoutException as exc:
             raise TelegramBotError(
                 f"Permintaan Telegram API ({method}) melewati batas waktu."

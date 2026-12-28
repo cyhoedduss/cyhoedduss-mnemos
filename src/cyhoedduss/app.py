@@ -3434,7 +3434,8 @@ class NexusApplication:
             text = message.get("text")
             if not isinstance(text, str) or not text.strip():
                 return
-            cleaned = text.strip()
+            import re as _tg_re
+            cleaned = _tg_re.sub(r"^(/[a-zA-Z0-9_-]+)@[a-zA-Z0-9_]+(?=\s|$)", r"\1", text.strip())
 
         if ui is not None and callable(getattr(ui, "set_confirm_handler", None)):
             ui.set_confirm_handler(
@@ -4208,6 +4209,8 @@ class NexusApplication:
             "/proot export",
             "/proot clean",
             "/proot rebaseline",
+            "/undo",
+            "/undo status",
             "/python",
             "/python on",
             "/python off",
@@ -4508,6 +4511,8 @@ class NexusApplication:
             ("/proot export JOB FILE", "Ekspor file job ke storage (nama opsional)"),
             ("/proot clean TARGET", "Hapus job_id, --all, atau --inbox"),
             ("/proot rebaseline", "Perbarui sidik ctime rootfs Debian"),
+            ("/undo", "Batalkan aksi storage terakhir"),
+            ("/undo status", "Cek perubahan terakhir yg bisa dibatalkan"),
             ("/python on", "Aktifkan eksekusi Python di proot"),
             ("/python off", "Matikan eksekusi Python"),
             ("/python status", "Lihat status eksekusi Python"),
