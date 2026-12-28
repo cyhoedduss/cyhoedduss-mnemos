@@ -93,7 +93,7 @@ class SetupFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             app, output = _make_app(
                 tmp_dir,
-                inputs=["1", "4", "2", "1"],
+                inputs=["1", "1", "1", "1", "", "/exit"],
                 secrets=["test-passphrase-1234", "test-passphrase-1234"],
             )
             self.assertFalse(app.config.get("setup_completed"))
@@ -101,8 +101,11 @@ class SetupFlowTests(unittest.TestCase):
             self.assertTrue(app.vault.path.exists())
             self.assertTrue(app.config.get("setup_completed"))
             self.assertEqual(app.config.get("safety_mode"), "safe")
+            self.assertEqual(app.config.get("conversation_ui"), "curses")
             self.assertFalse(app.config.get("storage_agent_access"))
-            self.assertIn("Setup awal CYHOEDDUSS-MNEMOS", "\n".join(output))
+            rendered = "\n".join(output)
+            self.assertIn("Selamat datang di setup awal CYHOEDDUSS-MNEMOS!", rendered)
+            self.assertIn("Percakapan dimulai.", rendered)
 
     def test_run_cli_subsequent_run_skips_menu_and_resumes_latest_session(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

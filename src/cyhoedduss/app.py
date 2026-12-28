@@ -9742,6 +9742,9 @@ class NexusApplication:
                     save_api_key_fn=_wizard_save_key,
                     has_api_key_fn=_wizard_has_key,
                     test_connection_fn=_wizard_test_conn,
+                    header_fn=self.render_header,
+                    clear_fn=lambda: self.output("\033[2J\033[H") if self.color else None,
+                    version=self._app_version_label(),
                 )
                 if not result.completed:
                     return
@@ -9749,12 +9752,14 @@ class NexusApplication:
                     "setup_completed": True,
                     "storage_agent_access": bool(result.storage_agent_access),
                     "safety_mode": result.safety_mode,
+                    "conversation_ui": result.conversation_ui,
                 }
-                if result.provider_id and result.provider_id in self.engine.list_providers():
-                    self.selected_provider = result.provider_id
-                    updates["default_provider"] = result.provider_id
                 self.config.update(**updates)
-                return
+                if result.provider_id and result.provider_id in self.engine.list_providers():
+                    self._select_provider(result.provider_id)
+                    verified = self._verified_models_for(self.selected_provider)
+                    if verified and (self.selected_model is None or self.selected_model not in verified):
+                        self._select_model(verified[0])
 
             while self.running:
                 try:
@@ -9870,14 +9875,31 @@ def main(argv=None):
             if not app._ensure_vault_gate():
                 return
             from .onboarding import run_onboarding_wizard
-            run_onboarding_wizard(
+            result = run_onboarding_wizard(
                 input_fn=app.input_fn,
                 secret_fn=app.secret_fn,
                 output=app.output,
                 save_api_key_fn=lambda pid, key: app.vault.set(pid, key) if app.vault.is_unlocked and key else None,
                 has_api_key_fn=lambda pid: bool(app.vault.is_unlocked and app.vault.get(pid)),
                 test_connection_fn=lambda pid: (True, "adapter siap") if pid in app.engine.list_providers() else (False, "provider belum terdaftar"),
+                header_fn=app.render_header,
+                clear_fn=lambda: app.output("\033[2J\033[H") if app.color else None,
+                version=app._app_version_label(),
             )
+            if result.completed:
+                updates = {
+                    "setup_completed": True,
+                    "storage_agent_access": bool(result.storage_agent_access),
+                    "safety_mode": result.safety_mode,
+                    "conversation_ui": result.conversation_ui,
+                }
+                app.config.update(**updates)
+                if result.provider_id and result.provider_id in app.engine.list_providers():
+                    app._select_provider(result.provider_id)
+                    verified = app._verified_models_for(app.selected_provider)
+                    if verified and (app.selected_model is None or app.selected_model not in verified):
+                        app._select_model(verified[0])
+                app.run_cli(setup=False, new_session=False)
             return
         if lowered in ("-h", "--help"):
             import os as _help_os
