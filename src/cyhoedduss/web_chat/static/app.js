@@ -1428,8 +1428,9 @@
         if (providerLabel && typeof state.provider_label === "string") {
             providerLabel.textContent = state.provider_label;
         }
-        if (settingSafetyBalanced && state.settings) {
-            settingSafetyBalanced.checked = state.settings.safety_mode === "balanced";
+        const _smEl = document.getElementById("setting-safety-mode");
+        if (_smEl && state.settings) {
+            _smEl.value = state.settings.safety_mode === "balanced" ? "balanced" : "safe";
         }
 
         if (sessionList) {
@@ -2132,7 +2133,8 @@
     const manageMemoryBtn = document.getElementById("manage-memory");
     const manageStorageBtn = document.getElementById("manage-storage");
     const manageIzinBtn = document.getElementById("manage-izin");
-    const settingSafetyBalanced = document.getElementById("setting-safety-balanced");
+    const settingSafetyMode = document.getElementById("setting-safety-mode");
+    const undoButton = document.getElementById("undo-button");
     const manageModal = document.getElementById("manage-modal");
     const manageBackdrop = document.getElementById("manage-backdrop");
     const manageClose = document.getElementById("manage-close");
@@ -2838,7 +2840,7 @@
     if (manageAgentBtn) manageAgentBtn.addEventListener("click", renderSkillsPanel);
     if (manageMemoryBtn) manageMemoryBtn.addEventListener("click", () => renderMemoryPanel(""));
     async function renderIzinPanel() {
-        openManageModal("Mode Keamanan & Izin");
+        if (!openManageModalShell("Mode Keamanan & Izin")) return;
         setManageNotice("Memuat informasi izin...");
         if (manageBody) manageBody.replaceChildren();
         const data = await runModalAction({ action: "get_permissions" });
@@ -2853,7 +2855,9 @@
         const taintText = (data.taint_flags && data.taint_flags.length)
             ? data.taint_flags.join(", ")
             : "bersih";
-        summary.textContent = `Mode aktif: ${data.safety_mode_label || "Aman"} · Taint: ${taintText} · Python & aksi RISKY tetap wajib konfirmasi.`;
+        const grantCount = Object.keys(data.grants || {}).length;
+        const safeLabel = data.safety_mode === "balanced" ? "2. Seimbang" : "1. Aman";
+        summary.textContent = `Mode aktif: ${safeLabel} · Izin tersimpan: ${grantCount} provider · Taint: ${taintText} · Python & aksi RISKY tetap wajib konfirmasi.`;
         manageBody.appendChild(summary);
 
         const grants = data.grants || {};
@@ -2898,12 +2902,50 @@
         }
     }
 
-    if (settingSafetyBalanced) {
-        settingSafetyBalanced.addEventListener("change", async () => {
-            const mode = settingSafetyBalanced.checked ? "balanced" : "safe";
+    if (settingSafetyMode) {
+        settingSafetyMode.addEventListener("change", async () => {
+            const prev = settingSafetyMode.value === "balanced" ? "safe" : "balanced";
+            const mode = settingSafetyMode.value === "balanced" ? "balanced" : "safe";
             const res = await runModalAction({ action: "set_safety_mode", mode });
             if (!res || !res.ok) {
-                settingSafetyBalanced.checked = !settingSafetyBalanced.checked;
+                settingSafetyMode.value = prev;
+            }
+        });
+    }
+    if (undoButton) {
+        undoButton.addEventListener("click", async () => {
+            if (undoButton.disabled) return;
+            undoButton.disabled = true;
+            setStatus("Menjalankan undo...");
+            try {
+                const res = await fetch(endpoint("/api/undo"), {
+                    method: "POST",
+                    credentials: "same-origin",
+                    cache: "no-store",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({})
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && (data.undone || data.ok)) {
+                    const detail = data.message || data.label || data.path || "Aksi file terakhir dibatalkan.";
+                    appendStatusBanner(`↩ Undo berhasil: ${detail}`, false);
+                    setStatus("Undo berhasil");
+                } else if (data.status === "empty") {
+                    appendStatusBanner("↩ Tidak ada aksi file yang bisa di-undo.", false);
+                    setStatus("Tidak ada aksi untuk undo");
+                } else if (data.status === "stale") {
+                    appendStatusBanner("↩ Undo dibatalkan: riwayat sudah berubah.", true);
+                    setStatus("Undo kadaluarsa");
+                } else {
+                    const err = data.error || data.message || "Gagal menjalankan undo.";
+                    appendStatusBanner(`↩ Undo gagal: ${err}`, true);
+                    setStatus("Undo gagal");
+                }
+            } catch (_err) {
+                appendStatusBanner("↩ Undo gagal: tidak dapat terhubung ke server.", true);
+                setStatus("Koneksi terputus");
+            } finally {
+                undoButton.disabled = false;
             }
         });
     }

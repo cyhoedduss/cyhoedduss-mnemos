@@ -1689,7 +1689,7 @@ class NexusApplication:
                     "telegram_allowed_user_id"
                 ):
                     self.output(
-                        "Catatan: Atur Token & User ID Telegram di menu 7 -> 5 "
+                        "Catatan: Atur Token & User ID Telegram di menu 3 -> 5 "
                         "sebelum memulai percakapan."
                     )
                 else:
@@ -3434,7 +3434,8 @@ class NexusApplication:
             text = message.get("text")
             if not isinstance(text, str) or not text.strip():
                 return
-            cleaned = text.strip()
+            import re as _tg_re
+            cleaned = _tg_re.sub(r"^(/[a-zA-Z0-9_-]+)@[a-zA-Z0-9_]+(?=\s|$)", r"\1", text.strip())
 
         if ui is not None and callable(getattr(ui, "set_confirm_handler", None)):
             ui.set_confirm_handler(
@@ -4078,11 +4079,11 @@ class NexusApplication:
             token = self.vault.get("telegram_bot")
             if not token:
                 raise ValidationError(
-                    "Token Bot Telegram belum diatur. Buka menu 7 -> 5 untuk konfigurasi."
+                    "Token Bot Telegram belum diatur. Buka menu 3 -> 5 untuk konfigurasi."
                 )
             if not allowed_user_id:
                 raise ValidationError(
-                    "User ID Telegram belum diatur. Buka menu 7 -> 5 untuk konfigurasi."
+                    "User ID Telegram belum diatur. Buka menu 3 -> 5 untuk konfigurasi."
                 )
             client = TelegramBotClient(token)
         elif not allowed_user_id:
@@ -4208,6 +4209,8 @@ class NexusApplication:
             "/proot export",
             "/proot clean",
             "/proot rebaseline",
+            "/undo",
+            "/undo status",
             "/python",
             "/python on",
             "/python off",
@@ -4508,6 +4511,8 @@ class NexusApplication:
             ("/proot export JOB FILE", "Ekspor file job ke storage (nama opsional)"),
             ("/proot clean TARGET", "Hapus job_id, --all, atau --inbox"),
             ("/proot rebaseline", "Perbarui sidik ctime rootfs Debian"),
+            ("/undo", "Batalkan aksi storage terakhir"),
+            ("/undo status", "Cek perubahan terakhir yg bisa dibatalkan"),
             ("/python on", "Aktifkan eksekusi Python di proot"),
             ("/python off", "Matikan eksekusi Python"),
             ("/python status", "Lihat status eksekusi Python"),
@@ -5991,9 +5996,17 @@ class NexusApplication:
                 return policy.apply_choice(
                     spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
                 )
-            self.output(f"⚠ Konfirmasi tool '{spec.name}': {args_preview}")
+            import os as _cf_os, shutil as _cf_sh, textwrap as _cf_tw
+            _w = max(28, _cf_sh.get_terminal_size((60, 20)).columns - 2)
+            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;255;85;85m"
+            _rst = "" if _cf_os.environ.get("NO_COLOR") else "\033[0m"
+            self.output(f"\n{_red}⚠ Konfirmasi tool '{spec.name}':{_rst}")
             if decision.reason:
-                self.output(f"Alasan: {decision.reason}")
+                for _ln in _cf_tw.wrap(f"Alasan: {decision.reason}", width=_w, break_long_words=False, break_on_hyphens=False) or [f"Alasan: {decision.reason}"]:
+                    self.output(f"{_red}{_ln}{_rst}")
+            if args_preview:
+                for _ln in _cf_tw.wrap(args_preview, width=max(24, _w - 2), break_long_words=False, break_on_hyphens=False) or [args_preview]:
+                    self.output(f"  {_ln}")
             answer = self.input_fn(format_permission_prompt(decision.choices))
             picked = parse_permission_choice(answer, decision.choices)
             return policy.apply_choice(
@@ -9340,7 +9353,7 @@ class NexusApplication:
                 self._close_smart_memory()
             finally:
                 self.vault.close()
-            self.output("CYHOEDDUSS NEXUS ditutup.")
+            self.output("CYHOEDDUSS-MNEMOS ditutup.")
 
 
     def _play_diamond_loader(self, label, *, duration=1.0, interval=0.016):
@@ -9518,13 +9531,13 @@ class NexusApplication:
 
                 def _wizard_has_key(pid):
                     try:
-                        return bool(self.vault.is_unlocked and self.vault.get_api_key(pid))
+                        return bool(self.vault.is_unlocked and self.vault.get(pid))
                     except Exception:
                         return False
 
                 def _wizard_save_key(pid, api_key):
                     if self.vault.is_unlocked and api_key:
-                        self.vault.set_api_key(pid, api_key)
+                        self.vault.set(pid, api_key)
 
                 def _wizard_test_conn(pid):
                     if pid in self.engine.list_providers():
@@ -9661,23 +9674,54 @@ def main(argv=None):
         if lowered == "--new":
             NexusApplication().run_cli(setup=False, new_session=True)
             return
+        if lowered in ("--wizard", "wizard"):
+            app = NexusApplication()
+            if not app._ensure_vault_gate():
+                return
+            from .onboarding import run_onboarding_wizard
+            run_onboarding_wizard(
+                input_fn=app.input_fn,
+                secret_fn=app.secret_fn,
+                output=app.output,
+                save_api_key_fn=lambda pid, key: app.vault.set(pid, key) if app.vault.is_unlocked and key else None,
+                has_api_key_fn=lambda pid: bool(app.vault.is_unlocked and app.vault.get(pid)),
+                test_connection_fn=lambda pid: (True, "adapter siap") if pid in app.engine.list_providers() else (False, "provider belum terdaftar"),
+            )
+            return
         if lowered in ("-h", "--help"):
-            print("Penggunaan: cyhoedduss [setup | --new | --run-due-jobs | --install-scheduler [MENIT] | --uninstall-scheduler | --help]")
-            print("  cyhoedduss                       Langsung masuk chat (lanjutkan sesi terakhir)")
-            print("  cyhoedduss setup                 Buka antarmuka pengaturan lengkap")
-            print("  cyhoedduss --new                 Langsung masuk chat dengan sesi baru")
-            print("  cyhoedduss --run-due-jobs        Jalankan jadwal jatuh tempo sekali")
-            print("  cyhoedduss --install-scheduler   Pasang ke termux-job-scheduler (min 15 menit)")
-            print("  cyhoedduss --uninstall-scheduler Cabut dari termux-job-scheduler")
-            print("")
-            print("Variabel lingkungan (opsional):")
-            print("  CYHOEDDUSS_ALLOW_PY=1            Aktifkan eksekusi Python (normalnya lewat /python on)")
-            print("  CYHOEDDUSS_PY_BACKEND=proot      Backend: proot (aman) | native (opt-in, tanpa isolasi)")
+            import os as _help_os
+            use_color = not bool(_help_os.environ.get("NO_COLOR"))
+            g_b = "\033[1;38;2;255;215;0m" if use_color else ""
+            g = "\033[38;2;255;215;0m" if use_color else ""
+            r = RESET if use_color else ""
+            print(f"{g_b}CYHOEDDUSS-MNEMOS — Panduan Perintah{r}")
+            print(f"\n{g_b}Penggunaan:{r}")
+            print(f"  {g}cyhoedduss{r} [perintah]")
+            print(f"\n{g_b}Perintah:{r}")
+            for cmd_txt, desc_txt in (
+                ("cyhoedduss", "Masuk chat (lanjutkan sesi terakhir)"),
+                ("cyhoedduss setup", "Buka menu pengaturan lengkap"),
+                ("cyhoedduss --wizard", "Jalankan setup awal (3 langkah)"),
+                ("cyhoedduss --new", "Masuk chat dengan sesi baru"),
+                ("cyhoedduss --run-due-jobs", "Jalankan jadwal jatuh tempo sekali"),
+                ("cyhoedduss --install-scheduler [MENIT]", "Pasang termux-job-scheduler (min 15m)"),
+                ("cyhoedduss --uninstall-scheduler", "Cabut termux-job-scheduler"),
+                ("cyhoedduss --help", "Tampilkan bantuan ini"),
+            ):
+                print(f"  {g}{cmd_txt}{r}")
+                print(f"    {desc_txt}")
+            print(f"\n{g_b}Variabel Lingkungan (opsional):{r}")
+            for env_txt, desc_txt in (
+                ("CYHOEDDUSS_ALLOW_PY=1", "Aktifkan Python (normal: /python on)"),
+                ("CYHOEDDUSS_PY_BACKEND=proot", "Backend: proot (aman) | native (opt-in)"),
+            ):
+                print(f"  {g}{env_txt}{r}")
+                print(f"    {desc_txt}")
             return
 
     unknown = " ".join(args)
     print(f"Perintah tidak dikenal: {unknown}", file=sys.stderr)
-    print("Penggunaan: cyhoedduss [setup | --new | --help]", file=sys.stderr)
+    print("Penggunaan: cyhoedduss [setup | --wizard | --new | --help]", file=sys.stderr)
     raise SystemExit(2)
 
 

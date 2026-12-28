@@ -30,6 +30,11 @@ _READONLY_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (re.compile(r"^(?:status\s+(?:akses\s+)?storage|izin\s+storage|storage\s+access\s+status)$", re.I), "/storage access status", "Cek izin storage"),
     (re.compile(r"^(?:daftar\s+jadwal|lihat\s+jadwal|cek\s+jadwal|jadwal\s+saya|list\s+jadwal)$", re.I), "/schedule list", "Lihat daftar jadwal"),
     (re.compile(r"^(?:status\s+undo|cek\s+undo|info\s+undo)$", re.I), "/undo status", "Cek perubahan terakhir"),
+    (re.compile(r"^(?:bantuan|help|daftar\s+perintah|lihat\s+perintah)$", re.I), "/help", "Lihat daftar perintah"),
+    (re.compile(r"^(?:status\s+agent|cek\s+agent|agent\s+status)$", re.I), "/agent status", "Cek status Agent"),
+    (re.compile(r"^(?:daftar\s+proot|list\s+proot|lihat\s+proot|job\s+proot)$", re.I), "/proot list", "Lihat workspace proot"),
+    (re.compile(r"^(?:daftar\s+model|lihat\s+model|list\s+model)$", re.I), "/models", "Lihat daftar model"),
+    (re.compile(r"^(?:daftar\s+skill|lihat\s+skill|list\s+skill)$", re.I), "/skills", "Lihat daftar skill"),
 )
 
 _CONFIRM_RULES: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
@@ -40,6 +45,10 @@ _CONFIRM_RULES: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
     (re.compile(r"^(?:aktifkan|pakai|ganti(?:\s+ke)?|pindah(?:\s+ke)?|mode)\s+(?:mode\s+)?seimbang$|^safety\s+balanced$", re.I), "/safety seimbang", "Pindah ke Mode Seimbang", "Aksi REVERSIBLE otomatis dengan jaring pengaman /undo."),
     (re.compile(r"^(?:aktifkan|pakai|ganti(?:\s+ke)?|pindah(?:\s+ke)?|mode)\s+(?:mode\s+)?aman$|^safety\s+safe$", re.I), "/safety aman", "Pindah ke Mode Aman", "Aksi REVERSIBLE tetap meminta konfirmasi sekali."),
     (re.compile(r"^(?:batalkan\s+perubahan(?:\s+terakhir)?|undo(?:\s+terakhir)?)$", re.I), "/undo", "Batalkan perubahan terakhir", "Mengembalikan aksi storage REVERSIBLE terakhir."),
+    (re.compile(r"^(?:aktifkan|nyalakan|enable|turn\s+on)\s+agent$|^agent\s+(?:on|aktif)$", re.I), "/agent on", "Aktifkan mode Agent", "Agent dapat memakai tool sesuai kebijakan izin."),
+    (re.compile(r"^(?:matikan|nonaktifkan|disable|turn\s+off)\s+agent$|^agent\s+(?:off|mati)$", re.I), "/agent off", "Matikan mode Agent", "Percakapan kembali ke mode chat biasa."),
+    (re.compile(r"^(?:perbarui\s+sidik(?:\s+rootfs)?|proot\s+rebaseline)$", re.I), "/proot rebaseline", "Perbarui sidik rootfs", "Menyimpan baseline ctime rootfs Debian terbaru."),
+    (re.compile(r"^(?:sesi\s+baru|chat\s+baru|mulai\s+(?:sesi\s+)?baru|new\s+session)$", re.I), "/new", "Mulai sesi baru", "Konteks percakapan dan taint sesi akan di-reset."),
 )
 
 _REVOKE_RE = re.compile(r"^(?:cabut|hapus)\s+izin\s+([a-z0-9_-]+)(?:\s+([a-z0-9_-]+))?$", re.IGNORECASE)

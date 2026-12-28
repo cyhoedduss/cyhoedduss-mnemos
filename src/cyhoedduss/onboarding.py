@@ -1,10 +1,15 @@
-"""3-step beginner-friendly onboarding wizard for CYHOEDDUSS-MNEMOS (v3.5.0)."""
+"""3-step beginner-friendly onboarding wizard for CYHOEDDUSS-MNEMOS (v3.7.2)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import Any, Callable
 
+
+GOLD_BRIGHT = "\033[38;2;255;215;0m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
 
 WIZARD_PROVIDERS: tuple[tuple[str, str, bool], ...] = (
     ("gemini", "Gemini (Google AI)", True),
@@ -12,6 +17,13 @@ WIZARD_PROVIDERS: tuple[tuple[str, str, bool], ...] = (
     ("openrouter", "OpenRouter (banyak model)", True),
     ("powerbrain", "PowerBrain (tanpa API key)", False),
 )
+
+
+def _gold(text: str, *, bold: bool = False) -> str:
+    if os.environ.get("NO_COLOR"):
+        return text
+    prefix = f"{BOLD}{GOLD_BRIGHT}" if bold else GOLD_BRIGHT
+    return f"{prefix}{text}{RESET}"
 
 
 @dataclass(frozen=True)
@@ -55,13 +67,13 @@ def run_onboarding_wizard(
     has_api_key_fn: Callable[[str], bool] | None = None,
     test_connection_fn: Callable[[str], tuple[bool, str]] | None = None,
 ) -> OnboardingResult:
-    output("Setup awal CYHOEDDUSS-MNEMOS (3 langkah singkat):")
+    output(_gold("Setup awal CYHOEDDUSS-MNEMOS (3 langkah singkat):", bold=True))
 
     try:
-        output("\n[1/3] Pilih provider AI utama:")
+        output("\n" + _gold("[1/3] Pilih provider AI utama:", bold=True))
         for idx, (_pid, label, _need_key) in enumerate(WIZARD_PROVIDERS, 1):
-            output(f"  [{idx}] {label}")
-        raw_prov = input_fn("Pilih [1-4, default 4] > ")
+            output(f"  {_gold(f'[{idx}]')} {label}")
+        raw_prov = input_fn(f"Pilih {_gold('[1-4, default 4]')} > ")
         provider_id, needs_key = _parse_provider_choice(raw_prov)
 
         connection_ok: bool | None = None
@@ -90,20 +102,20 @@ def run_onboarding_wizard(
                 connection_ok = False
                 output(f"Tes koneksi '{provider_id}' dilewati ({exc}).")
 
-        output("\n[2/3] Izinkan asisten membaca & membantu merapikan file di folder storage kamu?")
-        raw_storage = input_fn("[1] Ya  [2] Nanti saja (default) > ")
+        output("\n" + _gold("[2/3] Izinkan asisten membaca & membantu merapikan file di folder storage kamu?", bold=True))
+        raw_storage = input_fn(f"{_gold('[1]')} Ya  {_gold('[2]')} Nanti saja (default) > ")
         storage_access = _parse_yes_no_default_no(raw_storage)
 
-        output("\n[3/3] Pilih mode keamanan:")
-        output("  [1] Aman (disarankan) — selalu tanya sebelum ubah file atau buka data pribadi.")
-        output("  [2] Seimbang — baca & cari file otomatis; data pribadi & aksi berisiko tetap tanya.")
-        raw_mode = input_fn("[1] Aman  [2] Seimbang (default 1) > ")
+        output("\n" + _gold("[3/3] Pilih mode keamanan:", bold=True))
+        output(f"  {_gold('[1]')} Aman (disarankan) — selalu tanya sebelum ubah file atau buka data pribadi.")
+        output(f"  {_gold('[2]')} Seimbang — baca & cari file otomatis; data pribadi & aksi berisiko tetap tanya.")
+        raw_mode = input_fn(f"{_gold('[1]')} Aman  {_gold('[2]')} Seimbang (default 1) > ")
         safety_mode = _parse_safety_mode(raw_mode)
 
         mode_label = "Aman" if safety_mode == "safe" else "Seimbang"
         storage_label = "Aktif" if storage_access else "Mati"
         output(
-            f"\nSelesai! Provider: {provider_id} · Storage: {storage_label} · "
+            f"\n{_gold('Selesai!', bold=True)} Provider: {provider_id} · Storage: {storage_label} · "
             f"Mode: {mode_label} · Eksekusi Python: Mati (bawaan)."
         )
         return OnboardingResult(

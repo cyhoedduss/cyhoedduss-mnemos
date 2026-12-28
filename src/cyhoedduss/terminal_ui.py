@@ -688,15 +688,22 @@ class CursesConversationUI:
         subsequent = ""
         if m and len(m.group(1)) < safe_width - 8:
             subsequent = " " * len(m.group(1))
-        return textwrap.wrap(
+        raw_lines = textwrap.wrap(
             line,
             width=safe_width,
             subsequent_indent=subsequent,
             replace_whitespace=True,
             drop_whitespace=True,
-            break_long_words=True,
+            break_long_words=False,
             break_on_hyphens=False,
         ) or [""]
+        out: list[str] = []
+        for row in raw_lines:
+            if len(row) <= safe_width:
+                out.append(row)
+            else:
+                out.extend(row[i : i + safe_width] for i in range(0, len(row), safe_width))
+        return out or [""]
 
     def _wrapped_lines_and_colors(self, width):
         lines_out = []
@@ -1610,11 +1617,17 @@ class CursesConversationUI:
         )
 
         def _ask():
-            print(f"\n⚠ Konfirmasi tool '{tool_name}':", flush=True)
+            import os as _cf_os, shutil as _cf_sh, textwrap as _cf_tw
+            _w = max(28, _cf_sh.get_terminal_size((60, 20)).columns - 2)
+            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;255;85;85m"
+            _rst = "" if _cf_os.environ.get("NO_COLOR") else "\033[0m"
+            print(f"\n{_red}⚠ Konfirmasi tool '{tool_name}':{_rst}", flush=True)
             if reason:
-                print(f"Alasan: {reason}", flush=True)
+                for _ln in _cf_tw.wrap(f"Alasan: {reason}", width=_w, break_long_words=False, break_on_hyphens=False) or [f"Alasan: {reason}"]:
+                    print(f"{_red}{_ln}{_rst}", flush=True)
             if preview:
-                print(preview, flush=True)
+                for _ln in _cf_tw.wrap(preview, width=max(24, _w - 2), break_long_words=False, break_on_hyphens=False) or [preview]:
+                    print(f"  {_ln}", flush=True)
             try:
                 answer = input(format_permission_prompt(choices))
             except (EOFError, KeyboardInterrupt):

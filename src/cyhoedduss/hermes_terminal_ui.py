@@ -466,7 +466,7 @@ class HermesTerminalUI:
                 wrapped = textwrap.wrap(
                     stripped_v,
                     width=avail,
-                    break_long_words=True,
+                    break_long_words=False,
                     break_on_hyphens=False,
                 )
                 first = (
@@ -978,11 +978,17 @@ class HermesTerminalUI:
         )
 
         def _ask():
-            lines = [f"\n⚠ Konfirmasi tool '{tool_name}':"]
+            import os as _cf_os, shutil as _cf_sh, textwrap as _cf_tw
+            _w = max(28, _cf_sh.get_terminal_size((60, 20)).columns - 2)
+            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;255;85;85m"
+            _rst = "" if _cf_os.environ.get("NO_COLOR") else "\033[0m"
+            lines = [f"\n{_red}⚠ Konfirmasi tool '{tool_name}':{_rst}"]
             if reason:
-                lines.append(f"Alasan: {reason}")
+                for _ln in _cf_tw.wrap(f"Alasan: {reason}", width=_w, break_long_words=False, break_on_hyphens=False) or [f"Alasan: {reason}"]:
+                    lines.append(f"{_red}{_ln}{_rst}")
             if preview:
-                lines.append(preview)
+                for _ln in _cf_tw.wrap(preview, width=max(24, _w - 2), break_long_words=False, break_on_hyphens=False) or [preview]:
+                    lines.append(f"  {_ln}")
             header = "\n".join(lines) + "\n"
             out = getattr(sys, "__stdout__", None) or sys.stdout
             try:
