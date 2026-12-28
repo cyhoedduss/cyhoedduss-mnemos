@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.7.2] - 2026-12-28
+
+### Diperbaiki & Dipoles
+- **Wizard & Help CLI**: tambah flag `--wizard`, perbaiki rujukan menu `7 -> 5` ke `3 -> 5`, perbaiki method Vault (`get`/`set`), rapikan `cyhoedduss --help` mobile-first, dan selaraskan palet emas terang (`#FFD700`) serta orange header.
+- **Konfirmasi Tool (Plain/Terminal/Hermes UI)**: teks `⚠ Konfirmasi tool ...` dan seluruh baris `Alasan: ...` (termasuk lanjutan word-wrap) tampil merah terang bold, opsi `[1]`–`[4]` emas terang, dan word-wrap menjaga kata utuh.
+- **Telegram Bot & Quick Actions**: keep-alive `httpx.AsyncClient` untuk mengurangi delay, strip otomatis suffix `/cmd@botname` di grup, perluasan aksi cepat bahasa biasa 0-token, serta penambahan `/undo` di bantuan & autocomplete.
+- **Web Chat UI**: pemilih mode eksplisit `1. Aman` / `2. Seimbang`, perbaikan `renderState()` dan `openManageModalShell()` pada modal **Mode Keamanan & Izin**, serta tombol shortcut **`↩` Undo** dengan banner status hasil.
+- **Branding**: perbarui pesan keluar dari `CYHOEDDUSS NEXUS ditutup.` menjadi `CYHOEDDUSS-MNEMOS ditutup.`
+
 ## [3.7.1] - 2026-12-28
 
 ### Security & Hardening
