@@ -612,9 +612,16 @@ CHOICE_TOKEN_MAP: dict[str, PermissionChoice] = {
 
 
 def format_permission_prompt(choices: tuple[PermissionChoice, ...] | None = None) -> str:
+    import os as _pm_os
+    if _pm_os.environ.get("NO_COLOR"):
+        if choices and len(choices) == 4:
+            return "[1] Ya [2] Sesi [3] Selalu [4] Tidak > "
+        return "[1] Ya  [2] Tidak > "
+    g = "\033[1;38;2;255;215;0m"
+    r = "\033[0m"
     if choices and len(choices) == 4:
-        return "[1] Ya [2] Sesi [3] Selalu [4] Tidak > "
-    return "[1] Ya  [2] Tidak > "
+        return f"{g}[1]{r} Ya {g}[2]{r} Sesi {g}[3]{r} Selalu {g}[4]{r} Tidak > "
+    return f"{g}[1]{r} Ya  {g}[2]{r} Tidak > "
 
 
 def parse_permission_choice(

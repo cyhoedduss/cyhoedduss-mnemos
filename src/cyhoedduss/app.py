@@ -5996,15 +5996,17 @@ class NexusApplication:
                 return policy.apply_choice(
                     spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
                 )
-            import os as _cf_os
-            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;220;110;110m"
-            _red_s = "" if _cf_os.environ.get("NO_COLOR") else "\033[38;2;220;110;110m"
+            import os as _cf_os, shutil as _cf_sh, textwrap as _cf_tw
+            _w = max(28, _cf_sh.get_terminal_size((60, 20)).columns - 2)
+            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;255;85;85m"
             _rst = "" if _cf_os.environ.get("NO_COLOR") else "\033[0m"
             self.output(f"\n{_red}⚠ Konfirmasi tool '{spec.name}':{_rst}")
-            if args_preview:
-                self.output(f"  {args_preview}")
             if decision.reason:
-                self.output(f"{_red_s}Alasan: {decision.reason}{_rst}")
+                for _ln in _cf_tw.wrap(f"Alasan: {decision.reason}", width=_w, break_long_words=False, break_on_hyphens=False) or [f"Alasan: {decision.reason}"]:
+                    self.output(f"{_red}{_ln}{_rst}")
+            if args_preview:
+                for _ln in _cf_tw.wrap(args_preview, width=max(24, _w - 2), break_long_words=False, break_on_hyphens=False) or [args_preview]:
+                    self.output(f"  {_ln}")
             answer = self.input_fn(format_permission_prompt(decision.choices))
             picked = parse_permission_choice(answer, decision.choices)
             return policy.apply_choice(

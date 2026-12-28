@@ -1617,15 +1617,17 @@ class CursesConversationUI:
         )
 
         def _ask():
-            import os as _cf_os
-            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;220;110;110m"
-            _red_s = "" if _cf_os.environ.get("NO_COLOR") else "\033[38;2;220;110;110m"
+            import os as _cf_os, shutil as _cf_sh, textwrap as _cf_tw
+            _w = max(28, _cf_sh.get_terminal_size((60, 20)).columns - 2)
+            _red = "" if _cf_os.environ.get("NO_COLOR") else "\033[1;38;2;255;85;85m"
             _rst = "" if _cf_os.environ.get("NO_COLOR") else "\033[0m"
             print(f"\n{_red}⚠ Konfirmasi tool '{tool_name}':{_rst}", flush=True)
             if reason:
-                print(f"{_red_s}Alasan: {reason}{_rst}", flush=True)
+                for _ln in _cf_tw.wrap(f"Alasan: {reason}", width=_w, break_long_words=False, break_on_hyphens=False) or [f"Alasan: {reason}"]:
+                    print(f"{_red}{_ln}{_rst}", flush=True)
             if preview:
-                print(f"  {preview}", flush=True)
+                for _ln in _cf_tw.wrap(preview, width=max(24, _w - 2), break_long_words=False, break_on_hyphens=False) or [preview]:
+                    print(f"  {_ln}", flush=True)
             try:
                 answer = input(format_permission_prompt(choices))
             except (EOFError, KeyboardInterrupt):

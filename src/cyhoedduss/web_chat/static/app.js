@@ -1428,10 +1428,9 @@
         if (providerLabel && typeof state.provider_label === "string") {
             providerLabel.textContent = state.provider_label;
         }
-        if (settingSafetyBalanced && state.settings) {
-            if (typeof settingSafetyMode !== "undefined" && settingSafetyMode) {
-                settingSafetyMode.value = state.settings.safety_mode === "balanced" ? "balanced" : "safe";
-            }
+        const _smEl = document.getElementById("setting-safety-mode");
+        if (_smEl && state.settings) {
+            _smEl.value = state.settings.safety_mode === "balanced" ? "balanced" : "safe";
         }
 
         if (sessionList) {

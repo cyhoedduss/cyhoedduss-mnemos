@@ -19,8 +19,8 @@ from cyhoedduss.web_chat.conversation_ui import WebChatConversationUI
 def test_terminal_prompt_width_and_parser():
     p4 = format_permission_prompt(PRIVATE_DATA_CHOICES)
     p2 = format_permission_prompt(BINARY_CHOICES)
-    assert len(p4) <= 42
-    assert len(p2) <= 24
+    import re as _re; assert len(_re.sub(r"\x1b\[[0-9;]*m", "", p4)) <= 42
+    assert len(_re.sub(r"\x1b\[[0-9;]*m", "", p2)) <= 24
 
     assert parse_permission_choice("1", PRIVATE_DATA_CHOICES) == PermissionChoice.ALLOW_ONCE
     assert parse_permission_choice("2", PRIVATE_DATA_CHOICES) == PermissionChoice.ALLOW_SESSION
