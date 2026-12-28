@@ -342,6 +342,8 @@ class PlainTerminalConversationUI:
             return f"{DIM}{BRONZE}{plain}{RESET}"
         if plain.startswith("Percakapan dimulai."):
             return f"{MUTED}{plain}{RESET}"
+        if plain.lstrip().startswith(("⚠ Konfirmasi tool", "Alasan:")):
+            return f"\033[1;38;2;255;85;85m{plain}{RESET}"
         stripped = plain.lstrip()
         indent = plain[:len(plain) - len(stripped)]
         if (stripped.startswith("[") and stripped.endswith("]")) or (
@@ -447,12 +449,14 @@ class PlainTerminalConversationUI:
                 if idx == 0 and plain.startswith("❯ "):
                     print(self._centered_divider("✦ ◈ ✦", dim=True), flush=True)
                 wrapped = self._wrap_hanging_plain(plain, term_w)
+                is_alert = plain.lstrip().startswith(("⚠ Konfirmasi tool", "Alasan:"))
                 if len(wrapped) == 1:
                     print(self._style_line(part), flush=True)
                 else:
                     print(self._style_line(wrapped[0]), flush=True)
                     for cont in wrapped[1:]:
-                        print(f"{IVORY}{cont}{RESET}" if self.color else cont, flush=True)
+                        cont_color = "\033[1;38;2;255;85;85m" if is_alert else IVORY
+                        print(f"{cont_color}{cont}{RESET}" if self.color else cont, flush=True)
             self._stream_active = False
 
     def begin_stream(self, prefix=""):
