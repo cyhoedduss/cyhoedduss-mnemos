@@ -20,6 +20,7 @@ ToolHandler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
 from .permission_policy import OUTBOUND_TOOLS, outbound_reason
 
 _WEB_TAINT: contextvars.ContextVar[bool] = contextvars.ContextVar("web_taint", default=False)
+_TOOL_CALL_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -809,12 +810,7 @@ class AgentLoopRunner:
                 parsed_list = parse_tool_calls(last_response.content, max_calls=self.max_calls_per_step + 1)
                 if not parsed_list:
                     raw_txt = last_response.content or ""
-                    _stripped_tc = re.sub(
-                        r"^```(?:json)?\s*|\s*```$",
-                        "",
-                        raw_txt.strip(),
-                        flags=re.IGNORECASE,
-                    ).lstrip()
+                    _stripped_tc = _TOOL_CALL_FENCE_RE.sub("", raw_txt.strip()).lstrip()
                     has_broken_tc = _stripped_tc.lower().startswith("<tool_call") or (
                         _stripped_tc.startswith("{") and '"tool_call"' in _stripped_tc
                     )

@@ -1105,20 +1105,23 @@
             if (nlIdx !== -1) {
                 const lineText = target.slice(stream.shownLen, nlIdx);
                 stream.shownLen = nlIdx + 1;
-                if (lineText.trimStart().startsWith("```")) {
+                const isFence = lineText.trimStart().startsWith("```");
+                if (isFence) {
                     stream.inCodeFence = !stream.inCodeFence;
-                }
-                if (stream.inCodeFence) {
+                    if (stream.inCodeFence) {
+                        const pre = document.createElement("pre");
+                        pre.className = "code-block live-code cascade-line";
+                        stream.body.appendChild(pre);
+                    }
+                } else if (stream.inCodeFence) {
                     let pre = stream.body.lastElementChild;
                     if (!pre || !pre.classList.contains("live-code")) {
                         pre = document.createElement("pre");
                         pre.className = "code-block live-code cascade-line";
                         stream.body.appendChild(pre);
                     }
-                    if (!lineText.trimStart().startsWith("```")) {
-                        pre.textContent += (pre.textContent ? "\n" : "") + lineText;
-                    }
-                } else if (!lineText.trimStart().startsWith("```")) {
+                    pre.textContent += (pre.textContent ? "\n" : "") + lineText;
+                } else {
                     appendLiveMarkdownLine(stream.body, lineText);
                 }
                 stream.flushedLiveLines = true;
@@ -1430,16 +1433,31 @@
             opt.textContent = "(default provider)";
             modelSelect.appendChild(opt);
         } else {
+            const badges = (activeProv && activeProv.model_badges && typeof activeProv.model_badges === "object") ? activeProv.model_badges : {};
             models.forEach((m, idx) => {
                 const opt = document.createElement("option");
                 opt.value = m;
-                opt.textContent = m;
+                opt.textContent = formatModelOptionLabel(m, badges);
                 if (m === selectedModel || (!models.includes(selectedModel) && idx === 0)) {
                     opt.selected = true;
                 }
                 modelSelect.appendChild(opt);
             });
         }
+    }
+
+    function formatModelOptionLabel(modelId, badges) {
+        const badge = badges && badges[modelId];
+        if (!badge) return modelId;
+        const iconMap = {
+            "[terverifikasi]": "🟢",
+            "[utama]": "🟢",
+            "[baru]": "🟠",
+            "[chat saja]": "🟡",
+            "[gagal]": "🔴",
+        };
+        const icon = iconMap[badge] || "";
+        return icon ? `${icon} ${modelId} ${badge}` : `${modelId} ${badge}`;
     }
 
     function renderState(state) {
@@ -1636,10 +1654,11 @@
                 opt.textContent = "(default provider)";
                 modelSelect.appendChild(opt);
             } else {
+                const badges = (activeProv && activeProv.model_badges && typeof activeProv.model_badges === "object") ? activeProv.model_badges : {};
                 models.forEach(m => {
                     const opt = document.createElement("option");
                     opt.value = m;
-                    opt.textContent = m;
+                    opt.textContent = formatModelOptionLabel(m, badges);
                     if (m === state.model) opt.selected = true;
                     modelSelect.appendChild(opt);
                 });

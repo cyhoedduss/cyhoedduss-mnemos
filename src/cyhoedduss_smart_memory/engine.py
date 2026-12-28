@@ -70,9 +70,20 @@ def _expand_tokens(words):
     return expanded
 
 
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_CONTINUITY_USER_RULES = (
+    (re.compile(r"\b(i decided|we decided|our decision is|we have decided|saya memutuskan|kita memutuskan|kami sepakat|kita sepakat|keputusan kita adalah)\b", re.I), "DECISION", "DECIDED"),
+    (re.compile(r"\b(i assume|assuming|my assumption|saya berasumsi|asumsi saya|anggap bahwa|saya menganggap)\b", re.I), "ASSUMPTION", "OPEN"),
+    (re.compile(r"\b(i am|i use|i work|i prefer|i usually|saya menggunakan|saya bekerja|saya lebih suka|saya biasanya|saya memakai)\b", re.I), "FACT", "CONFIRMED"),
+)
+_CONTINUITY_ASSISTANT_RULES = (
+    (re.compile(r"\b(i suggest|my suggestion|we could|i recommend|saran saya|sebaiknya|kita bisa|saya menyarankan)\b", re.I), "SUGGESTION", "PROPOSED"),
+)
+
+
 def _extract_questions(text):
     found = []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+    for sentence in _SENTENCE_SPLIT_RE.split(text):
         sentence = sentence.strip()
         if sentence.endswith("?") and 8 <= len(sentence) <= 1000:
             if sentence.casefold() not in {x.casefold() for x in found}:
@@ -86,24 +97,15 @@ def _extract_continuity_ledger(role, text):
     if role not in {"user", "assistant"}:
         return []
 
-    if role == "user":
-        rules = [
-            (r"\b(i decided|we decided|our decision is|we have decided|saya memutuskan|kita memutuskan|kami sepakat|kita sepakat|keputusan kita adalah)\b", "DECISION", "DECIDED"),
-            (r"\b(i assume|assuming|my assumption|saya berasumsi|asumsi saya|anggap bahwa|saya menganggap)\b", "ASSUMPTION", "OPEN"),
-            (r"\b(i am|i use|i work|i prefer|i usually|saya menggunakan|saya bekerja|saya lebih suka|saya biasanya|saya memakai)\b", "FACT", "CONFIRMED"),
-        ]
-    else:
-        rules = [
-            (r"\b(i suggest|my suggestion|we could|i recommend|saran saya|sebaiknya|kita bisa|saya menyarankan)\b", "SUGGESTION", "PROPOSED"),
-        ]
+    rules = _CONTINUITY_USER_RULES if role == "user" else _CONTINUITY_ASSISTANT_RULES
 
     results = []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+    for sentence in _SENTENCE_SPLIT_RE.split(text):
         sentence = sentence.strip()
         if not sentence or sentence.endswith("?"):
             continue
         for pattern, kind, status in rules:
-            if re.search(pattern, sentence, re.I):
+            if pattern.search(sentence):
                 results.append({
                     "kind": kind,
                     "text": sentence[:1000],

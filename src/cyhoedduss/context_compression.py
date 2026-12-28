@@ -7,6 +7,13 @@ import re
 from typing import Any, Mapping, Sequence
 
 
+_WS_RE = re.compile(r"\s+")
+_URL_RE = re.compile(r"https?://[^\s\)\]>\"']+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_DIGIT_RE = re.compile(r"\d")
+_SIGNAL_RE = re.compile(r"(%|rp\s*\d|\$\d|usd|idr|202\d|versi|v\d+\.\d+)", re.I)
+
+
 def _summarize_turn_text(text: str, max_len: int = 180) -> str:
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
     if not cleaned:
@@ -130,19 +137,19 @@ def _summarize_research_result(text: str, max_len: int = 320) -> str:
     if not raw:
         return ""
     if len(raw) <= max_len:
-        return re.sub(r"\s+", " ", raw)
+        return _WS_RE.sub(" ", raw)
     urls = []
-    for u in re.findall(r"https?://[^\s\)\]>\"']+", raw):
+    for u in _URL_RE.findall(raw):
         u_clean = u.rstrip(".,;:")
         if u_clean not in urls:
             urls.append(u_clean)
         if len(urls) >= 3:
             break
-    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", raw) if len(p.strip()) >= 12]
+    parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(raw) if len(p.strip()) >= 12]
     scored = []
     for idx, part in enumerate(parts):
-        score = (2 if re.search(r"\d", part) else 0) + (2 if re.search(r"(%|rp\s*\d|\$\d|usd|idr|202\d|versi|v\d+\.\d+)", part, re.I) else 0) + (1 if idx == 0 else 0)
-        scored.append((score, idx, re.sub(r"\s+", " ", part)))
+        score = (2 if _DIGIT_RE.search(part) else 0) + (2 if _SIGNAL_RE.search(part) else 0) + (1 if idx == 0 else 0)
+        scored.append((score, idx, _WS_RE.sub(" ", part)))
     picked, used = [], 0
     budget = max(120, max_len - (sum(len(u) + 1 for u in urls) + 10 if urls else 0))
     for _score, idx, txt in sorted(scored, key=lambda x: (-x[0], x[1])):

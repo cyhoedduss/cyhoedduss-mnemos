@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.7.9] - 2026-12-29
+
+### Fixed
+- **Plain UI (`src/cyhoedduss/plain_terminal_ui.py`):** menghapus key duplikat `"[terverifikasi]"` di `_colorize_badges()`, memperbaiki perhitungan lebar *word-wrap* streaming agar marker `**` dan `` ` `` yang ikut tercetak tidak memicu pemotongan kata di tepi kanan layar Termux, serta menyeragamkan lebar bungkus ke `columns - 2`.
+- **Onboarding wizard (`src/cyhoedduss/onboarding.py`, `src/cyhoedduss/app.py`):** mencegah lanjut diam-diam ke langkah 2 bila penyimpanan API key ke Vault gagal/mengembalikan `False` atau melempar exception, dan menyatukan jalur `first_setup` serta `--wizard` ke helper `_run_onboarding_wizard()`.
+- **Web UI (`src/cyhoedduss/web_chat/static/app.js`, `src/cyhoedduss/web_chat/handlers.py`):** memperbaiki penggabungan dua blok kode berurutan saat *streaming*, menangani `ConnectionAbortedError`/`TimeoutError` pada `_reply()` dan `_read_body()`.
+
+### Changed
+- **Web UI pemilihan model (`src/cyhoedduss/app.py`, `src/cyhoedduss/web_chat/static/app.js`):** menampilkan daftar model lengkap via `_selectable_models_for()` (model *verified* + kandidat *discovery* + model aktif kustom) beserta penanda status sejajar di kiri nama model (`🟢 [terverifikasi]`/`[utama]`, `🟠 [baru]`, `🟡 [chat saja]`, `🔴 [gagal]`).
+
+### Optimized
+- **Smart Memory (`src/cyhoedduss_smart_memory/store.py`):** menghilangkan N+1 query di `list()` lewat `_decode_record_row()` (1 query SQL per pemanggilan) dan mem-prekompilasi `_SECRET_KEY_RE`.
+- **Prekompilasi regex:** di `agent_tools.py` (`@lru_cache` `_kw_pattern`), `cyhoedduss_smart_memory/engine.py`, `context_compression.py`, dan `agent_loop.py`.
+
 ## [3.7.8] - 2026-12-29
 
 ### Peningkatan UI & Pengalaman Pengguna

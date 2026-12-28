@@ -301,7 +301,14 @@ def run_onboarding_wizard(
                         notice = _amber("! API key kosong. Silakan pilih provider lain atau coba lagi.")
                         continue
                     if save_api_key_fn is not None:
-                        save_api_key_fn(provider_id, api_key)
+                        try:
+                            saved = save_api_key_fn(provider_id, api_key)
+                        except Exception as exc:
+                            notice = _amber(f"! Gagal menyimpan API key ke Vault: {exc}")
+                            continue
+                        if saved is False:
+                            notice = _amber("! API key gagal disimpan (Vault terkunci atau tidak siap).")
+                            continue
                         already_has_key = True
 
                 connection_ok = None

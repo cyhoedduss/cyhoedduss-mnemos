@@ -72,7 +72,7 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
 
                 if body and self.command != "HEAD":
                     self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
                 return
 
         def _reply_json(self, status, payload):
@@ -199,6 +199,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                     return None, "incomplete_body"
 
                 payload = json.loads(raw.decode("utf-8"))
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+                return None, "client_disconnected"
             except (UnicodeDecodeError, json.JSONDecodeError):
                 return None, "invalid_json"
 

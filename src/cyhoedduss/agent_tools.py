@@ -3,6 +3,7 @@
 from __future__ import annotations
 import os
 
+from functools import lru_cache
 import re
 
 from datetime import datetime
@@ -117,13 +118,18 @@ _FILE_EXT_RE = re.compile(
 )
 
 
+@lru_cache(maxsize=256)
+def _kw_pattern(word: str) -> re.Pattern[str]:
+    return re.compile(rf"\b{re.escape(word)}(?:nya|ku|mu|kan|lah)?\b")
+
+
 def _matches_any_kw(text: str, keywords: tuple[str, ...]) -> bool:
     for kw in keywords:
         word = kw.strip()
         if any(ch in word for ch in "/. "):
             if word in text:
                 return True
-        elif re.search(rf"\b{re.escape(word)}(?:nya|ku|mu|kan|lah)?\b", text):
+        elif _kw_pattern(word).search(text):
             return True
     return False
 

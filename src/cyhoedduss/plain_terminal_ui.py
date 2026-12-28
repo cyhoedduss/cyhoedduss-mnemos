@@ -381,7 +381,6 @@ class PlainTerminalConversationUI:
         if not self.color or not text:
             return text
         badge_colors = {
-            "[terverifikasi]": f"{BOLD}{SAGE}",
             "[utama]": f"{BOLD}{SAGE}",
             "[terverifikasi]": f"{BOLD}{SAGE}",
             "[baru]": f"{BOLD}{GOLD}",
@@ -494,6 +493,7 @@ class PlainTerminalConversationUI:
         self._stream_line_buf = ""
         self._stream_col = 0
         self._stream_word_buf = ""
+        self._stream_term_w = max(24, shutil.get_terminal_size(fallback=(64, 24)).columns - 2)
         self._in_bold = False
         self._in_code = False
         self._in_num_prefix = False
@@ -501,11 +501,20 @@ class PlainTerminalConversationUI:
         self._line_is_heading = False
         self._at_line_start = True
 
+    @staticmethod
+    def _visible_stream_len(word: str) -> int:
+        if "\033" not in word:
+            return len(word)
+        return len(re.sub(r"\033\[[0-9;]*m", "", word))
+
     def _wrap_stream_chunk_locked(self, text: str, *, flush: bool = False) -> str:
         """Buffer partial words so streamed lines wrap on word boundaries."""
         if not text and not flush:
             return ""
-        term_w = max(24, shutil.get_terminal_size(fallback=(64, 24)).columns - 2)
+        term_w = getattr(self, "_stream_term_w", None)
+        if term_w is None:
+            term_w = max(24, shutil.get_terminal_size(fallback=(64, 24)).columns - 2)
+            self._stream_term_w = term_w
         col = getattr(self, "_stream_col", 0)
         word = getattr(self, "_stream_word_buf", "")
         out = []
@@ -514,7 +523,7 @@ class PlainTerminalConversationUI:
             nonlocal col, word
             if not word:
                 return
-            wlen = len(word)
+            wlen = self._visible_stream_len(word)
             if col > 0 and col + wlen > term_w:
                 out.append("\n")
                 col = 0
@@ -538,7 +547,7 @@ class PlainTerminalConversationUI:
                     col += step
             else:
                 word += ch
-                if len(word) >= term_w:
+                if self._visible_stream_len(word) >= term_w:
                     _flush_word()
 
         if flush:
@@ -750,7 +759,7 @@ class PlainTerminalConversationUI:
         del delay_sec
         raw = str(text or "")
         if raw:
-            term_w = max(24, shutil.get_terminal_size(fallback=(64, 24)).columns - 1)
+            term_w = max(24, shutil.get_terminal_size(fallback=(64, 24)).columns - 2)
             wrapped_lines = []
             for ln in raw.split("\n"):
                 stripped = ln.strip()

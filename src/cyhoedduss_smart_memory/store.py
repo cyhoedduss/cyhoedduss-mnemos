@@ -22,6 +22,11 @@ _SECRET_TOKEN = re.compile(
 _SECRET_PRIVATE_KEY = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"
 )
+_SECRET_KEY_RE = re.compile(
+    r"(?i)(api[_ -]?key|access[_ -]?token|auth[_ -]?token|"
+    r"refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|"
+    r"password|passwd|cookie|secret)"
+)
 
 def _contains_secret_like(value):
     pending = [value]
@@ -45,12 +50,7 @@ def _contains_secret_like(value):
                 continue
             seen.add(identity)
             for key, child in item.items():
-                if isinstance(key, str) and re.search(
-                    r"(?i)(api[_ -]?key|access[_ -]?token|auth[_ -]?token|"
-                    r"refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|"
-                    r"password|passwd|cookie|secret)",
-                    key,
-                ) and child not in (None, "", [], {}):
+                if isinstance(key, str) and _SECRET_KEY_RE.search(key) and child not in (None, "", [], {}):
                     return True
                 pending.append(child)
         elif isinstance(item, (list, tuple)):
@@ -426,9 +426,33 @@ class EncryptedStore:
         ):
             raise ValidationError(f"Invalid {field}")
 
+    def _decode_record_row(self, record_id: str, row):
+        raw_ct = bytes(row[6])
+        if len(raw_ct) > self.MAX_RECORD_BYTES * 2:
+            raise IntegrityError("Encrypted record exceeds the accepted size limit")
+        try:
+            envelope = json.loads(self._fernet.decrypt(raw_ct).decode("utf-8"))
+        except (InvalidToken, ValueError) as exc:
+            raise IntegrityError("Encrypted record failed authentication") from exc
+        expected = {
+            "record_id": record_id,
+            "kind": row[0],
+            "project_id": row[1],
+            "thread_id": row[2],
+            "created_at": row[3],
+            "updated_at": row[4],
+            "version": row[5],
+        }
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("_meta") != expected
+            or not isinstance(envelope.get("_payload"), dict)
+        ):
+            raise IntegrityError("Record metadata authentication failed")
+        return {**expected, "payload": envelope["_payload"]}
+
     def get(self, record_id: str):
         self._validate_filter_text(record_id, "record_id")
-
         with self._lock:
             self._check()
             row = self._conn.execute(
@@ -436,40 +460,7 @@ class EncryptedStore:
                 version,ciphertext FROM records WHERE record_id=?""",
                 (record_id,),
             ).fetchone()
-
-            if not row:
-                return None
-
-            if len(bytes(row[6])) > self.MAX_RECORD_BYTES * 2:
-                raise IntegrityError("Encrypted record exceeds the accepted size limit")
-
-            try:
-                envelope = json.loads(
-                    self._fernet.decrypt(bytes(row[6])).decode("utf-8")
-                )
-            except (InvalidToken, ValueError) as exc:
-                raise IntegrityError(
-                    "Encrypted record failed authentication"
-                ) from exc
-
-            expected = {
-                "record_id": record_id,
-                "kind": row[0],
-                "project_id": row[1],
-                "thread_id": row[2],
-                "created_at": row[3],
-                "updated_at": row[4],
-                "version": row[5],
-            }
-
-            if (
-                not isinstance(envelope, dict)
-                or envelope.get("_meta") != expected
-                or not isinstance(envelope.get("_payload"), dict)
-            ):
-                raise IntegrityError("Record metadata authentication failed")
-
-            return {**expected, "payload": envelope["_payload"]}
+            return self._decode_record_row(record_id, row) if row else None
 
     def list(self, kind: str, project_id=None, thread_id=None, *, global_only=False):
         self._validate_filter_text(kind, "kind")
@@ -477,31 +468,26 @@ class EncryptedStore:
             raise ValidationError("global_only must be a boolean")
         if global_only and project_id is not None:
             raise ValidationError("global_only cannot be combined with project_id")
-        self._validate_filter_text(
-            project_id, "project_id", optional=True
-        )
-        self._validate_filter_text(
-            thread_id, "thread_id", optional=True
-        )
-
+        self._validate_filter_text(project_id, "project_id", optional=True)
+        self._validate_filter_text(thread_id, "thread_id", optional=True)
         with self._lock:
             self._check()
-            sql = "SELECT record_id FROM records WHERE kind=?"
+            sql = (
+                "SELECT record_id,kind,project_id,thread_id,created_at,"
+                "updated_at,version,ciphertext FROM records WHERE kind=?"
+            )
             args = [kind]
-
             if project_id is not None:
                 sql += " AND project_id=?"
                 args.append(project_id)
             elif global_only:
                 sql += " AND project_id IS NULL"
-
             if thread_id is not None:
                 sql += " AND thread_id=?"
                 args.append(thread_id)
-
             sql += " ORDER BY created_at"
             rows = self._conn.execute(sql, args).fetchall()
-            return [self.get(row[0]) for row in rows]
+            return [self._decode_record_row(row[0], row[1:]) for row in rows]
 
     def delete(self, record_id: str, *, expected_version=None):
         self._validate_filter_text(record_id, "record_id")

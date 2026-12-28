@@ -2728,14 +2728,23 @@ class NexusApplication:
         def get_web_state():
             providers = []
             for pid in self.engine.list_providers():
-                models = list(self._verified_models_for(pid) or [])
+                models = list(self._selectable_models_for(pid) or self._verified_models_for(pid) or [])
                 if pid == "powerbrain" and not models:
                     models = ["gpt-5"]
                 elif pid == "deepseek_web" and not models:
                     models = ["deepseek-web"]
-                if pid == self.selected_provider and self.selected_model and not models:
+                if pid == self.selected_provider and self.selected_model and self.selected_model not in models:
                     models.insert(0, self.selected_model)
-                providers.append({"id": pid, "models": models})
+                model_badges = {}
+                for m in models:
+                    try:
+                        raw_badge = self._candidate_badge(pid, m) or ""
+                    except Exception:
+                        raw_badge = ""
+                    clean_badge = re.sub(r"\033\[[0-9;]*m", "", str(raw_badge)).strip()
+                    if clean_badge:
+                        model_badges[m] = clean_badge
+                providers.append({"id": pid, "models": models, "model_badges": model_badges})
 
             sessions = []
             if (
@@ -2855,9 +2864,9 @@ class NexusApplication:
                     if not isinstance(pid, str) or not pid.strip():
                         raise ValueError("provider tidak valid.")
                     self._select_provider(pid.strip())
-                    verified = self._verified_models_for(self.selected_provider)
-                    if verified and (self.selected_model is None or self.selected_model not in verified):
-                        self._select_model(verified[0])
+                    selectable = self._selectable_models_for(self.selected_provider) or self._verified_models_for(self.selected_provider)
+                    if selectable and (self.selected_model is None or self.selected_model not in selectable):
+                        self._select_model(selectable[0])
                 elif action == "select_model":
                     mid = payload.get("model")
                     if not isinstance(mid, str) or not mid.strip():
@@ -9739,6 +9748,53 @@ class NexusApplication:
 
         return False
 
+    def _run_onboarding_wizard(self) -> bool:
+        from .onboarding import run_onboarding_wizard
+
+        def _wizard_has_key(pid):
+            try:
+                return bool(self.vault.is_unlocked and self.vault.get(pid))
+            except Exception:
+                return False
+
+        def _wizard_save_key(pid, api_key):
+            if not self.vault.is_unlocked or not api_key:
+                return False
+            self.vault.set(pid, api_key)
+            return True
+
+        def _wizard_test_conn(pid):
+            if pid in self.engine.list_providers():
+                return True, "adapter siap"
+            return False, "provider belum terdaftar"
+
+        result = run_onboarding_wizard(
+            input_fn=self.input_fn,
+            secret_fn=self.secret_fn,
+            output=self.output,
+            save_api_key_fn=_wizard_save_key,
+            has_api_key_fn=_wizard_has_key,
+            test_connection_fn=_wizard_test_conn,
+            header_fn=self.render_header,
+            clear_fn=lambda: self.output("\033[2J\033[H") if self.color else None,
+            version=self._app_version_label(),
+        )
+        if not result.completed:
+            return False
+        updates = {
+            "setup_completed": True,
+            "storage_agent_access": bool(result.storage_agent_access),
+            "safety_mode": result.safety_mode,
+            "conversation_ui": result.conversation_ui,
+        }
+        self.config.update(**updates)
+        if result.provider_id and result.provider_id in self.engine.list_providers():
+            self._select_provider(result.provider_id)
+            verified = self._verified_models_for(self.selected_provider)
+            if verified and (self.selected_model is None or self.selected_model not in verified):
+                self._select_model(verified[0])
+        return True
+
     def run_cli(self, *, setup=False, new_session=False):
         try:
             if not self._ensure_vault_gate():
@@ -9751,48 +9807,8 @@ class NexusApplication:
                 self.config.update(setup_completed=True)
                 return
             if first_setup:
-                from .onboarding import run_onboarding_wizard
-
-                def _wizard_has_key(pid):
-                    try:
-                        return bool(self.vault.is_unlocked and self.vault.get(pid))
-                    except Exception:
-                        return False
-
-                def _wizard_save_key(pid, api_key):
-                    if self.vault.is_unlocked and api_key:
-                        self.vault.set(pid, api_key)
-
-                def _wizard_test_conn(pid):
-                    if pid in self.engine.list_providers():
-                        return True, "adapter siap"
-                    return False, "provider belum terdaftar"
-
-                result = run_onboarding_wizard(
-                    input_fn=self.input_fn,
-                    secret_fn=self.secret_fn,
-                    output=self.output,
-                    save_api_key_fn=_wizard_save_key,
-                    has_api_key_fn=_wizard_has_key,
-                    test_connection_fn=_wizard_test_conn,
-                    header_fn=self.render_header,
-                    clear_fn=lambda: self.output("\033[2J\033[H") if self.color else None,
-                    version=self._app_version_label(),
-                )
-                if not result.completed:
+                if not self._run_onboarding_wizard():
                     return
-                updates = {
-                    "setup_completed": True,
-                    "storage_agent_access": bool(result.storage_agent_access),
-                    "safety_mode": result.safety_mode,
-                    "conversation_ui": result.conversation_ui,
-                }
-                self.config.update(**updates)
-                if result.provider_id and result.provider_id in self.engine.list_providers():
-                    self._select_provider(result.provider_id)
-                    verified = self._verified_models_for(self.selected_provider)
-                    if verified and (self.selected_model is None or self.selected_model not in verified):
-                        self._select_model(verified[0])
 
             while self.running:
                 try:
@@ -9907,31 +9923,7 @@ def main(argv=None):
             app = NexusApplication()
             if not app._ensure_vault_gate():
                 return
-            from .onboarding import run_onboarding_wizard
-            result = run_onboarding_wizard(
-                input_fn=app.input_fn,
-                secret_fn=app.secret_fn,
-                output=app.output,
-                save_api_key_fn=lambda pid, key: app.vault.set(pid, key) if app.vault.is_unlocked and key else None,
-                has_api_key_fn=lambda pid: bool(app.vault.is_unlocked and app.vault.get(pid)),
-                test_connection_fn=lambda pid: (True, "adapter siap") if pid in app.engine.list_providers() else (False, "provider belum terdaftar"),
-                header_fn=app.render_header,
-                clear_fn=lambda: app.output("\033[2J\033[H") if app.color else None,
-                version=app._app_version_label(),
-            )
-            if result.completed:
-                updates = {
-                    "setup_completed": True,
-                    "storage_agent_access": bool(result.storage_agent_access),
-                    "safety_mode": result.safety_mode,
-                    "conversation_ui": result.conversation_ui,
-                }
-                app.config.update(**updates)
-                if result.provider_id and result.provider_id in app.engine.list_providers():
-                    app._select_provider(result.provider_id)
-                    verified = app._verified_models_for(app.selected_provider)
-                    if verified and (app.selected_model is None or app.selected_model not in verified):
-                        app._select_model(verified[0])
+            if app._run_onboarding_wizard():
                 app.run_cli(setup=False, new_session=False)
             return
         if lowered in ("-h", "--help"):
