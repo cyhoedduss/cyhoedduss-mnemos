@@ -2840,7 +2840,7 @@
     if (manageAgentBtn) manageAgentBtn.addEventListener("click", renderSkillsPanel);
     if (manageMemoryBtn) manageMemoryBtn.addEventListener("click", () => renderMemoryPanel(""));
     async function renderIzinPanel() {
-        openManageModal("Mode Keamanan & Izin");
+        if (!openManageModalShell("Mode Keamanan & Izin")) return;
         setManageNotice("Memuat informasi izin...");
         if (manageBody) manageBody.replaceChildren();
         const data = await runModalAction({ action: "get_permissions" });
