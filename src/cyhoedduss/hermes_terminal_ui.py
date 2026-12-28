@@ -1011,6 +1011,7 @@ class HermesTerminalUI:
         except Exception:
             return PermissionChoice.DENY if choices is not None else False
 
+
     def wait_for_enter(
         self,
         prompt: str = "Tekan Enter untuk kembali ke percakapan...",

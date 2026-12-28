@@ -100,7 +100,7 @@ class CommandProcessor:
             "remove": 1,
             "list": 0,
         },
-        "ingat": {"": 0, "daftar": 0, "setujui": 1, "tolak": 1, "ekstrak": 0, "patch": 2},
+        "ingat": {"": 0, "daftar": 0, "edit": 2, "hapus": 1, "pulihkan": 1, "on": 0, "off": 0},
         "storage": {"": 0, "list": 0, "info": 0, "read": 1, "write": 1, "access": {"on": 0, "off": 0, "status": 0}},
         "brankas": {"": 0, "list": 0, "encrypt": 0, "decrypt": 0},
     }
@@ -367,27 +367,32 @@ class CommandProcessor:
                         raise ValidationError("Gunakan /ingat daftar.")
                     return Command(name, ("daftar",))
 
-                if subcommand == "ekstrak":
+                if subcommand in ("on", "off"):
                     if len(parsed) != 1:
-                        raise ValidationError("Gunakan /ingat ekstrak.")
-                    return Command(name, ("ekstrak",))
+                        raise ValidationError(f"Gunakan /ingat {subcommand}.")
+                    return Command(name, (subcommand,))
 
-                if subcommand == "patch":
+                if subcommand == "edit":
                     if len(parsed) < 3:
-                        raise ValidationError("Gunakan /ingat patch NOMOR_MEMORI ISI_BARU.")
+                        raise ValidationError("Gunakan /ingat edit NOMOR TEKS_BARU.")
                     remainder = raw.split(None, 2)[2].strip()
                     if remainder and remainder[0] in ("'", '"') and len(parsed) == 3:
                         remainder = parsed[2]
                     if not remainder.strip():
                         raise ValidationError("Isi pembaruan memori tidak boleh kosong.")
-                    return Command(name, ("patch", f"{parsed[1]}|{remainder.strip()}"))
+                    return Command(name, ("edit", f"{parsed[1]}|{remainder.strip()}"))
 
-                if subcommand in ("setujui", "tolak"):
+                if subcommand == "hapus":
+                    if len(parsed) == 2:
+                        return Command(name, ("hapus", parsed[1]))
+                    if len(parsed) == 3 and parsed[1].lower() == "semua" and parsed[2].lower() in ("ya", "confirm"):
+                        return Command(name, ("hapus", "semua ya"))
+                    raise ValidationError("Gunakan /ingat hapus NOMOR atau /ingat hapus semua.")
+
+                if subcommand == "pulihkan":
                     if len(parsed) != 2:
-                        raise ValidationError(
-                            f"Gunakan /ingat {subcommand} ID."
-                        )
-                    return Command(name, (subcommand, parsed[1]))
+                        raise ValidationError("Gunakan /ingat pulihkan NOMOR.")
+                    return Command(name, ("pulihkan", parsed[1]))
 
             content = parsed[0] if raw[0] in ("'", '"') and len(parsed) == 1 else raw
             if not content.strip():

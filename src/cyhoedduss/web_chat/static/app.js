@@ -2461,62 +2461,47 @@
             return;
         }
 
-        const pending = Array.isArray(res.pending) ? res.pending : [];
-        if (pending.length) {
-            const pTitle = document.createElement("div");
-            pTitle.className = "manage-section-label";
-            pTitle.textContent = "MENUNGGU PERSETUJUAN";
-            manageBody.appendChild(pTitle);
+        const mems = Array.isArray(res.memories) ? res.memories : [];
+        const ctrlBar = document.createElement("div");
+        ctrlBar.className = "manage-toolbar";
 
-            pending.forEach((cand) => {
-                const card = document.createElement("div");
-                card.className = "manage-card";
-                const top = document.createElement("div");
-                top.className = "manage-card-top";
-                const badge = document.createElement("span");
-                badge.className = "manage-badge is-gold";
-                badge.textContent = cand.category || "general";
-                top.appendChild(badge);
-                card.appendChild(top);
+        const autoBtn = document.createElement("button");
+        autoBtn.type = "button";
+        const autoOn = res.auto_save !== false;
+        autoBtn.className = autoOn ? "manage-btn manage-btn-primary" : "manage-btn";
+        autoBtn.textContent = autoOn ? "Simpan Otomatis: ON" : "Simpan Otomatis: OFF";
+        autoBtn.addEventListener("click", async () => {
+            const r = await runModalAction({ action: "set_memory_auto_save", enabled: !autoOn });
+            if (!r.ok) { setManageNotice(r.error, true); return; }
+            await renderMemoryPanel(searchQuery);
+            setManageNotice(!autoOn ? "Simpan otomatis diaktifkan." : "Simpan otomatis dimatikan.");
+        });
+        ctrlBar.appendChild(autoBtn);
 
-                const txt = document.createElement("p");
-                txt.className = "manage-card-desc";
-                txt.textContent = cand.content;
-                card.appendChild(txt);
-
-                const acts = document.createElement("div");
-                acts.className = "manage-card-actions";
-                const okBtn = document.createElement("button");
-                okBtn.type = "button";
-                okBtn.className = "manage-btn manage-btn-primary";
-                okBtn.textContent = "Setujui";
-                okBtn.addEventListener("click", async () => {
-                    const r = await runModalAction({ action: "approve_memory_candidate", candidate_id: cand.id });
-                    if (!r.ok) { setManageNotice(r.error, true); return; }
-                    await renderMemoryPanel(searchQuery);
-                });
-                const rejBtn = document.createElement("button");
-                rejBtn.type = "button";
-                rejBtn.className = "manage-btn manage-btn-danger";
-                rejBtn.textContent = "Tolak";
-                rejBtn.addEventListener("click", async () => {
-                    const r = await runModalAction({ action: "reject_memory_candidate", candidate_id: cand.id });
-                    if (!r.ok) { setManageNotice(r.error, true); return; }
-                    await renderMemoryPanel(searchQuery);
-                });
-                acts.appendChild(okBtn);
-                acts.appendChild(rejBtn);
-                card.appendChild(acts);
-                manageBody.appendChild(card);
+        if (mems.length) {
+            const clearAllBtn = document.createElement("button");
+            clearAllBtn.type = "button";
+            clearAllBtn.className = "manage-btn manage-btn-danger";
+            clearAllBtn.textContent = "Hapus Semua";
+            clearAllBtn.addEventListener("click", async () => {
+                if (clearAllBtn.dataset.confirm !== "1") {
+                    clearAllBtn.dataset.confirm = "1";
+                    clearAllBtn.textContent = "Yakin Hapus?";
+                    return;
+                }
+                const r = await runModalAction({ action: "delete_all_memories" });
+                if (!r.ok) { setManageNotice(r.error, true); return; }
+                await renderMemoryPanel(searchQuery);
+                setManageNotice("Semua memori dihapus.");
             });
+            ctrlBar.appendChild(clearAllBtn);
         }
+        manageBody.appendChild(ctrlBar);
 
         const mTitle = document.createElement("div");
         mTitle.className = "manage-section-label";
         mTitle.textContent = "MEMORI TERSIMPAN";
         manageBody.appendChild(mTitle);
-
-        const mems = Array.isArray(res.memories) ? res.memories : [];
         if (!mems.length) {
             const empty = document.createElement("p");
             empty.className = "manage-empty";
@@ -2617,6 +2602,19 @@
                 });
 
                 acts.appendChild(editBtn);
+                if (m.has_history) {
+                    const restoreBtn = document.createElement("button");
+                    restoreBtn.type = "button";
+                    restoreBtn.className = "manage-btn";
+                    restoreBtn.textContent = "Pulihkan";
+                    restoreBtn.addEventListener("click", async () => {
+                        const r = await runModalAction({ action: "restore_memory", memory_id: m.id });
+                        if (!r.ok) { setManageNotice(r.error, true); return; }
+                        await renderMemoryPanel(searchQuery);
+                        setManageNotice("Memori dipulihkan ke versi sebelumnya.");
+                    });
+                    acts.appendChild(restoreBtn);
+                }
                 acts.appendChild(delBtn);
                 card.appendChild(acts);
             };

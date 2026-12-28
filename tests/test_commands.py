@@ -178,8 +178,12 @@ def test_parse_ingat_quoted_text():
     [
         ("/ingat", Command("ingat")),
         ("/ingat daftar", Command("ingat", ("daftar",))),
-        ("/ingat setujui cand_123", Command("ingat", ("setujui", "cand_123"))),
-        ("/ingat tolak cand_123", Command("ingat", ("tolak", "cand_123"))),
+        ("/ingat edit 1 teks baru", Command("ingat", ("edit", "1|teks baru"))),
+        ("/ingat hapus 1", Command("ingat", ("hapus", "1"))),
+        ("/ingat hapus semua", Command("ingat", ("hapus", "semua"))),
+        ("/ingat pulihkan 1", Command("ingat", ("pulihkan", "1"))),
+        ("/ingat on", Command("ingat", ("on",))),
+        ("/ingat off", Command("ingat", ("off",))),
     ],
 )
 def test_parse_ingat_subcommands(text, expected):
@@ -190,10 +194,11 @@ def test_parse_ingat_subcommands(text, expected):
     "text",
     [
         "/ingat daftar extra",
-        "/ingat setujui",
-        "/ingat setujui id extra",
-        "/ingat tolak",
-        "/ingat tolak id extra",
+        "/ingat edit 1",
+        "/ingat hapus",
+        "/ingat hapus 1 extra",
+        "/ingat pulihkan",
+        "/ingat on extra",
     ],
 )
 def test_invalid_ingat_subcommands(text):
@@ -234,8 +239,13 @@ def test_completion_commands_come_from_registered_command_paths():
     assert "/search off" in commands
     assert "/ingat" in commands
     assert "/ingat daftar" in commands
-    assert "/ingat setujui" in commands
-    assert "/ingat tolak" in commands
+    assert "/ingat edit" in commands
+    assert "/ingat hapus" in commands
+    assert "/ingat pulihkan" in commands
+    assert "/ingat on" in commands
+    assert "/ingat off" in commands
+    assert "/ingat setujui" not in commands
+    assert "/ingat tolak" not in commands
     assert "/ingat buat" not in commands
     assert "/provider memory status" in commands
     assert "/provider memory on" in commands

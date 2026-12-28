@@ -2367,14 +2367,32 @@ class NexusApplication:
         if choice == "1":
             new_content = self.input_fn("Isi memory baru > ").strip()
             if not new_content:
-                self.output("Perubahan dibatalkan.")
-                return
-            confirmation = self.input_fn(
-                "Ketik YA untuk menyimpan perubahan > "
-            ).strip()
-            if confirmation.casefold() != "ya":
-                self.output("Perubahan dibatalkan.")
-                return
+                ui = getattr(self, "_conversation_ui", None)
+                if ui is not None and hasattr(ui, "prefill_input"):
+                    ui.prefill_input(target.content)
+                    self._pending_edit_memory = {
+                        "memory_id": target.memory_id,
+                        "old_content": target.content,
+                        "category": target.category,
+                    }
+                    self.output(
+                        f"✏ Edit memori [{target.category.upper()}] langsung di kolom input "
+                        "lalu tekan Enter (Ctrl+C atau ketik perintah / untuk batal)."
+                    )
+                    return
+                self.output(f"Saat ini [{target.category.upper()}]: {target.content}")
+                try:
+                    edited = self.input_fn("Isi baru (kosong = batal) > ")
+                except (EOFError, KeyboardInterrupt):
+                    self.output("Edit memori dibatalkan.")
+                    return
+                new_content = str(edited or "").strip()
+                if not new_content:
+                    self.output("Edit memori dibatalkan.")
+                    return
+                if new_content == target.content.strip():
+                    self.output("Tidak ada perubahan pada memori.")
+                    return
             memory.update_memory(memory_id, new_content, approved=True)
             self._last_memory_list = memory.all_memories()
             self.output("Memory berhasil diperbarui.")
@@ -2816,6 +2834,12 @@ class NexusApplication:
                     deleted = self.session_manager.delete(target_sid)
                     if not deleted:
                         raise ValueError("Sesi tidak ditemukan.")
+                    memory = getattr(self, "smart_memory", None)
+                    if memory is not None and hasattr(memory, "delete_history_thread"):
+                        try:
+                            memory.delete_history_thread(target_sid)
+                        except Exception:
+                            pass
                     if self._active_conversation_id == target_sid:
                         self._active_conversation_id = None
                         ui.clear_messages()
@@ -2953,22 +2977,20 @@ class NexusApplication:
                             "content": m.content,
                             "category": m.category,
                             "updated_at": m.updated_at,
+                            "has_history": (
+                                self.smart_memory.has_memory_history(m.memory_id)
+                                if hasattr(self.smart_memory, "has_memory_history")
+                                else False
+                            ),
                         }
                         for m in self.smart_memory.all_memories(search=search)
-                    ]
-                    pend = [
-                        {
-                            "id": c.candidate_id,
-                            "content": c.content,
-                            "category": c.category,
-                        }
-                        for c in self.smart_memory.pending_candidates()
                     ]
                     return {
                         "ok": True,
                         "enabled": True,
+                        "auto_save": bool(self.config.get("smart_memory_auto_save")),
                         "memories": mems,
-                        "pending": pend,
+                        "pending": [],
                         "state": get_web_state(),
                     }
                 elif action == "update_memory":
@@ -2987,16 +3009,21 @@ class NexusApplication:
                     mid = str(payload.get("memory_id") or "").strip()
                     if not mid or not self.smart_memory.delete_memory(mid, approved=True):
                         raise ValueError("Memori tidak ditemukan.")
-                elif action == "approve_memory_candidate":
+                elif action == "restore_memory":
                     if self.smart_memory is None:
                         raise ValueError("Smart Memory sedang nonaktif.")
-                    cid = str(payload.get("candidate_id") or "").strip()
-                    self.smart_memory.approve_memory(cid)
-                elif action == "reject_memory_candidate":
+                    mid = str(payload.get("memory_id") or "").strip()
+                    if not mid:
+                        raise ValueError("ID memori wajib diisi.")
+                    self.smart_memory.restore_memory(mid)
+                elif action == "delete_all_memories":
                     if self.smart_memory is None:
                         raise ValueError("Smart Memory sedang nonaktif.")
-                    cid = str(payload.get("candidate_id") or "").strip()
-                    self.smart_memory.reject_memory(cid)
+                    for item in list(self.smart_memory.all_memories()):
+                        self.smart_memory.delete_memory(item.memory_id, approved=True)
+                elif action == "set_memory_auto_save":
+                    enabled = bool(payload.get("enabled"))
+                    self.config.update(smart_memory_auto_save=enabled)
                 elif action == "list_storage":
                     files = self.file_storage.list_files()
                     dirs = self.file_storage.list_dirs()
@@ -3210,7 +3237,7 @@ class NexusApplication:
             build_back_menu_keyboard,
             build_history_keyboard,
             build_main_menu_keyboard,
-            build_memory_pending_keyboard,
+            build_memory_list_keyboard,
             build_selection_keyboard,
             build_storage_list_keyboard,
         )
@@ -3231,7 +3258,7 @@ class NexusApplication:
             )
         if cmd == "/ingat daftar":
             ids = re.findall(r"(?m)^\s*\[?(\d+)\]?[.)\s]", str(reply_text or ""))
-            return build_memory_pending_keyboard(ids) or build_back_menu_keyboard()
+            return build_memory_list_keyboard(ids) or build_back_menu_keyboard()
         if cmd == "/history list":
             matches = re.findall(
                 r"(?m)^\s*(?:\[(\d+)\]|(\d+)[.)])\s+",
@@ -3497,7 +3524,7 @@ class NexusApplication:
             and source_message.get("message_id") is not None
             and hasattr(client, "edit_message_reply_markup")
             and str(command_line or "").startswith(
-                ("/ingat setujui ", "/ingat tolak ", "/history delete ")
+                ("/ingat hapus ", "/ingat edit ", "/history delete ")
             )
         ):
             asyncio.run(
@@ -3577,7 +3604,7 @@ class NexusApplication:
             and str(command_line or "").strip().lower().startswith((
                 "/status", "/provider", "/model", "/history list",
                 "/history show ", "/history delete ", "/storage list",
-                "/ingat daftar", "/ingat setujui ", "/ingat tolak ",
+                "/ingat daftar", "/ingat edit ", "/ingat hapus ", "/ingat pulihkan ",
                 "/agent", "/help",
             ))
         ):
@@ -4464,13 +4491,14 @@ class NexusApplication:
             ("/project resolve NOMOR", "Selesaikan pertanyaan proyek"),
             ("/project clear", "Lepas proyek aktif"),
             ("/project delete NOMOR", "Hapus proyek"),
-            ("/ingat", "Bantuan Smart Memory"),
-            ("/ingat TEKS", "Ajukan kandidat ingatan"),
-            ("/ingat daftar", "Lihat kandidat tertunda"),
-            ("/ingat setujui NOMOR", "Simpan kandidat permanen"),
-            ("/ingat tolak NOMOR", "Tolak kandidat"),
-            ("/ingat patch NOMOR TEKS", "Ajukan pembaruan memori"),
-            ("/ingat ekstrak", "Ekstrak kandidat via AI"),
+            ("/ingat", "Bantuan & status Smart Memory"),
+            ("/ingat TEKS", "Simpan ingatan jangka panjang"),
+            ("/ingat daftar", "Lihat memori tersimpan"),
+            ("/ingat edit NOMOR TEKS", "Ubah isi memori tersimpan"),
+            ("/ingat hapus NOMOR", "Hapus satu memori tersimpan"),
+            ("/ingat hapus semua", "Hapus semua memori (konfirmasi)"),
+            ("/ingat pulihkan NOMOR", "Pulihkan versi sebelumnya"),
+            ("/ingat on|off", "Aktifkan/matikan simpan otomatis"),
             ("/persona address", "Lihat nama panggilan"),
             ("/persona address NAMA", "Atur nama panggilan"),
             ("/persona address reset", "Reset nama panggilan"),
@@ -8038,39 +8066,61 @@ class NexusApplication:
                             info = self.smart_memory.get_history_thread_info(session_id)
                             if info and info.get("project_id") != active_project:
                                 self.smart_memory.link_thread_project(thread_id, active_project)
-                        self.smart_memory.update_summary_from_history(
-                            thread_id,
-                            saved_messages,
-                            keep_recent=8,
+                        try:
+                            self.smart_memory.update_summary_from_history(
+                                thread_id,
+                                saved_messages,
+                                keep_recent=8,
+                            )
+                        except Exception as _sum_exc:
+                            if type(_sum_exc).__name__ != "ValidationError":
+                                raise
+                        auto_save_on = bool(self.config.get("smart_memory_auto_save"))
+                        _read_web_or_file_tools = {
+                            "web_search", "read_url", "delegate_task", "delegate_tasks",
+                            "read_storage_file", "search_storage", "list_storage_files",
+                            "read_workspace_file", "read_file", "list_files",
+                        }
+                        _turn_tools = {
+                            str(entry.get("tool") or "").strip()
+                            for entry in (getattr(self, "_turn_tool_log", None) or [])
+                            if isinstance(entry, dict)
+                        }
+                        turn_read_web_or_file = bool(
+                            web_search_requested
+                            or client_search_sources
+                            or (_turn_tools & _read_web_or_file_tools)
                         )
-                        detected = []
-                        if hasattr(self.smart_memory, "detect_memory_candidates"):
-                            detected.extend(self.smart_memory.detect_memory_candidates(
+                        if auto_save_on and not turn_read_web_or_file and hasattr(self.smart_memory, "auto_save_memories"):
+                            saved_items = self.smart_memory.auto_save_memories(
                                 message,
                                 role="user",
                                 project_id=active_project,
                                 source_ref=session_id,
-                            ))
-                        if self.config.get("smart_memory_ai_extract"):
+                            )
+                            if saved_items:
+                                self._last_memory_list = list(self.smart_memory.all_memories())
+                                created_cnt = sum(1 for x in saved_items if x.get("action") == "created")
+                                updated_cnt = sum(1 for x in saved_items if x.get("action") == "updated")
+                                notes = []
+                                if created_cnt:
+                                    notes.append(f"💾 {created_cnt} memori disimpan otomatis")
+                                if updated_cnt:
+                                    notes.append(
+                                        f"♻️ {updated_cnt} memori diperbarui "
+                                        "(ketik '/ingat daftar' atau '/ingat pulihkan NOMOR')"
+                                    )
+                                smart_memory_warning = ". ".join(notes) + "."
+                    except Exception as exc:
+                        log_err = getattr(self, "_log_error", None)
+                        if callable(log_err):
                             try:
-                                detected.extend(self._extract_ai_memory_candidates(
-                                    session_id=session_id,
-                                    recent_messages=(
-                                        {"role": "user", "content": message},
-                                        {"role": "assistant", "content": response.content},
-                                    ),
-                                ))
+                                log_err("smart_memory", exc)
                             except Exception:
                                 pass
-                        if detected:
-                            smart_memory_warning = (
-                                f"💡 {len(detected)} kandidat memori baru terdeteksi. "
-                                "Ketik '/ingat daftar' untuk meninjau."
-                            )
-                    except Exception:
                         smart_memory_warning = (
-                            "PERINGATAN: Ringkasan Smart Memory gagal "
-                            "diperbarui; HISTORY tetap tersimpan."
+                            f"PERINGATAN: Ringkasan Smart Memory gagal diperbarui "
+                            f"({type(exc).__name__}: {str(exc)[:120]}); HISTORY tetap tersimpan."
                         )
 
         self.connection_status = "ONLINE"
@@ -8223,13 +8273,22 @@ class NexusApplication:
 
     def _memory_command(self, action=None, value=None):
         if action is None:
-            self.output("Perintah Smart Memory:")
-            self.output("  /ingat TEKS             Ajukan kandidat ingatan")
-            self.output("  /ingat daftar           Lihat kandidat tertunda")
-            self.output("  /ingat setujui NOMOR    Simpan atau terapkan patch")
-            self.output("  /ingat tolak NOMOR      Tolak kandidat")
-            self.output("  /ingat patch NOMOR TEKS Ajukan pembaruan memori")
-            self.output("  /ingat ekstrak          Ekstrak kandidat via AI")
+            auto_state = "ON" if self.config.get("smart_memory_auto_save") else "OFF"
+            self.output(f"Perintah Smart Memory (simpan otomatis: {auto_state}):")
+            self.output("  /ingat TEKS             Simpan ingatan jangka panjang")
+            self.output("  /ingat daftar           Lihat memori tersimpan")
+            self.output("  /ingat edit NOMOR TEKS  Ubah isi memori tersimpan")
+            self.output("  /ingat hapus NOMOR      Hapus satu memori tersimpan")
+            self.output("  /ingat hapus semua      Hapus semua memori (dengan konfirmasi)")
+            self.output("  /ingat pulihkan NOMOR   Pulihkan versi memori sebelumnya")
+            self.output("  /ingat on|off           Aktifkan/matikan simpan otomatis")
+            return
+
+        if action in ("on", "off"):
+            enabled = action == "on"
+            self.config.update(smart_memory_auto_save=enabled)
+            status = "AKTIF" if enabled else "NONAKTIF"
+            self.output(f"Simpan otomatis Smart Memory: {status}.")
             return
 
         if not self.vault.is_unlocked:
@@ -8246,123 +8305,109 @@ class NexusApplication:
         if action == "buat":
             if not value:
                 raise ValidationError("Isi ingatan tidak boleh kosong.")
-
-            candidate = memory.propose_memory(value)
-            self.output(
-                f"Kandidat dibuat: {candidate.candidate_id}. "
-                "Belum disimpan permanen; setujui jika sudah benar."
+            memory_id, mode = memory.save_memory(
+                value,
+                source_ref=self._active_conversation_id,
             )
+            self._last_memory_list = list(memory.all_memories())
+            label = "diperbarui" if mode == "updated" else "disimpan"
+            self.output(f"Ingatan {label} terenkripsi ({memory_id}): {value}")
             return
 
         if action == "daftar":
-            candidates = list(memory.pending_candidates())
-            self._last_candidate_list = candidates
-            if not candidates:
-                self.output("Tidak ada kandidat ingatan yang tertunda.")
+            memories = list(memory.all_memories())
+            self._last_memory_list = memories
+            if not memories:
+                self.output("Belum ada memori jangka panjang tersimpan.")
                 return
 
-            for idx, candidate in enumerate(candidates, 1):
-                patch_tag = " [PATCH]" if getattr(candidate, "target_memory_id", None) else ""
+            for idx, item in enumerate(memories, 1):
+                hist_tag = " [ada versi lama]" if (
+                    hasattr(memory, "has_memory_history") and memory.has_memory_history(item.memory_id)
+                ) else ""
                 self.output(
-                    f"[{idx}] {candidate.category.upper()}{patch_tag} | {candidate.content}"
+                    f"[{idx}] {item.category.upper()}{hist_tag} | {item.content}"
                 )
-            self.output("Gunakan '/ingat setujui NOMOR' atau '/ingat tolak NOMOR'.")
+            self.output(
+                "Gunakan '/ingat edit NOMOR TEKS', '/ingat hapus NOMOR', "
+                "'/ingat pulihkan NOMOR', atau '/ingat hapus semua'."
+            )
             return
 
-        def _resolve_candidate_id(ref):
-            candidates = list(memory.pending_candidates())
+        def _resolve_target(ref):
+            memories = list(memory.all_memories())
             if ref.isdigit():
-                cached = getattr(self, "_last_candidate_list", None) or candidates
+                cached = getattr(self, "_last_memory_list", None) or memories
                 idx = int(ref) - 1
                 if 0 <= idx < len(cached):
-                    return cached[idx].candidate_id
-            return ref
+                    return cached[idx]
+            for item in memories:
+                if item.memory_id == ref:
+                    return item
+            return None
 
-        if action == "setujui":
-            if not value:
-                raise ValidationError("ID atau nomor kandidat wajib diberikan.")
-            if value.lower() == "semua":
-                candidates = list(memory.pending_candidates())
-                if not candidates:
-                    self.output("Tidak ada kandidat ingatan yang tertunda.")
-                    return
-                for cand in candidates:
-                    memory.approve_memory(cand.candidate_id)
-                self._last_candidate_list = []
-                self.output(f"{len(candidates)} kandidat disetujui dan disimpan.")
-                return
-
-            target_id = _resolve_candidate_id(value)
-            try:
-                memory_id = memory.approve_memory(target_id)
-            except NotFoundError as exc:
-                raise ValidationError(
-                    "Kandidat tidak ditemukan atau sudah diproses."
-                ) from exc
-
-            self._last_candidate_list = list(memory.pending_candidates())
-            self.output(
-                f"Kandidat disetujui dan disimpan terenkripsi: {memory_id}"
-            )
-            return
-
-        if action == "tolak":
-            if not value:
-                raise ValidationError("ID atau nomor kandidat wajib diberikan.")
-            if value.lower() == "semua":
-                candidates = list(memory.pending_candidates())
-                if not candidates:
-                    self.output("Tidak ada kandidat ingatan yang tertunda.")
-                    return
-                for cand in candidates:
-                    memory.reject_memory(cand.candidate_id)
-                self._last_candidate_list = []
-                self.output(f"{len(candidates)} kandidat ditolak.")
-                return
-
-            target_id = _resolve_candidate_id(value)
-            if not memory.reject_memory(target_id):
-                raise ValidationError("Kandidat tidak ditemukan atau sudah diproses.")
-
-            self._last_candidate_list = list(memory.pending_candidates())
-            self.output("Kandidat ditolak dan dihapus dari antrean.")
-            return
-
-        if action == "patch":
+        if action == "edit":
             if not value or "|" not in value:
-                raise ValidationError("Gunakan /ingat patch NOMOR_MEMORI ISI_BARU.")
+                raise ValidationError("Gunakan /ingat edit NOMOR TEKS_BARU.")
             ref, new_content = value.split("|", 1)
-            target = self._resolve_memory_record(ref.strip())
+            new_content = new_content.strip()
+            if not new_content:
+                raise ValidationError("Isi pembaruan memori tidak boleh kosong.")
+            target = _resolve_target(ref.strip())
             if target is None:
-                raise ValidationError("Memori target tidak ditemukan.")
-            candidate = memory.propose_memory(
-                new_content.strip(),
-                category=target.category,
-                project_id=target.project_id,
-                source_ref=self._active_conversation_id,
-                target_memory_id=target.memory_id,
-            )
-            self._last_candidate_list = list(memory.pending_candidates())
+                raise ValidationError("Memori tidak ditemukan.")
+            memory.update_memory(target.memory_id, new_content, approved=True)
+            self._last_memory_list = list(memory.all_memories())
             self.output(
-                f"Kandidat patch dibuat untuk memori '{target.content[:50]}': "
-                f"{candidate.candidate_id}. Ketik '/ingat daftar' untuk menyetujui."
+                f"Memori diperbarui: {new_content} "
+                "(gunakan '/ingat pulihkan NOMOR' untuk mengembalikan versi lama)."
             )
             return
 
-        if action == "ekstrak":
-            if not self._active_conversation_id:
-                raise ValidationError("Belum ada sesi percakapan aktif untuk diekstrak.")
-            extracted = self._extract_ai_memory_candidates(
-                session_id=self._active_conversation_id
-            )
-            if not extracted:
-                self.output("Tidak ada fakta/preferensi baru yang terdeteksi dari sesi ini.")
+        if action == "hapus":
+            if not value:
+                raise ValidationError("Gunakan /ingat hapus NOMOR atau /ingat hapus semua.")
+            lowered = value.strip().lower()
+            if lowered in ("semua", "semua ya"):
+                memories = list(memory.all_memories())
+                if not memories:
+                    self.output("Belum ada memori jangka panjang tersimpan.")
+                    return
+                confirmed = lowered == "semua ya"
+                if not confirmed:
+                    try:
+                        ans = self.input_fn(
+                            f"Yakin hapus SEMUA ({len(memories)}) memori jangka panjang? Ketik 'ya' untuk konfirmasi > "
+                        ).strip().lower()
+                        confirmed = ans in ("ya", "y", "yes")
+                    except (EOFError, KeyboardInterrupt):
+                        confirmed = False
+                if not confirmed:
+                    self.output("Penghapusan semua memori dibatalkan. (Di Telegram, gunakan '/ingat hapus semua ya'.)")
+                    return
+                for item in memories:
+                    memory.delete_memory(item.memory_id, approved=True)
+                self._last_memory_list = []
+                self.output(f"{len(memories)} memori jangka panjang dihapus.")
                 return
-            self._last_candidate_list = list(memory.pending_candidates())
-            self.output(
-                f"💡 {len(extracted)} kandidat baru diekstrak. "
-                "Ketik '/ingat daftar' untuk meninjau."
-            )
+
+            target = _resolve_target(value.strip())
+            if target is None:
+                raise ValidationError("Memori tidak ditemukan.")
+            memory.delete_memory(target.memory_id, approved=True)
+            self._last_memory_list = list(memory.all_memories())
+            self.output(f"Memori dihapus: {target.content}")
+            return
+
+        if action == "pulihkan":
+            if not value:
+                raise ValidationError("Gunakan /ingat pulihkan NOMOR.")
+            target = _resolve_target(value.strip())
+            if target is None:
+                raise ValidationError("Memori tidak ditemukan.")
+            restored = memory.restore_memory(target.memory_id)
+            self._last_memory_list = list(memory.all_memories())
+            self.output(f"Memori dipulihkan ke versi sebelumnya: {restored}")
             return
 
         raise ValidationError("Operasi Smart Memory tidak dikenal.")
@@ -8539,7 +8584,7 @@ class NexusApplication:
 
             self._last_history_list = self.session_manager.list_sessions()
             self.output(
-                f"{len(deleted_titles)} sesi dihapus (termasuk data sesi di Smart Memory): "
+                f"{len(deleted_titles)} sesi dihapus (ringkasan sesi dibersihkan; memori jangka panjang tetap tersimpan): "
                 + ", ".join(deleted_titles)
             )
             return

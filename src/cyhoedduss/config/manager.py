@@ -16,6 +16,7 @@ DEFAULTS = {
     "conversation_ui": "web",
     "telegram_allowed_user_id": None,
     "smart_memory_ai_extract": False,
+    "smart_memory_auto_save": True,
     "global_smart_memory": False,
     "setup_completed": False,
     "agent_default_enabled": False,
@@ -185,6 +186,9 @@ class ConfigManager:
 
         if not isinstance(result["smart_memory_ai_extract"], bool):
             raise ConfigError("Invalid smart_memory_ai_extract setting.")
+
+        if not isinstance(result["smart_memory_auto_save"], bool):
+            raise ConfigError("Invalid smart_memory_auto_save setting.")
 
         if not isinstance(result["setup_completed"], bool):
             raise ConfigError("Invalid setup_completed setting.")

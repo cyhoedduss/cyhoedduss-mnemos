@@ -20,7 +20,7 @@ DEFAULT_TELEGRAM_COMMANDS = (
     ("logs", "Ringkasan log error terbaru"),
     ("history_list", "Daftar & kelola riwayat sesi"),
     ("storage", "Daftar & kirim file storage"),
-    ("ingat_daftar", "Lihat kandidat ingatan tertunda"),
+    ("ingat_daftar", "Lihat memori jangka panjang tersimpan"),
     ("help", "Bantuan & semua perintah"),
     ("search_engine", "Cek atau ganti engine Web Search"),
 )
@@ -40,6 +40,8 @@ _EXACT_COMMAND_MAP = {
     "/search_off": "/search off",
     "/search_engine": "/search engine",
     "/ingat_daftar": "/ingat daftar",
+    "/ingat_on": "/ingat on",
+    "/ingat_off": "/ingat off",
     "/persona": "/persona address",
     "/persona_list": "/persona list",
     "/persona_address": "/persona address",
@@ -54,7 +56,6 @@ _EXACT_COMMAND_MAP = {
     "/ds_thinking_on": "/ds-thinking on",
     "/ds_thinking_off": "/ds-thinking off",
     "/ds_status": "/ds-status",
-    "/ingat_ekstrak": "/ingat ekstrak",
     "/project": "/project",
     "/project_list": "/project list",
     "/project_clear": "/project clear",
@@ -92,15 +93,15 @@ _EXACT_COMMAND_MAP = {
 _ARG_COMMAND_MAP = {
     "/provider_select": ("/provider select", "Contoh: /provider_select gemini"),
     "/model_select": ("/model select", "Contoh: /model_select gpt-5"),
-    "/ingat_setujui": ("/ingat setujui", "Contoh: /ingat_setujui 1"),
-    "/ingat_tolak": ("/ingat tolak", "Contoh: /ingat_tolak 1"),
+    "/ingat_edit": ("/ingat edit", "Contoh: /ingat_edit 1 isi baru"),
+    "/ingat_hapus": ("/ingat hapus", "Contoh: /ingat_hapus 1"),
+    "/ingat_pulihkan": ("/ingat pulihkan", "Contoh: /ingat_pulihkan 1"),
     "/persona_address": ("/persona address", None),
     "/history_show": ("/history show", "Contoh: /history_show 1"),
     "/history_continue": ("/history continue", "Contoh: /history continue 1"),
     "/history_delete": ("/history delete", "Contoh: /history_delete 1"),
     "/history_rename": ("/history rename", "Contoh: /history rename 1 Judul Baru"),
     "/history_search": ("/history search", "Contoh: /history search kata kunci"),
-    "/ingat_patch": ("/ingat patch", "Contoh: /ingat_patch 1 isi baru"),
     "/project_create": ("/project create", "Contoh: /project_create Nama|Tujuan"),
     "/project_select": ("/project select", "Contoh: /project_select 1"),
     "/project_decide": ("/project decide", "Contoh: /project_decide Pakai SQLite"),
@@ -654,16 +655,16 @@ def build_back_menu_keyboard():
     }
 
 
-def build_memory_pending_keyboard(item_ids, *, limit=5):
-    """Return approve/reject inline buttons for pending memory IDs."""
+def build_memory_list_keyboard(item_ids, *, limit=5):
+    """Return manage inline buttons (restore/delete) for saved memory numbers."""
     rows = []
     for item_id in list(item_ids)[:limit]:
         sid = str(item_id).strip()
         if not sid:
             continue
         rows.append([
-            {"text": f"✅ Setujui #{sid}", "callback_data": f"cmd:/ingat_setujui {sid}"[:64]},
-            {"text": f"❌ Tolak #{sid}", "callback_data": f"cmd:/ingat_tolak {sid}"[:64]},
+            {"text": f"↩ Pulihkan #{sid}", "callback_data": f"cmd:/ingat_pulihkan {sid}"[:64]},
+            {"text": f"🗑 Hapus #{sid}", "callback_data": f"cmd:/ingat_hapus {sid}"[:64]},
         ])
     if not rows:
         return None

@@ -17,14 +17,14 @@
 
 Ketik `/python on` sekali. File storage yang namanya ditulis di skrip disalin otomatis (ditampilkan sebelum `ya`), dan hasil masuk ke `proot_out/`. Daftar folder atau nama file yang dirakit saat berjalan tidak terdeteksi; untuk itu pakai `/proot import <file>`, lalu baca sebagai `inbox/<nama>` (salinan; perubahan di `inbox/` tidak disimpan). Modul pendukung juga harus di-import dulu. Job tanpa file hasil dihapus otomatis; inbox dikosongkan dengan `/proot clean --inbox`.
 
-## Instalasi Cepat di Termux (`v3.7.3`)
+## Instalasi Cepat di Termux (`v3.7.4`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.7.3**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v3.7.4**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.7.3/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v3.7.4/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v3.7.3`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v3.7.4`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -63,7 +63,7 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **`/search`** / **`/search off`** — mengaktifkan atau menonaktifkan pencarian web *client-side* untuk giliran chat berikutnya.
 - **`/history list`**, **`/history continue NOMOR`**, **`/history search TEKS`** — melihat daftar sesi lokal, melanjutkan sesi, atau mencari pesan lintas sesi.
 - **`/project`** — mengelola konteks proyek lintas sesi (`/project create`, `/project decide`, `/project task`).
-- **`/ingat TEKS`**, **`/ingat daftar`**, **`/ingat setujui NOMOR`**, **`/ingat tolak NOMOR`**, **`/ingat patch NOMOR TEKS`**, **`/ingat ekstrak`** — mengajukan, meninjau, menyetujui/menolak, atau memperbarui memori.
+- **`/ingat TEKS`**, **`/ingat daftar`**, **`/ingat edit NOMOR TEKS`**, **`/ingat hapus NOMOR`**, **`/ingat hapus semua`**, **`/ingat pulihkan NOMOR`**, **`/ingat on|off`** — menyimpan otomatis, melihat, mengedit, menghapus, atau memulihkan memori jangka panjang.
 - **`/agent on`** / **`/agent off`** / **`/agent status`** — mengaktifkan, mematikan, atau mengecek mode Agent Tool Loop (`web_search`, `read_url`, `memory_search`, `history_search`, `list_workspace_files`, `read_workspace_file`, `skill_view`, `skill_propose`, `delegate_task`, `delegate_tasks`, serta tool storage).
 - **`/skill list`**, **`/skill use NOMOR`**, **`/skill create NAMA|DESK|ISI`**, **`/skill pending`**, **`/skill approve NOMOR`** — mengelola SOP/skill *reusable* (`SKILL.md`) beserta 5 skill `[bawaan]` *read-only*.
 - **`/compact`** — memeriksa statistik dan menjalankan kompresi konteks pada sesi aktif.
@@ -160,13 +160,13 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
 - **Web UI Sidebar & Panel Pengelolaan**:
   - Hapus sesi langsung secara inline di sidebar (`✕` dengan konfirmasi) serta penomoran ordered list berurutan.
   - Panel **Skill Agent** di `⚙ Setelan` (semua tool tetap aktif otomatis saat Agent Mode ON; mendukung pilih skill aktif, buat skill baru, edit skill custom maupun `[bawaan]`, hapus skill custom, serta **Reset** skill `[bawaan]` ke default).
-  - Panel **Smart Memory** (pencarian, edit isi/kategori, hapus memori aktif, serta setujui/tolak kandidat `/ingat`).
+  - Panel **Smart Memory** (pencarian, saklar **Simpan Otomatis ON/OFF**, **Hapus Semua**, edit isi/kategori, **Pulihkan** versi lama, dan hapus memori).
   - Panel **Akses Storage** (daftar file dan pratinjau isi file teks secara read-only).
   - Sinkronisasi penuh antara pilihan **Provider** dan daftar **Model** di sidebar Web UI.
 
 ## Status Verifikasi Terbaru (2026-12-27)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v3.7.3` (`pyproject.toml` `3.7.3`, tag `v3.7.3`, di GitHub Releases).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v3.7.4` (`pyproject.toml` `3.7.4`, tag `v3.7.4`, di GitHub Releases).
 - **Suite pengujian lengkap:** **1091 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).

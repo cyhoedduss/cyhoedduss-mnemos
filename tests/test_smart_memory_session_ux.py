@@ -70,12 +70,9 @@ def test_cross_provider_numbered_history_and_cleanup(tmp_path):
         first_session = app._active_conversation_id
         assert first_session is not None
         assert sm.get_history_thread(first_session) is not None
-        assert len(sm.pending_candidates()) == 1
-
-        # Setujui kandidat pakai nomor urut
-        app.handle_line("/ingat daftar")
-        app.handle_line("/ingat setujui 1")
         assert len(sm.all_memories()) == 1
+        app.handle_line("/ingat daftar")
+        assert any("balasan ringkas" in line for line in output)
 
         # Lanjutkan sesi yang sama dengan provider berbeda
         app.handle_line("/provider select echo_b")
@@ -118,15 +115,12 @@ def test_memory_patch_synonym_retrieval_history_search_and_backup(tmp_path):
         mid = sm.approve_memory(c.candidate_id)
         assert sm.retrieve("preferensi coding")[0]["memory_id"] == mid
 
-        # 2. Uji /ingat patch 1 memperbarui memori lama tanpa duplikat
+        # 2. Uji /ingat edit 1 memperbarui memori lama & /ingat pulihkan 1
         app._last_memory_list = sm.all_memories()
-        app.handle_line("/ingat patch 1 Saya suka menulis kode Python ringkas")
-        output.clear()
-        app.handle_line("/ingat daftar")
-        assert any("[PATCH]" in line for line in output)
-        app.handle_line("/ingat setujui 1")
+        app.handle_line("/ingat edit 1 Saya suka menulis kode Python ringkas")
         assert len(sm.all_memories()) == 1
         assert "ringkas" in sm.all_memories()[0].content
+        assert sm.has_memory_history(mid) is True
 
         # 3. Uji /history search lintas sesi
         app.handle_line("Server Termux jalan di port 8080")

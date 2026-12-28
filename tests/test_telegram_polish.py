@@ -9,7 +9,7 @@ from cyhoedduss.telegram_bot import (
     build_back_menu_keyboard,
     build_history_keyboard,
     build_main_menu_keyboard,
-    build_memory_pending_keyboard,
+    build_memory_list_keyboard,
     build_selection_keyboard,
     markdown_to_telegram_html,
 )
@@ -55,9 +55,9 @@ def test_inline_keyboard_builders():
     assert len(main_kb["inline_keyboard"]) == 4
     assert build_back_menu_keyboard()["inline_keyboard"][0][0]["callback_data"] == "cmd:/start"
 
-    mem_kb = build_memory_pending_keyboard([1, 2])
-    assert mem_kb["inline_keyboard"][0][0]["callback_data"] == "cmd:/ingat_setujui 1"
-    assert mem_kb["inline_keyboard"][0][1]["callback_data"] == "cmd:/ingat_tolak 1"
+    mem_kb = build_memory_list_keyboard([1, 2])
+    assert mem_kb["inline_keyboard"][0][0]["callback_data"] == "cmd:/ingat_pulihkan 1"
+    assert mem_kb["inline_keyboard"][0][1]["callback_data"] == "cmd:/ingat_hapus 1"
 
     hist_kb = build_history_keyboard([3])
     assert hist_kb["inline_keyboard"][0][0]["callback_data"] == "cmd:/history_continue 3"

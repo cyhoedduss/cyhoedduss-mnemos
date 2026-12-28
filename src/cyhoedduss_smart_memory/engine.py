@@ -981,56 +981,208 @@ class SmartMemory:
             created_at=item["created_at"], version=item["version"] + 1,
         )
 
+    _SECRET_RE = re.compile(
+        r"(?:\b(?:api[_\s-]?key|password|passwd|pwd|secret|access[_\s-]?token|auth[_\s-]?token|"
+        r"refresh[_\s-]?token|bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{8,}|"
+        r"AIza[0-9A-Za-z_-]{10,}|ghp_[0-9A-Za-z]{10,}|xox[baprs]-[0-9A-Za-z-]+|"
+        r"pin\s*[:=]|token\s*[:=])\b|\b\d{12,}\b)",
+        re.I,
+    )
+    _QUESTION_START_RE = re.compile(
+        r"^(?:apa|apakah|bagaimana|kenapa|mengapa|siapa|kapan|dimana|di\s+mana|"
+        r"berapa|mana|bisakah|bolehkah|tolong|bisa\s+kah|"
+        r"what|how|why|who|when|where|which|can\s+you|could\s+you|would\s+you|please)\b",
+        re.I,
+    )
+    _TRANSIENT_RE = re.compile(
+        r"\b(?:hari\s+ini\s+saja|untuk\s+sekarang|sementara\s+ini|kali\s+ini\s+saja|"
+        r"for\s+now|just\s+this\s+once|today\s+only)\b",
+        re.I,
+    )
+    _MEMORY_RULES = (
+        (re.compile(
+            r"\b(i\s+prefer|i\s+always\s+prefer|my\s+preference\s+is|"
+            r"preferensi\s+saya|saya\s+lebih\s+suka|aku\s+lebih\s+suka|"
+            r"saya\s+selalu\s+memilih|favorit\s+saya|"
+            r"saya\s+biasanya\s+(?:pakai|memakai|menggunakan)|"
+            r"aku\s+biasanya\s+(?:pakai|memakai|menggunakan))\b",
+            re.I,
+        ), "preference"),
+        (re.compile(
+            r"\b(i\s+decided|we\s+decided|we\s+have\s+decided|our\s+decision\s+is|"
+            r"saya\s+(?:telah\s+|sudah\s+)?memutuskan|kita\s+(?:telah\s+|sudah\s+)?memutuskan|"
+            r"kami\s+(?:telah\s+|sudah\s+)?sepakat|kita\s+(?:telah\s+|sudah\s+)?sepakat|"
+            r"keputusan\s+(?:saya|kita|kami)\s+adalah)\b",
+            re.I,
+        ), "decision"),
+        (re.compile(
+            r"\b(from\s+now\s+on|going\s+forward|must\s+always|must\s+never|do\s+not\s+change|"
+            r"always\s+use|never\s+use|"
+            r"mulai\s+sekarang|ke\s+depannya|harus\s+selalu|jangan\s+pernah|"
+            r"tidak\s+boleh\s+diubah|aturan\s+(?:tetap|wajib|baru))\b",
+            re.I,
+        ), "constraint"),
+        (re.compile(
+            r"\b(project|roadmap|milestone|proyek)\b.*\b(uses|will\s+use|completed|finished|must|"
+            r"menggunakan|akan\s+menggunakan|selesai|rampung|harus|fokus)\b",
+            re.I,
+        ), "project"),
+    )
+
+    @classmethod
+    def _is_blocked_for_auto_memory(cls, sentence: str) -> bool:
+        s = (sentence or "").strip()
+        if len(s) < 15 or len(s) > 300:
+            return True
+        if s.endswith("?") or cls._QUESTION_START_RE.search(s):
+            return True
+        if "```" in s or "`" in s or "http://" in s or "https://" in s or "Traceback (most recent" in s:
+            return True
+        if cls._SECRET_RE.search(s):
+            return True
+        if cls._TRANSIENT_RE.search(s):
+            return True
+        return False
+
+    def _match_durable_memories(self, content: str, *, role="user", project_id=None):
+        if role != "user" or not isinstance(content, str) or not content.strip():
+            return []
+        content = content.strip()[:20000]
+        if project_id is not None:
+            self.get_project(project_id)
+        existing_memories = {m.content.casefold() for m in self.all_memories()}
+        matched = []
+        seen_norms = set()
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+            sentence = sentence.strip()
+            if not sentence or self._is_blocked_for_auto_memory(sentence):
+                continue
+            norm = sentence.casefold()
+            if norm in existing_memories or norm in seen_norms:
+                continue
+            for pattern, category in self._MEMORY_RULES:
+                if pattern.search(sentence):
+                    target_id = self._find_patch_target(sentence, category=category, project_id=project_id)
+                    matched.append((sentence, category, target_id))
+                    seen_norms.add(norm)
+                    break
+        return matched
+
     @_synchronized
     def detect_memory_candidates(self, content: str, *, role="user", project_id=None, source_ref=None):
-        """Create review-only candidates from transparent phrase heuristics; never approves or persists them."""
-        content=_text(content,"conversation content",20000)
-        if role != "user": return ()
-        if project_id is not None: self.get_project(project_id)
-        rules=[
-            (re.compile(
-                r"\b(i prefer|i prefer that|i like to|i usually|i always prefer|my preference|"
-                r"preferensi saya|saya lebih suka|aku lebih suka|saya suka|aku suka|"
-                r"saya biasanya|saya selalu memilih|favorit saya|"
-                r"saya suka pakai|aku pakai|biasanya pakai)\b", re.I
-            ),"preference"),
-            (re.compile(
-                r"\b(i decided|we decided|our decision is|we have decided|"
-                r"saya memutuskan|kita memutuskan|kami sepakat|kita sepakat|keputusan kita adalah|"
-                r"kita pakai .+ saja|pakai .+ saja|gunakan .+ sebagai)\b", re.I
-            ),"decision"),
-            (re.compile(
-                r"\b(from now on|going forward|must always|must never|do not change|"
-                r"mulai sekarang|mulai hari ini|ke depannya|selanjutnya|harus selalu|jangan pernah|tidak boleh diubah|jangan lupa)\b", re.I
-            ),"constraint"),
-            (re.compile(
-                r"\b(project|roadmap|milestone|proyek)\b.*\b(uses|will use|completed|finished|pending|must|"
-                r"menggunakan|akan menggunakan|selesai|rampung|tertunda|harus|fokus)\b", re.I
-            ),"project"),
-        ]
-        existing_memories = {
-            m.content.casefold() for m in self.all_memories()
-        }
-        candidates=[]
-        for sentence in re.split(r"(?<=[.!?])\s+|\n+",content):
-            sentence=sentence.strip()
-            if not sentence: continue
+        """Create review-only candidates from strict phrase heuristics."""
+        candidates = []
+        for sentence, category, target_id in self._match_durable_memories(
+            content, role=role, project_id=project_id
+        ):
             norm = sentence.casefold()
-            if norm in existing_memories:
+            if any(c.content.casefold() == norm for c in self._pending.values()):
                 continue
-            for pattern,category in rules:
-                if pattern.search(sentence):
-                    if any(c.content.casefold()==norm for c in self._pending.values()): break
-                    target_id = self._find_patch_target(sentence, category=category, project_id=project_id)
-                    candidates.append(self.propose_memory(
-                        sentence,
-                        category=category,
-                        project_id=project_id,
-                        source_ref=source_ref,
-                        target_memory_id=target_id,
-                    ))
-                    break
+            candidates.append(self.propose_memory(
+                sentence,
+                category=category,
+                project_id=project_id,
+                source_ref=source_ref,
+                target_memory_id=target_id,
+            ))
         return tuple(candidates)
+
+    @_synchronized
+    def auto_save_memories(self, content: str, *, role="user", project_id=None, source_ref=None):
+        """Detect durable user statements with strict filters and persist them directly."""
+        saved = []
+        for sentence, category, target_id in self._match_durable_memories(
+            content, role=role, project_id=project_id
+        ):
+            old_content = None
+            if target_id:
+                existing_rec = self.store.get(target_id)
+                if existing_rec and existing_rec["kind"] == "memory":
+                    old_content = existing_rec["payload"].get("content")
+            mid, action = self.save_memory(
+                sentence,
+                category=category,
+                project_id=project_id,
+                source_ref=source_ref,
+                target_memory_id=target_id,
+            )
+            saved.append({
+                "memory_id": mid,
+                "action": action,
+                "category": category,
+                "content": sentence,
+                "old_content": old_content,
+            })
+        return saved
+
+    @_synchronized
+    def save_memory(self, content: str, *, category="general", project_id=None, source_ref=None, target_memory_id=None):
+        """Persist or update a long-term memory directly without pending approval."""
+        content = _text(content, "memory", 10000)
+        category = _text(category, "category", 100)
+        if source_ref is not None:
+            source_ref = _text(source_ref, "source reference", 500)
+        if project_id is not None:
+            self.get_project(project_id)
+        if target_memory_id is not None:
+            self.update_memory(
+                target_memory_id,
+                content,
+                category=category,
+                project_id=project_id if project_id is not None else _UNSET,
+                approved=True,
+            )
+            return target_memory_id, "updated"
+        mid = _id("mem")
+        now = utc_now()
+        payload = {
+            "content": content,
+            "category": category,
+            "source_ref": source_ref,
+            "history": [],
+            "approved": True,
+        }
+        self.store.put(
+            mid,
+            "memory",
+            payload,
+            project_id=project_id,
+            created_at=now,
+            updated_at=now,
+        )
+        return mid, "created"
+
+    @_synchronized
+    def has_memory_history(self, memory_id: str) -> bool:
+        r = self.store.get(memory_id)
+        if not r or r["kind"] != "memory":
+            return False
+        history = (r.get("payload") or {}).get("history")
+        return isinstance(history, list) and len(history) > 0
+
+    @_synchronized
+    def restore_memory(self, memory_id: str) -> str:
+        """Restore the previous version of a memory from its saved history."""
+        r = self.store.get(memory_id)
+        if not r or r["kind"] != "memory":
+            raise NotFoundError("Memory not found")
+        p = dict(r["payload"])
+        history = list(p.get("history") or [])
+        if not history:
+            raise ValidationError("Tidak ada versi sebelumnya untuk dipulihkan.")
+        prev = history.pop()
+        prev_content = _text(prev["content"], "memory", 10000)
+        p["content"] = prev_content
+        p["history"] = history
+        self.store.put(
+            memory_id,
+            "memory",
+            p,
+            project_id=r["project_id"],
+            created_at=r["created_at"],
+            version=r["version"] + 1,
+        )
+        return prev_content
 
     @_synchronized
     def edit_candidate(self, candidate_id: str, new_content: str, *, category=None) -> MemoryCandidate:

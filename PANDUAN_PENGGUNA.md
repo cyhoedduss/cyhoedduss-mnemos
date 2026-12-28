@@ -75,7 +75,7 @@ Setiap fitur memiliki saklar **ON/OFF** sekaligus tombol kelola di sebelah kanan
    - Ketuk **`Log ▸`** untuk membuka **Log Aktivitas Agent**: menampilkan hingga 40 jejak pemanggilan tool terbaru (termasuk aktivitas sub-agen berlabel `[peran]`) lengkap dengan jam dan argumen singkatnya.
 3. **Smart Memory** (`Isi ▸`)
    - Mengaktifkan/mematikan memori lintas sesi.
-   - Ketuk **`Isi ▸`** untuk mencari memori tersimpan, **Edit** isi atau kategori, **Hapus** memori, serta menyetujui/menolak kandidat memori baru (`/ingat`).
+   - Ketuk **`Isi ▸`** untuk mencari memori tersimpan, mengatur **Simpan Otomatis ON/OFF**, **Hapus Semua**, **Edit** isi atau kategori, **Pulihkan** versi lama, dan **Hapus** memori (`/ingat`).
 4. **Akses Storage** (`Isi ▸`)
    - Memberi/mencabut izin agen terhadap folder kerja `/sdcard/Download/cyhoedduss-storage`.
    - Ketuk **`Isi ▸`** untuk melihat daftar folder (termasuk folder kosong), daftar file, **Lihat Isi** file teks secara *read-only*, serta mengelola bagian **SAMPAH (`.trash`)** dengan tombol **Pulihkan** atau **Kosongkan Sampah**.

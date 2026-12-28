@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.7.4] - 2026-12-28
+
+### Changed
+- **Smart Memory Otomatis:** preferensi, keputusan, aturan tahan lama, dan fakta proyek dari pesan pengguna kini langsung disimpan terenkripsi tanpa antrean persetujuan (`save_memory` & `auto_save_memories`).
+- **Filter ketat:** melewati rahasia/kredensial (`api_key`, `password`, `token`, `sk-`, `AIza`, `ghp_`, deret 12+ digit), pertanyaan, blok kode/URL, frasa sementara, serta giliran yang membaca web atau file. Kalimat rahasia di pesan campuran dilewati tanpa menggagalkan kalimat fakta lain.
+- **Perintah `/ingat` dirampingkan:** aktif `/ingat TEKS`, `/ingat daftar`, `/ingat edit NOMOR TEKS`, `/ingat hapus NOMOR`, `/ingat hapus semua` (dengan konfirmasi / `semua ya` di Telegram), `/ingat pulihkan NOMOR`, dan `/ingat on|off`. Perintah lama `setujui`, `tolak`, `patch`, dan `ekstrak` dihapus.
+- **Web Chat & Telegram UI:** panel Smart Memory di Web menampilkan tombol **`Simpan Otomatis: ON/OFF`**, **`Hapus Semua`**, serta tombol **`Pulihkan`** per kartu memori yang memiliki riwayat. Telegram menggunakan `build_memory_list_keyboard` (`↩ Pulihkan` / `🗑 Hapus`).
+
+### Fixed
+- **Hapus sesi Web Chat (`delete_session`):** kini ikut membersihkan ringkasan sesi (`delete_history_thread`) sambil tetap menjaga seluruh memori jangka panjang utuh.
+- **Ringkasan sesi vs auto-save:** memisahkan `update_summary_from_history()` dari `auto_save_memories()` dan menangkap `cyhoedduss_smart_memory.errors.ValidationError` agar pesan uji/lama yang mengandung pola kredensial tidak memblokir penyimpanan otomatis pesan berikutnya.
+- **`ConfigManager.get()`:** memperbaiki pemanggilan `smart_memory_auto_save` menjadi 1 argumen.
+
+### Tests
+- `1112 passed, 3 skipped` (termasuk `tests/test_v374_smart_memory.py`).
+
 ## [3.7.3] - 2026-12-28
 
 ### Security & Perbaikan
