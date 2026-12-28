@@ -2914,22 +2914,36 @@
     }
     if (undoButton) {
         undoButton.addEventListener("click", async () => {
+            if (undoButton.disabled) return;
             undoButton.disabled = true;
+            setStatus("Menjalankan undo...");
             try {
-                const resp = await fetch(endpoint("/api/undo"), {
+                const res = await fetch(endpoint("/api/undo"), {
                     method: "POST",
                     credentials: "same-origin",
                     cache: "no-store",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({})
                 });
-                const data = await resp.json().catch(() => ({}));
-                const msg = data.message || (data.undone ? "Perubahan terakhir dibatalkan." : "Tidak ada perubahan yang bisa dibatalkan.");
-                if (typeof setStatus === "function") setStatus(msg, !resp.ok);
-                else alert(msg);
-            } catch (_) {
-                if (typeof setStatus === "function") setStatus("Gagal menjalankan /undo.", true);
-                else alert("Gagal menjalankan /undo.");
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && (data.undone || data.ok)) {
+                    const detail = data.message || data.label || data.path || "Aksi file terakhir dibatalkan.";
+                    appendStatusBanner(`↩ Undo berhasil: ${detail}`, false);
+                    setStatus("Undo berhasil");
+                } else if (data.status === "empty") {
+                    appendStatusBanner("↩ Tidak ada aksi file yang bisa di-undo.", false);
+                    setStatus("Tidak ada aksi untuk undo");
+                } else if (data.status === "stale") {
+                    appendStatusBanner("↩ Undo dibatalkan: riwayat sudah berubah.", true);
+                    setStatus("Undo kadaluarsa");
+                } else {
+                    const err = data.error || data.message || "Gagal menjalankan undo.";
+                    appendStatusBanner(`↩ Undo gagal: ${err}`, true);
+                    setStatus("Undo gagal");
+                }
+            } catch (_err) {
+                appendStatusBanner("↩ Undo gagal: tidak dapat terhubung ke server.", true);
+                setStatus("Koneksi terputus");
             } finally {
                 undoButton.disabled = false;
             }
