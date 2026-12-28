@@ -178,3 +178,96 @@ def test_edit_for_agent_preserves_crlf_line_endings(tmp_path):
 
     mgr.edit_for_agent("win.txt", "dua\ntiga", "DUA\nTIGA")
     assert target.read_bytes() == b"satu\r\nDUA\r\nTIGA\r\n"
+
+
+def test_read_for_agent_archive_zip_truncates_over_50_entries(tmp_path):
+    import zipfile
+    from cyhoedduss.storage.file_storage import FileStorageManager
+
+    mgr = FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+    zpath = tmp_path / "storage" / "banyak.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        for i in range(65):
+            zf.writestr(f"file_{i}.txt", "ok")
+
+    out = mgr.read_for_agent("banyak.zip")
+    assert "Arsip: banyak.zip" in out
+    assert "... (+15 entri lainnya)" in out
+
+
+def test_read_for_agent_archive_tar_truncates_and_flags_symlink(tmp_path):
+    import io
+    import tarfile
+    from cyhoedduss.storage.file_storage import FileStorageManager
+
+    mgr = FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+    tpath = tmp_path / "storage" / "banyak.tar.gz"
+    with tarfile.open(tpath, "w:gz") as tf:
+        sym = tarfile.TarInfo(name="link_luar")
+        sym.type = tarfile.SYMTYPE
+        sym.linkname = "/etc/passwd"
+        tf.addfile(sym)
+        for i in range(55):
+            data = b"hi"
+            info = tarfile.TarInfo(name=f"f_{i}.txt")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+    out = mgr.read_for_agent("banyak.tar.gz")
+    assert "ditandai: tautan/path tidak aman" in out
+    assert "... (+6 entri lainnya)" in out
+    assert "Peringatan: 1 entri" in out
+
+
+def test_read_for_agent_archive_rejects_too_many_entries(tmp_path, monkeypatch):
+    import io
+    import tarfile
+    import zipfile
+    import pytest
+    from cyhoedduss.errors import ValidationError
+    from cyhoedduss.storage import file_storage
+
+    mgr = file_storage.FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+    monkeypatch.setattr(file_storage, "MAX_ARCHIVE_ENTRIES", 5)
+
+    zpath = tmp_path / "storage" / "penuh.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        for i in range(6):
+            zf.writestr(f"a_{i}.txt", "x")
+    with pytest.raises(ValidationError, match="terlalu banyak entri"):
+        mgr.read_for_agent("penuh.zip")
+
+    tpath = tmp_path / "storage" / "penuh.tar.gz"
+    with tarfile.open(tpath, "w:gz") as tf:
+        for i in range(6):
+            data = b"x"
+            info = tarfile.TarInfo(name=f"a_{i}.txt")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    with pytest.raises(ValidationError, match="terlalu banyak entri"):
+        mgr.read_for_agent("penuh.tar.gz")
+
+
+def test_read_for_agent_archive_rejects_malformed_and_oversized(tmp_path, monkeypatch):
+    import zipfile
+    import pytest
+    from cyhoedduss.errors import ValidationError
+    from cyhoedduss.storage import file_storage
+
+    mgr = file_storage.FileStorageManager(root_dir=tmp_path / "storage")
+    mgr.ensure_ready()
+
+    bad = tmp_path / "storage" / "rusak.zip"
+    bad.write_bytes(b"bukan zip valid sama sekali")
+    with pytest.raises(ValidationError, match="Gagal membaca arsip"):
+        mgr.read_for_agent("rusak.zip")
+
+    monkeypatch.setattr(file_storage, "MAX_ARCHIVE_UNPACKED_BYTES", 10)
+    big = tmp_path / "storage" / "besar.zip"
+    with zipfile.ZipFile(big, "w") as zf:
+        zf.writestr("isi.txt", "0123456789ABCDEF")
+    with pytest.raises(ValidationError, match="melebihi batas"):
+        mgr.read_for_agent("besar.zip")

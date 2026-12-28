@@ -13,6 +13,7 @@ import os
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,10 @@ from . import proot_sandbox as _proot_sb
 
 MAX_STORAGE_FILE_BYTES = 50 * 1024 * 1024  # 50 MB
 CHUNK_SIZE = 64 * 1024
+MAX_ARCHIVE_ENTRIES = 10_000
+MAX_ARCHIVE_LIST_ITEMS = 50
+MAX_ARCHIVE_UNPACKED_BYTES = 512 * 1024 * 1024  # 512 MB
+MAX_ARCHIVE_MEMBER_NAME_LEN = 512
 
 TEXT_CODE_EXTENSIONS = frozenset(
     {
@@ -72,6 +77,124 @@ def _split_name_and_ext(filename: str) -> tuple[str, str]:
         return filename[:-7], ".tar.gz"
     path = Path(filename)
     return path.stem, path.suffix.lower()
+
+
+def _read_zip_eocd_entry_count(target: Path) -> int | None:
+    """Read total central-directory entries from ZIP EOCD before infolist()."""
+    file_size = target.stat().st_size
+    tail_len = min(file_size, 0xFFFF + 22)
+    if tail_len < 22:
+        return None
+    with target.open("rb") as handle:
+        handle.seek(file_size - tail_len)
+        tail = handle.read(tail_len)
+    pos = tail.rfind(b"PK\x05\x06")
+    while pos != -1:
+        if pos + 22 <= len(tail):
+            comment_len = struct.unpack_from("<H", tail, pos + 20)[0]
+            if pos + 22 + comment_len == len(tail):
+                total_entries = struct.unpack_from("<H", tail, pos + 10)[0]
+                if total_entries == 0xFFFF:
+                    return None
+                return total_entries
+        pos = tail.rfind(b"PK\x05\x06", 0, pos)
+    return None
+
+
+def _is_unsafe_archive_member_name(name: str) -> bool:
+    """Flag excessively long, absolute, drive-prefixed, or traversal member names."""
+    if not name or len(name) > MAX_ARCHIVE_MEMBER_NAME_LEN:
+        return True
+    if name.startswith(("/", "\\")):
+        return True
+    if re.match(r"^[A-Za-z]:", name):
+        return True
+    normalized = name.replace("\\", "/")
+    return ".." in Path(normalized).parts
+
+
+def _inspect_archive_safely(
+    target: Path,
+    ext: str,
+    *,
+    max_chars: int = 6000,
+) -> str:
+    """Inspect ZIP/TAR archive metadata safely with entry and size caps."""
+    size = target.stat().st_size
+    lines = [
+        f"Arsip: {target.name} ({format_size(size)})",
+        f"Daftar isi (maksimal {MAX_ARCHIVE_LIST_ITEMS} entri):",
+    ]
+    total_entries = 0
+    total_unpacked = 0
+    flagged_count = 0
+
+    try:
+        if ext == ".zip":
+            eocd_count = _read_zip_eocd_entry_count(target)
+            if eocd_count is not None and eocd_count > MAX_ARCHIVE_ENTRIES:
+                raise ValidationError(
+                    f"Arsip memiliki terlalu banyak entri (maksimal {MAX_ARCHIVE_ENTRIES})."
+                )
+            with zipfile.ZipFile(target, "r") as zf:
+                all_infos = zf.infolist()
+                total_entries = len(all_infos)
+                if total_entries > MAX_ARCHIVE_ENTRIES:
+                    raise ValidationError(
+                        f"Arsip memiliki terlalu banyak entri (maksimal {MAX_ARCHIVE_ENTRIES})."
+                    )
+                for idx, info in enumerate(all_infos):
+                    total_unpacked += max(0, int(info.file_size))
+                    if total_unpacked > MAX_ARCHIVE_UNPACKED_BYTES:
+                        raise ValidationError(
+                            f"Ukuran isi arsip melebihi batas ({format_size(MAX_ARCHIVE_UNPACKED_BYTES)})."
+                        )
+                    is_symlink = ((info.external_attr >> 16) & 0o170000) == 0o120000
+                    is_unsafe = is_symlink or _is_unsafe_archive_member_name(info.filename)
+                    if is_unsafe:
+                        flagged_count += 1
+                    if idx < MAX_ARCHIVE_LIST_ITEMS:
+                        suffix = " [ditandai: tautan/path tidak aman]" if is_unsafe else ""
+                        lines.append(
+                            f"- {info.filename} ({format_size(info.file_size)}){suffix}"
+                        )
+        else:
+            with tarfile.open(target, "r:gz") as tf:
+                for idx, member in enumerate(tf):
+                    if idx >= MAX_ARCHIVE_ENTRIES:
+                        raise ValidationError(
+                            f"Arsip memiliki terlalu banyak entri (maksimal {MAX_ARCHIVE_ENTRIES})."
+                        )
+                    total_entries = idx + 1
+                    total_unpacked += max(0, int(member.size))
+                    if total_unpacked > MAX_ARCHIVE_UNPACKED_BYTES:
+                        raise ValidationError(
+                            f"Ukuran isi arsip melebihi batas ({format_size(MAX_ARCHIVE_UNPACKED_BYTES)})."
+                        )
+                    is_unsafe = (
+                        member.issym()
+                        or member.islnk()
+                        or _is_unsafe_archive_member_name(member.name)
+                    )
+                    if is_unsafe:
+                        flagged_count += 1
+                    if idx < MAX_ARCHIVE_LIST_ITEMS:
+                        suffix = " [ditandai: tautan/path tidak aman]" if is_unsafe else ""
+                        lines.append(
+                            f"- {member.name} ({format_size(member.size)}){suffix}"
+                        )
+    except ValidationError:
+        raise
+    except (zipfile.BadZipFile, tarfile.TarError, MemoryError, OSError, EOFError, ValueError) as exc:
+        raise ValidationError(f"Gagal membaca arsip '{target.name}': {exc}") from exc
+
+    if total_entries > MAX_ARCHIVE_LIST_ITEMS:
+        lines.append(f"... (+{total_entries - MAX_ARCHIVE_LIST_ITEMS} entri lainnya)")
+    if flagged_count > 0:
+        lines.append(
+            f"Peringatan: {flagged_count} entri memiliki tautan atau path tidak aman."
+        )
+    return "\n".join(lines)[:max_chars]
 
 
 def _classify_kind(ext: str) -> str:
@@ -757,29 +880,7 @@ class FileStorageManager:
             return text
 
         if kind == "archive":
-            lines = [
-                f"Arsip: {target.name} ({format_size(size)})",
-                "Daftar isi (maksimal 50 entri):",
-            ]
-            if ext == ".zip":
-                with zipfile.ZipFile(target, "r") as zf:
-                    infos = zf.infolist()[:50]
-                    for info in infos:
-                        lines.append(
-                            f"- {info.filename} ({format_size(info.file_size)})"
-                        )
-                    if len(zf.infolist()) > 50:
-                        lines.append(
-                            f"... (+{len(zf.infolist()) - 50} entri lainnya)"
-                        )
-            else:
-                with tarfile.open(target, "r:gz") as tf:
-                    members = tf.getmembers()[:50]
-                    for member in members:
-                        lines.append(
-                            f"- {member.name} ({format_size(member.size)})"
-                        )
-            return "\n".join(lines)[:max_chars]
+            return _inspect_archive_safely(target, ext, max_chars=max_chars)
 
         if kind == "image":
             return (
