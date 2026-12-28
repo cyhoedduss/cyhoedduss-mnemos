@@ -94,10 +94,12 @@
                         <span class="setting-manage-btn setting-manage-spacer" aria-hidden="true"></span>
                     </div>
                     <div class="setting-item">
-                        <label class="setting-row">
-                            <span>Mode Seimbang</span>
-                            <input id="setting-safety-balanced" class="switch-input" type="checkbox">
-                            <span class="switch-track"></span>
+                        <label class="setting-row" for="setting-safety-mode">
+                            <span>Mode Keamanan</span>
+                            <select id="setting-safety-mode" class="setting-select" aria-label="Pilih Mode Keamanan">
+                                <option value="safe">1. Aman</option>
+                                <option value="balanced">2. Seimbang</option>
+                            </select>
                         </label>
                         <button id="manage-izin" class="setting-manage-btn" type="button" title="Lihat &amp; Kelola Izin Tersimpan" aria-label="Lihat Izin Tersimpan">Izin ▸</button>
                     </div>
@@ -179,6 +181,13 @@
 
             <form id="message-form" class="composer">
                 <input id="file-input" type="file" hidden />
+                <button
+                    id="undo-button"
+                    type="button"
+                    class="attach-button undo-shortcut-btn"
+                    title="Batalkan aksi storage terakhir (/undo)"
+                    aria-label="Batalkan aksi storage terakhir"
+                >↩</button>
                 <button
                     id="attach-button"
                     type="button"

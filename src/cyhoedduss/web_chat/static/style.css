@@ -1638,3 +1638,18 @@ html, body {
 .confirm-btn-no { background: #ef4444; color: #ffffff; }
 .confirm-btn-yes:disabled, .confirm-btn-no:disabled { opacity: 0.6; cursor: default; }
 .confirm-bubble-status { font-size: 12px; color: var(--muted, #b5ae9e); margin-top: 2px; }
+
+/* v3.7.2: Mode Keamanan select & shortcut Undo */
+.setting-select {
+    background: #141210;
+    color: #ffd700;
+    border: 1px solid #f5a623;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.undo-shortcut-btn {
+    color: #ffd700;
+    border-color: rgba(245, 166, 35, 0.55);
+}

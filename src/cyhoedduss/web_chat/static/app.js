@@ -1429,7 +1429,9 @@
             providerLabel.textContent = state.provider_label;
         }
         if (settingSafetyBalanced && state.settings) {
-            settingSafetyBalanced.checked = state.settings.safety_mode === "balanced";
+            if (typeof settingSafetyMode !== "undefined" && settingSafetyMode) {
+                settingSafetyMode.value = state.settings.safety_mode === "balanced" ? "balanced" : "safe";
+            }
         }
 
         if (sessionList) {
@@ -2132,7 +2134,8 @@
     const manageMemoryBtn = document.getElementById("manage-memory");
     const manageStorageBtn = document.getElementById("manage-storage");
     const manageIzinBtn = document.getElementById("manage-izin");
-    const settingSafetyBalanced = document.getElementById("setting-safety-balanced");
+    const settingSafetyMode = document.getElementById("setting-safety-mode");
+    const undoButton = document.getElementById("undo-button");
     const manageModal = document.getElementById("manage-modal");
     const manageBackdrop = document.getElementById("manage-backdrop");
     const manageClose = document.getElementById("manage-close");
@@ -2853,7 +2856,9 @@
         const taintText = (data.taint_flags && data.taint_flags.length)
             ? data.taint_flags.join(", ")
             : "bersih";
-        summary.textContent = `Mode aktif: ${data.safety_mode_label || "Aman"} · Taint: ${taintText} · Python & aksi RISKY tetap wajib konfirmasi.`;
+        const grantCount = Object.keys(data.grants || {}).length;
+        const safeLabel = data.safety_mode === "balanced" ? "2. Seimbang" : "1. Aman";
+        summary.textContent = `Mode aktif: ${safeLabel} · Izin tersimpan: ${grantCount} provider · Taint: ${taintText} · Python & aksi RISKY tetap wajib konfirmasi.`;
         manageBody.appendChild(summary);
 
         const grants = data.grants || {};
@@ -2898,12 +2903,36 @@
         }
     }
 
-    if (settingSafetyBalanced) {
-        settingSafetyBalanced.addEventListener("change", async () => {
-            const mode = settingSafetyBalanced.checked ? "balanced" : "safe";
+    if (settingSafetyMode) {
+        settingSafetyMode.addEventListener("change", async () => {
+            const prev = settingSafetyMode.value === "balanced" ? "safe" : "balanced";
+            const mode = settingSafetyMode.value === "balanced" ? "balanced" : "safe";
             const res = await runModalAction({ action: "set_safety_mode", mode });
             if (!res || !res.ok) {
-                settingSafetyBalanced.checked = !settingSafetyBalanced.checked;
+                settingSafetyMode.value = prev;
+            }
+        });
+    }
+    if (undoButton) {
+        undoButton.addEventListener("click", async () => {
+            undoButton.disabled = true;
+            try {
+                const resp = await fetch(endpoint("/api/undo"), {
+                    method: "POST",
+                    credentials: "same-origin",
+                    cache: "no-store",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({})
+                });
+                const data = await resp.json().catch(() => ({}));
+                const msg = data.message || (data.undone ? "Perubahan terakhir dibatalkan." : "Tidak ada perubahan yang bisa dibatalkan.");
+                if (typeof setStatus === "function") setStatus(msg, !resp.ok);
+                else alert(msg);
+            } catch (_) {
+                if (typeof setStatus === "function") setStatus("Gagal menjalankan /undo.", true);
+                else alert("Gagal menjalankan /undo.");
+            } finally {
+                undoButton.disabled = false;
             }
         });
     }
