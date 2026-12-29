@@ -226,34 +226,33 @@ def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     for match in _CODE_FENCE_RE.finditer(text):
         candidates.append(match.group(1).strip())
 
-    if True:
-        start = text.find("{")
-        while start != -1:
-            depth = 0
-            in_string = False
-            escape = False
-            for idx in range(start, len(text)):
-                ch = text[idx]
-                if in_string:
-                    if escape:
-                        escape = False
-                    elif ch == "\\":
-                        escape = True
-                    elif ch == '"':
-                        in_string = False
-                else:
-                    if ch == '"':
-                        in_string = True
-                    elif ch == "{":
-                        depth += 1
-                    elif ch == "}":
-                        depth -= 1
-                        if depth == 0:
-                            snippet = text[start:idx + 1]
-                            if "tool_call" in snippet:
-                                candidates.append(snippet)
-                            break
-            start = text.find("{", start + 1)
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        in_string = False
+        escape = False
+        for idx in range(start, len(text)):
+            ch = text[idx]
+            if in_string:
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif ch == '"':
+                    in_string = False
+            else:
+                if ch == '"':
+                    in_string = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        snippet = text[start:idx + 1]
+                        if "tool_call" in snippet:
+                            candidates.append(snippet)
+                        break
+        start = text.find("{", start + 1)
 
     for raw in candidates:
         try:

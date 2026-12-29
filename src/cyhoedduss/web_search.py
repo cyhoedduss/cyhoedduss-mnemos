@@ -340,7 +340,7 @@ class DuckDuckGoWebSearchClient:
                 return cached
 
         base_headers = {
-            "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-NEXUS/1.0",
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-MNEMOS",
             "Accept": "text/html,text/plain,application/xhtml+xml",
         }
         current_url = url
@@ -446,7 +446,7 @@ class DuckDuckGoWebSearchClient:
             return context_text, sources
 
         headers = {
-            "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-NEXUS/1.0",
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) CYHOEDDUSS-MNEMOS",
             "Accept": "text/html,application/xhtml+xml",
         }
         try:

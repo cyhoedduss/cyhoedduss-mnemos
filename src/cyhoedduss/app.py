@@ -1067,7 +1067,7 @@ class NexusApplication:
         has_suspend = ui is not None and callable(getattr(ui, "suspend_call", None))
 
         def _say(msg=""):
-            if has_suspend and ui.__class__.__name__ != "PlainTerminalUI":
+            if has_suspend and ui.__class__.__name__ != "PlainTerminalConversationUI":
                 out = getattr(sys, "__stdout__", None) or sys.stdout
                 try:
                     out.write(f"{msg}\n")
@@ -1106,7 +1106,7 @@ class NexusApplication:
                     res = encrypt_text_to_file(plain_text, dest, pw1)
                     return ("msg", f"Terenkripsi aman: {res['name']} ({res['size_bytes']} B)")
 
-                if has_suspend and ui.__class__.__name__ != "PlainTerminalUI":
+                if has_suspend and ui.__class__.__name__ != "PlainTerminalConversationUI":
                     storage_items = self.file_storage.list_files()
                     _say(f"Folder storage: {self.file_storage.root_dir}")
                     if not storage_items:
@@ -5530,12 +5530,6 @@ class NexusApplication:
             self.output(
                 "Snapshot sebelumnya dipertahankan jika tersedia."
             )
-
-    def _terminal_input(self, prompt=""):
-        ui = getattr(self, "_conversation_ui", None)
-        if ui is not None and callable(getattr(ui, "suspend_call", None)):
-            return ui.suspend_call(self.input_fn, prompt)
-        return self.input_fn(prompt)
 
     def _secret_input(self, prompt):
         ui = getattr(self, "_conversation_ui", None)

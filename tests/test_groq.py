@@ -440,3 +440,23 @@ def test_groq_normal_request_does_not_enable_browser_search():
     assert "tools" not in payload
     assert "tool_choice" not in payload
     assert "stream" not in payload
+
+
+def test_groq_error_detail_parsed_beyond_2048_bytes():
+    padding = "x" * 2500
+    body = json.dumps({
+        "debug_padding": padding,
+        "error": {"message": "Rate limit reached after padding"},
+    }).encode("utf-8")
+    assert len(body) > 2048
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, content=body, headers={"content-type": "application/json"})
+
+    transport = GroqHTTPTransport(httpx_transport=httpx.MockTransport(handler))
+    payload = {"model": "test-model", "messages": [{"role": "user", "content": "Hello"}]}
+
+    with pytest.raises(ProviderError) as exc_info:
+        asyncio.run(transport.create_chat_completion(payload, "gsk_test_key"))
+
+    assert "Rate limit reached after padding" in str(exc_info.value)

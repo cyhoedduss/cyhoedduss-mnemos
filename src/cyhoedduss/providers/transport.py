@@ -743,7 +743,7 @@ class GroqHTTPTransport:
             "Authorization": f"Bearer {credential}",
             "content-type": "application/json",
             "accept": "text/event-stream",
-            "User-Agent": "CYHOEDDUSS-MNEMOS/2.4",
+            "User-Agent": "CYHOEDDUSS-MNEMOS",
         }
         text_parts = []
         tool_calls_acc: dict[int, dict[str, Any]] = {}
@@ -870,7 +870,7 @@ class GroqHTTPTransport:
             "Authorization": f"Bearer {credential}",
             "content-type": "application/json",
             "accept": "application/json",
-            "User-Agent": "CYHOEDDUSS-MNEMOS/2.4",
+            "User-Agent": "CYHOEDDUSS-MNEMOS",
         }
 
         try:
@@ -891,7 +891,7 @@ class GroqHTTPTransport:
                         err_detail = ""
                         try:
                             raw_err = await response.aread()
-                            parsed_err = json.loads(raw_err[:2048].decode("utf-8", errors="ignore"))
+                            parsed_err = json.loads(raw_err[:65536].decode("utf-8", errors="ignore"))
                             if isinstance(parsed_err, Mapping):
                                 eobj = parsed_err.get("error")
                                 if isinstance(eobj, Mapping) and eobj.get("message"):
