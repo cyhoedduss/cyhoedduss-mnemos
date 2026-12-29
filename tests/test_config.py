@@ -215,6 +215,7 @@ def test_legacy_smart_memory_setting_is_ignored_and_not_resaved(tmp_path):
         '{"smart_memory_enabled": "obsolete", "request_timeout": 45}',
         encoding="utf-8",
     )
+    path.chmod(0o600)
 
     manager = ConfigManager(path)
     settings = manager.load()
