@@ -352,8 +352,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
                 self._reply_json(503, {"error": "undo_unavailable"})
                 return
             undo_id = None
-            raw_len = self.headers.get("Content-Length")
-            if raw_len and str(raw_len).strip() not in ("0", ""):
+            lengths = self.headers.get_all("Content-Length", [])
+            if any(str(v).strip() not in ("0", "") for v in lengths):
                 payload, error = self._read_body()
                 if error:
                     self._reply_json(400, {"error": error})
@@ -363,7 +363,8 @@ def create_handler(token, static_dir, ui=None, session=None, provider_label=None
             try:
                 result = target_ui.run_undo(undo_id)
             except Exception as exc:
-                self._reply_json(409, {"ok": False, "undone": False, "error": str(exc)})
+                error_log.capture_error(exc, "web.undo_failed")
+                self._reply_json(409, {"ok": False, "undone": False, "error": "undo_failed"})
                 return
             if result is None:
                 self._reply_json(503, {"error": "undo_unavailable"})

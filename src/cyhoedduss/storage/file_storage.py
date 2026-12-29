@@ -22,6 +22,7 @@ from uuid import uuid4
 import tarfile
 import zipfile
 
+from .. import error_log
 from ..errors import ValidationError
 from . import proot_sandbox as _proot_sb
 
@@ -471,7 +472,8 @@ class FileStorageManager:
             return {"syntax_ok": True}
         except SyntaxError as exc:
             return {"syntax_ok": False, "syntax_error": f"baris {exc.lineno or '?'}, kolom {exc.offset or '?'}: {exc.msg}"}
-        except Exception:
+        except Exception as exc:
+            error_log.capture_error(exc, "storage.syntax_check_failed")
             return {}
 
     def _backup_to_trash(self, target: Path, root: Path) -> str:
@@ -904,8 +906,8 @@ class FileStorageManager:
                     if len(joined) > max_chars:
                         return joined[:max_chars] + "\n... [isi PDF dipotong]"
                     return joined
-            except Exception:
-                pass
+            except Exception as exc:
+                error_log.capture_error(exc, "storage.pdf_extract_failed")
             return (
                 f"File PDF: {target.name} ({format_size(size)}). "
                 "Ekstraksi teks PDF tidak tersedia atau PDF berupa gambar."
@@ -1232,7 +1234,8 @@ class FileStorageManager:
                 continue
             try:
                 content = fpath.read_text(encoding="utf-8")
-            except Exception:
+            except Exception as exc:
+                error_log.capture_error(exc, "storage.search_read_failed")
                 continue
             for lineno, line in enumerate(content.splitlines(), 1):
                 if _match(line):
@@ -1816,8 +1819,8 @@ class FileStorageManager:
                 try:
                     ws.clean_job(jid)
                     jid, container_root = "", ""
-                except Exception:
-                    pass
+                except Exception as exc:
+                    error_log.capture_error(exc, "storage.proot_cleanup_failed")
             return {
                 "script": rel_script, "backend": "proot-debian", "job_id": jid,
                 "proot_job_dir": container_root, "artifacts": artifacts,
@@ -1931,8 +1934,8 @@ class FileStorageManager:
             except Exception:
                 try:
                     self._proot_workspace().clean_job(jid)
-                except Exception:
-                    pass
+                except Exception as clean_exc:
+                    error_log.capture_error(clean_exc, "storage.proot_cleanup_failed")
                 raise
             if res.get("returncode") == 0:
                 self._export_proot_outputs(root, res, inputs)

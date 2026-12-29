@@ -1,5 +1,18 @@
 # Changelog
 
+## [4.0.2] - 2026-12-29
+
+### Diperbaiki
+- **Brankas interaktif di Hermes/Curses (`src/cyhoedduss/app.py`):** seluruh wizard `/brankas encrypt|decrypt` dibungkus satu `ui.suspend_call(_run_interactive)` dan opsi/menu ditulis langsung ke `sys.__stdout__` saat terminal *suspend* (Plain Terminal tetap lewat `self.output`), lalu hasil akhir kembali ke scrollback.
+- **Guard `/vault` jarak jauh (`src/cyhoedduss/app.py`):** penolakan `is_remote` dipusatkan di `_vault_command` untuk `init|unlock|add|remove` agar aman di Web Chat maupun Telegram (`/vault status|list|lock` tetap berjalan).
+- **Reset `_pending_python_exec` (`src/cyhoedduss/app.py`):** dibersihkan bersama `_pending_images` saat `/new`, `/history continue`, dan hapus sesi aktif.
+- **Hardening `/api/undo` (`src/cyhoedduss/web_chat/handlers.py`):** validasi `Content-Length` memakai `get_all`, error dicatat lewat `error_log` (`web.undo_failed`), dan respons mengembalikan pesan aman (`undo_failed`).
+
+### Ditambahkan
+- **Logging selektif (`agent_loop.py`, `storage/file_storage.py`):** pencatatan error non-UI yang sebelumnya tertelan diam-diam (`agent.native_tool_fallback`, `agent.on_tool_call_failed`, `agent.muat_tool_parse_failed`, `agent.todo_status_failed`, `storage.syntax_check_failed`, `storage.pdf_extract_failed`, `storage.search_read_failed`, `storage.proot_cleanup_failed`).
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** pengujian otomatis Python `3.11` & `3.12` serta `bash -n installer.sh` pada setiap push ke `master` dan PR.
+- **Tes regresi:** `tests/test_batch_audit_fixes.py` (6 tes).
+
 ## [4.0.1] - 2026-12-29
 
 ### Diperbaiki

@@ -756,7 +756,7 @@ class AgentLoopRunner:
                     )
                 )
                 if use_native_tools and not is_transient:
-                    first_err = " ".join(str(exc).split())[:120]
+                    error_log.capture_error(exc, "agent.native_tool_fallback")
                     try:
                         if "tool choice is none" in err_low or "tool_use_failed" in err_low:
                             last_response = await self.send_fn(
@@ -862,8 +862,8 @@ class AgentLoopRunner:
                         if self.on_tool_call is not None:
                             try:
                                 self.on_tool_call(tool_name, arguments)
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                error_log.capture_error(exc, "agent.on_tool_call_failed")
                         cache_key = (
                             f"{sig_key}|lim={self.tool_output_limits.get(tool_name, self.max_tool_output_chars)}"
                             if tool_name == "read_url"
@@ -902,8 +902,8 @@ class AgentLoopRunner:
                                     for _lt in _muat_payload["loaded"]:
                                         if isinstance(_lt, str) and _lt and _lt not in newly_loaded_tools:
                                             newly_loaded_tools.append(_lt)
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                error_log.capture_error(exc, "agent.muat_tool_parse_failed")
                         if not tool_output.startswith(("[TOOL_ERROR]", "[TOOL_DENIED]")):
                             if self.taint_state is not None and hasattr(self.taint_state, "mark_tool_used"):
                                 self.taint_state.mark_tool_used(tool_name)
@@ -957,8 +957,11 @@ class AgentLoopRunner:
 
         todo_note = ""
         if self.todo_status_fn is not None:
-            try: todo_note = (self.todo_status_fn() or "").strip()
-            except Exception: todo_note = ""
+            try:
+                todo_note = (self.todo_status_fn() or "").strip()
+            except Exception as exc:
+                error_log.capture_error(exc, "agent.todo_status_failed")
+                todo_note = ""
         if todo_note:
             final_msg = f"{working_message}\n\n[SISA RENCANA KERJA]\n{todo_note}\n\nBatas langkah tool tercapai padahal masih ada langkah rencana kerja yang belum selesai. Rangkum progres yang sudah tercapai, tampilkan daftar sisa langkah, dan tawarkan pengguna mengetik 'lanjutkan' untuk meneruskan proses tanpa memanggil tool lagi."
         else:

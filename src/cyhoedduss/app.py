@@ -1063,86 +1063,114 @@ class NexusApplication:
                 self.output(f"  {idx}. {item.name} ({item.stat().st_size} B)")
             return
 
-        if sub == "encrypt":
-            self.output("Sumber data:")
-            self.output("1. Tulis / tempel teks langsung")
-            self.output("2. Pilih file dari storage")
-            src_mode = self.input_fn("Pilih [1/2] > ").strip()
-            if src_mode not in ("1", "2"):
-                self.output("Dibatalkan.")
-                return
-            root = self.file_storage.ensure_ready()
-            if src_mode == "1":
-                self.output("Masukkan teks (akhiri dengan baris berisi 'END' saja):")
-                lines = []
-                while True:
-                    line = self.input_fn("")
-                    if line.strip() == "END":
-                        break
-                    lines.append(line)
-                plain_text = "\n".join(lines).strip()
-                if not plain_text:
-                    raise ValidationError("Teks tidak boleh kosong.")
-                raw_out = self.input_fn("Nama file hasil (misal rahasia.cyenc) > ").strip()
+        ui = getattr(self, "_conversation_ui", None)
+        has_suspend = ui is not None and callable(getattr(ui, "suspend_call", None))
+
+        def _say(msg=""):
+            if has_suspend and ui.__class__.__name__ != "PlainTerminalUI":
+                out = getattr(sys, "__stdout__", None) or sys.stdout
+                try:
+                    out.write(f"{msg}\n")
+                    out.flush()
+                except Exception:
+                    print(msg, flush=True)
+            else:
+                self.output(msg)
+
+        def _run_interactive():
+            if sub == "encrypt":
+                _say("Sumber data:")
+                _say("1. Tulis / tempel teks langsung")
+                _say("2. Pilih file dari storage")
+                src_mode = self.input_fn("Pilih [1/2] > ").strip()
+                if src_mode not in ("1", "2"):
+                    return ("msg", "Dibatalkan.")
+                root = self.file_storage.ensure_ready()
+                if src_mode == "1":
+                    _say("Masukkan teks (akhiri dengan baris berisi 'END' saja):")
+                    lines = []
+                    while True:
+                        line = self.input_fn("")
+                        if line.strip() == "END":
+                            break
+                        lines.append(line)
+                    plain_text = "\n".join(lines).strip()
+                    if not plain_text:
+                        raise ValidationError("Teks tidak boleh kosong.")
+                    raw_out = self.input_fn("Nama file hasil (misal rahasia.cyenc) > ").strip()
+                    dest = root / normalize_cyenc_name(raw_out)
+                    pw1 = self.secret_fn("Passphrase enkripsi (min 8 karakter): ")
+                    pw2 = self.secret_fn("Ulangi passphrase: ")
+                    if pw1 != pw2:
+                        raise ValidationError("Konfirmasi passphrase tidak cocok.")
+                    res = encrypt_text_to_file(plain_text, dest, pw1)
+                    return ("msg", f"Terenkripsi aman: {res['name']} ({res['size_bytes']} B)")
+
+                if has_suspend and ui.__class__.__name__ != "PlainTerminalUI":
+                    storage_items = self.file_storage.list_files()
+                    _say(f"Folder storage: {self.file_storage.root_dir}")
+                    if not storage_items:
+                        _say("Belum ada file di storage.")
+                    else:
+                        for idx, item in enumerate(storage_items, 1):
+                            _say(f"  {idx}. {item['name']} ({item['size_human']})")
+                else:
+                    self.handle_line("/storage list")
+                target = self.input_fn("Nama atau nomor file sumber > ").strip()
+                src_file = self.file_storage.resolve_file(target)
+                raw_out = self.input_fn(f"Nama hasil [{src_file.name}.cyenc] > ").strip() or f"{src_file.name}.cyenc"
                 dest = root / normalize_cyenc_name(raw_out)
                 pw1 = self.secret_fn("Passphrase enkripsi (min 8 karakter): ")
                 pw2 = self.secret_fn("Ulangi passphrase: ")
                 if pw1 != pw2:
                     raise ValidationError("Konfirmasi passphrase tidak cocok.")
-                res = encrypt_text_to_file(plain_text, dest, pw1)
-                self.output(f"Terenkripsi aman: {res['name']} ({res['size_bytes']} B)")
-                return
+                res = encrypt_file_to_file(src_file, dest, pw1)
+                return ("msg", f"Terenkripsi aman: {res['name']} ({res['size_bytes']} B)")
 
-            self.handle_line("/storage list")
-            target = self.input_fn("Nama atau nomor file sumber > ").strip()
-            src_file = self.file_storage.resolve_file(target)
-            raw_out = self.input_fn(f"Nama hasil [{src_file.name}.cyenc] > ").strip() or f"{src_file.name}.cyenc"
-            dest = root / normalize_cyenc_name(raw_out)
-            pw1 = self.secret_fn("Passphrase enkripsi (min 8 karakter): ")
-            pw2 = self.secret_fn("Ulangi passphrase: ")
-            if pw1 != pw2:
-                raise ValidationError("Konfirmasi passphrase tidak cocok.")
-            res = encrypt_file_to_file(src_file, dest, pw1)
-            self.output(f"Terenkripsi aman: {res['name']} ({res['size_bytes']} B)")
-            return
+            if sub == "decrypt":
+                items = self._list_brankas_files()
+                if not items:
+                    return ("msg", "Belum ada file .cyenc di folder storage.")
+                for idx, item in enumerate(items, 1):
+                    _say(f"  {idx}. {item.name}")
+                pick = self.input_fn("Pilih nomor atau nama file .cyenc > ").strip()
+                target_path = None
+                if pick.isdigit():
+                    num = int(pick)
+                    if 1 <= num <= len(items):
+                        target_path = items[num - 1]
+                else:
+                    for item in items:
+                        if item.name == pick:
+                            target_path = item
+                            break
+                if target_path is None:
+                    raise ValidationError("File .cyenc tidak ditemukan.")
+                pw = self.secret_fn("Masukkan passphrase dekripsi: ")
+                plain_text = decrypt_file_to_text(target_path, pw)
+                _say("1. Tampilkan isi di layar saja (aman)")
+                _say("2. Simpan ke file teks di storage")
+                out_mode = self.input_fn("Pilih [1/2] > ").strip() or "1"
+                if out_mode == "2":
+                    default_name = target_path.name[:-6] if target_path.name.lower().endswith(".cyenc") else f"{target_path.name}.txt"
+                    if "." not in default_name:
+                        default_name = f"{default_name}.txt"
+                    out_name = self.input_fn(f"Nama file output [{default_name}] > ").strip() or default_name
+                    res = self.file_storage.write_for_agent(out_name, plain_text, mode="overwrite")
+                    return ("msg", f"Hasil dekripsi disimpan ke: {res['name']} ({res['size_human']})")
+                return ("content", plain_text)
+            return None
 
-        if sub == "decrypt":
-            items = self._list_brankas_files()
-            if not items:
-                self.output("Belum ada file .cyenc di folder storage.")
-                return
-            for idx, item in enumerate(items, 1):
-                self.output(f"  {idx}. {item.name}")
-            pick = self.input_fn("Pilih nomor atau nama file .cyenc > ").strip()
-            target_path = None
-            if pick.isdigit():
-                num = int(pick)
-                if 1 <= num <= len(items):
-                    target_path = items[num - 1]
-            else:
-                for item in items:
-                    if item.name == pick:
-                        target_path = item
-                        break
-            if target_path is None:
-                raise ValidationError("File .cyenc tidak ditemukan.")
-            pw = self.secret_fn("Masukkan passphrase dekripsi: ")
-            plain_text = decrypt_file_to_text(target_path, pw)
-            self.output("1. Tampilkan isi di layar saja (aman)")
-            self.output("2. Simpan ke file teks di storage")
-            out_mode = self.input_fn("Pilih [1/2] > ").strip() or "1"
-            if out_mode == "2":
-                default_name = target_path.name[:-6] if target_path.name.lower().endswith(".cyenc") else f"{target_path.name}.txt"
-                if "." not in default_name:
-                    default_name = f"{default_name}.txt"
-                out_name = self.input_fn(f"Nama file output [{default_name}] > ").strip() or default_name
-                res = self.file_storage.write_for_agent(out_name, plain_text, mode="overwrite")
-                self.output(f"Hasil dekripsi disimpan ke: {res['name']} ({res['size_human']})")
-            else:
-                self.output("--- ISI BRANKAS ---")
-                self.output(plain_text)
-                self.output("-------------------")
+        result = ui.suspend_call(_run_interactive) if has_suspend else _run_interactive()
+        if not result:
             return
+        kind, payload = result
+        if kind == "msg":
+            self.output(payload)
+        elif kind == "content":
+            self.output("--- ISI BRANKAS ---")
+            self.output(payload)
+            self.output("-------------------")
 
     def _menu_brankas(self):
         while self.running:
@@ -5503,9 +5531,15 @@ class NexusApplication:
                 "Snapshot sebelumnya dipertahankan jika tersedia."
             )
 
+    def _terminal_input(self, prompt=""):
+        ui = getattr(self, "_conversation_ui", None)
+        if ui is not None and callable(getattr(ui, "suspend_call", None)):
+            return ui.suspend_call(self.input_fn, prompt)
+        return self.input_fn(prompt)
+
     def _secret_input(self, prompt):
         ui = getattr(self, "_conversation_ui", None)
-        if ui is not None:
+        if ui is not None and callable(getattr(ui, "suspend_call", None)):
             return ui.suspend_call(self.secret_fn, prompt)
         return self.secret_fn(prompt)
 
@@ -5833,6 +5867,14 @@ class NexusApplication:
             memory.close()
 
     def _vault_command(self, action, provider_id=None):
+        remote = getattr(getattr(self, "_conversation_ui", None), "is_remote", False) is True
+        if remote and action in ("init", "unlock", "add", "remove"):
+            self.output(
+                f"Demi keamanan passphrase dan API key, '/vault {action}' hanya dijalankan "
+                "langsung di terminal Termux."
+            )
+            return
+
         if action == "status":
             self.output(f"Vault: {self.vault.state.value}")
             return
@@ -8749,6 +8791,7 @@ class NexusApplication:
                     self.selected_model = latest_model
                     self.config.update(default_model=latest_model)
 
+            self._pending_python_exec = None
             self._pending_images = ()
             self._active_conversation_id = target_id
             self._active_conversation_provider = self.selected_provider
@@ -8785,6 +8828,7 @@ class NexusApplication:
                     except Exception:
                         pass
                 if self._active_conversation_id == target_id:
+                    self._pending_python_exec = None
                     self._pending_images = ()
                     self._active_conversation_id = None
                     self._active_conversation_provider = None
@@ -9521,6 +9565,7 @@ class NexusApplication:
         elif command.name == "vault":
             self._vault_command(*args)
         elif command.name == "new":
+            self._pending_python_exec = None
             self._pending_images = ()
             self._active_conversation_id = None
             self._active_conversation_provider = None
