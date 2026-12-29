@@ -218,19 +218,39 @@ def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     if not isinstance(text, str) or "tool_call" not in text:
         return None
 
-    candidates: list[str] = []
+    def _try_parse_call(raw: str) -> tuple[str, dict[str, Any]] | None:
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        call = data.get("tool_call")
+        if not isinstance(call, dict):
+            return None
+        name = call.get("name")
+        arguments = call.get("arguments", {})
+        if isinstance(name, str) and name.strip() and isinstance(arguments, dict):
+            return name.strip(), arguments
+        return None
+
     stripped = text.strip()
     if stripped.startswith("{") and stripped.endswith("}"):
-        candidates.append(stripped)
+        parsed = _try_parse_call(stripped)
+        if parsed is not None:
+            return parsed
 
     for match in _CODE_FENCE_RE.finditer(text):
-        candidates.append(match.group(1).strip())
+        parsed = _try_parse_call(match.group(1).strip())
+        if parsed is not None:
+            return parsed
 
     start = text.find("{")
     while start != -1:
         depth = 0
         in_string = False
         escape = False
+        next_pos = start + 1
         for idx in range(start, len(text)):
             ch = text[idx]
             if in_string:
@@ -250,24 +270,13 @@ def parse_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
                     if depth == 0:
                         snippet = text[start:idx + 1]
                         if "tool_call" in snippet:
-                            candidates.append(snippet)
+                            parsed = _try_parse_call(snippet)
+                            if parsed is not None:
+                                return parsed
+                        else:
+                            next_pos = idx + 1
                         break
-        start = text.find("{", start + 1)
-
-    for raw in candidates:
-        try:
-            data = json.loads(raw)
-        except Exception:
-            continue
-        if not isinstance(data, dict):
-            continue
-        call = data.get("tool_call")
-        if not isinstance(call, dict):
-            continue
-        name = call.get("name")
-        arguments = call.get("arguments", {})
-        if isinstance(name, str) and name.strip() and isinstance(arguments, dict):
-            return name.strip(), arguments
+        start = text.find("{", next_pos)
 
     # Fallback A: <tool_call>{"name": ..., "arguments": {...}}</tool_call>
     for match in _XML_JSON_CALL_RE.finditer(text):

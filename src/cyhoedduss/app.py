@@ -2889,8 +2889,8 @@ class NexusApplication:
                     if memory is not None and hasattr(memory, "delete_history_thread"):
                         try:
                             memory.delete_history_thread(target_sid)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            error_log.capture_error(exc, "memory.delete_thread_failed")
                     if self._active_conversation_id == target_sid:
                         self._active_conversation_id = None
                         ui.clear_messages()
@@ -6007,8 +6007,8 @@ class NexusApplication:
                     val = self.vault.get(key_name)
                     if val:
                         api_keys[key_name] = val
-                except Exception:
-                    pass
+                except Exception as exc:
+                    error_log.capture_error(exc, "web_search.vault_key_failed")
         excerpt_limits = {
             "gemini": 3_500,
             "openrouter": 3_500,
@@ -6289,7 +6289,8 @@ class NexusApplication:
             return policy.apply_choice(
                 spec.name, picked, provider_id=provider_id, persist_fn=persist_cb
             )
-        except Exception:
+        except Exception as exc:
+            error_log.capture_error(exc, "permission.apply_choice_failed")
             return False
         finally:
             if ui is not None and hasattr(ui, "begin_activity"):
@@ -8267,8 +8268,8 @@ class NexusApplication:
                 if created_session:
                     try:
                         self.session_manager.delete(session_id)
-                    except Exception:
-                        pass
+                    except Exception as rollback_exc:
+                        error_log.capture_error(rollback_exc, "history.rollback_delete_failed")
                 self._active_conversation_id = None
                 self._active_conversation_provider = None
                 history_warning = (
@@ -8819,8 +8820,8 @@ class NexusApplication:
                 if memory is not None and hasattr(memory, "delete_history_thread"):
                     try:
                         memory.delete_history_thread(target_id)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        error_log.capture_error(exc, "memory.delete_thread_failed")
                 if self._active_conversation_id == target_id:
                     self._pending_python_exec = None
                     self._pending_images = ()
@@ -9567,8 +9568,8 @@ class NexusApplication:
             self._skill_nudge_count = 0
             try:
                 self._get_permission_policy().taint.reset_session()
-            except Exception:
-                pass
+            except Exception as exc:
+                error_log.capture_error(exc, "permission.taint_reset_failed")
             self.output("Sesi percakapan baru siap dimulai.")
         elif command.name == "project":
             self._project_command(*args)

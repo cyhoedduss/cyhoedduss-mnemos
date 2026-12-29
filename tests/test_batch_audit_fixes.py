@@ -103,3 +103,25 @@ def test_file_storage_syntax_check_logs_non_syntax_error(tmp_path: Path, monkeyp
     res = FileStorageManager._check_python_syntax(bad)
     assert res == {}
     assert "storage.syntax_check_failed" in logged
+
+
+def test_parse_tool_call_nested_and_large_non_tool_json():
+    from cyhoedduss.agent_loop import parse_tool_call
+
+    assert parse_tool_call('wrap {"bad": {"tool_call": {"name": "ping", "arguments": {}}}}') == ("ping", {})
+    big = '{"data": ' + ('{"a":1},' * 200) + '{"a":1}}'
+    assert parse_tool_call(big) is None
+
+
+def test_new_session_logs_taint_reset_failure(monkeypatch):
+    logged = []
+    monkeypatch.setattr(error_log, "capture_error", lambda exc, source="app": logged.append(source))
+    app, _ = _plain_app()
+
+    class _BoomTaint:
+        def reset_session(self):
+            raise RuntimeError("boom")
+
+    app._get_permission_policy = lambda: SimpleNamespace(taint=_BoomTaint())
+    app.handle_line("/new")
+    assert "permission.taint_reset_failed" in logged
