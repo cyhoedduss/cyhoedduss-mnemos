@@ -12,6 +12,8 @@ _ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 class WebChatConversationUI:
     """Thread-safe, bounded event adapter for browser conversations."""
 
+    is_remote = True
+
     def __init__(self, max_events=2000):
         if (
             not isinstance(max_events, int)

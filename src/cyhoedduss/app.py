@@ -1046,6 +1046,13 @@ class NexusApplication:
 
     def _handle_brankas_command(self, args):
         sub = args[0] if args else "list"
+        remote = getattr(getattr(self, "_conversation_ui", None), "is_remote", False) is True
+        if remote and sub in ("encrypt", "decrypt"):
+            self.output(
+                f"Demi keamanan passphrase, '/brankas {sub}' hanya dijalankan "
+                "langsung di terminal Termux."
+            )
+            return
         if sub == "list":
             items = self._list_brankas_files()
             self.output(f"Brankas File (.cyenc) di: {self.file_storage.root_dir}")
@@ -3488,6 +3495,9 @@ class NexusApplication:
             if self._turn_forwarded and str(message.get("text") or "").lstrip().startswith("/"):
                 self._send_telegram_text(client, chat_id, "Perintah dari pesan terusan diabaikan.")
                 return
+            if self._turn_forwarded:
+                # Pesan terusan tidak boleh menyetujui skrip yang menunggu.
+                self._pending_python_exec = None
             document = message.get("document")
             if isinstance(document, dict) and document.get("file_id"):
                 self._handle_telegram_document(
@@ -3967,7 +3977,20 @@ class NexusApplication:
             return
 
         caption_text = str(caption or "").strip()
-        if caption_text:
+        if caption_text.startswith("/"):
+            if getattr(self, "_turn_forwarded", False):
+                self._send_telegram_text(client, chat_id, "Perintah dari pesan terusan diabaikan.")
+                return
+            from .telegram_bot.client import translate_telegram_command
+
+            command, reply = translate_telegram_command(caption_text)
+            if reply is not None:
+                self._send_telegram_text(client, chat_id, reply)
+                return
+            self._run_telegram_command_with_progress(
+                client, ui, chat_id, command, is_chat=not command.startswith("/")
+            )
+        elif caption_text:
             self._run_telegram_command_with_progress(
                 client, ui, chat_id, caption_text, is_chat=True
             )
@@ -4077,6 +4100,9 @@ class NexusApplication:
                 self.handle_line(command_line)
             except (CyhoeddussError, ValueError) as exc:
                 err_holder.append(exc)
+            except Exception as exc:
+                error_log.capture_error(exc, "telegram.command_failed")
+                err_holder.append("Terjadi kesalahan internal. Cek /logs.")
             finally:
                 done.set()
 
@@ -8555,7 +8581,7 @@ class NexusApplication:
                 if not confirmed:
                     if getattr(self, "_conversation_ui", None) is not None:
                         self.output(
-                            f"Untuk menghapus SEMUA ({len(memories)}) memori jangka panjang dari Web/Telegram, "
+                            f"Untuk menghapus SEMUA ({len(memories)}) memori jangka panjang, "
                             "kirim perintah '/ingat hapus semua ya'."
                         )
                         return
@@ -8723,6 +8749,7 @@ class NexusApplication:
                     self.selected_model = latest_model
                     self.config.update(default_model=latest_model)
 
+            self._pending_images = ()
             self._active_conversation_id = target_id
             self._active_conversation_provider = self.selected_provider
             self.output(f"Sesi dilanjutkan: {session['title']}")
@@ -8758,6 +8785,7 @@ class NexusApplication:
                     except Exception:
                         pass
                 if self._active_conversation_id == target_id:
+                    self._pending_images = ()
                     self._active_conversation_id = None
                     self._active_conversation_provider = None
                 deleted_titles.append(session["title"] if session else target_id)
@@ -9493,6 +9521,7 @@ class NexusApplication:
         elif command.name == "vault":
             self._vault_command(*args)
         elif command.name == "new":
+            self._pending_images = ()
             self._active_conversation_id = None
             self._active_conversation_provider = None
             self._skill_nudge_cooldown = 0

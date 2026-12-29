@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.0.1] - 2026-12-29
+
+### Diperbaiki
+- Caption foto Telegram kini melewati filter perintah yang sama dengan teks; perintah dari pesan terusan diabaikan.
+- Pesan terusan tidak lagi bisa menyetujui skrip Python yang menunggu.
+- `/brankas encrypt|decrypt` ditolak dari Telegram/Web Chat.
+- Gambar terlampir dibuang saat `/new`, melanjutkan sesi, atau menghapus sesi aktif.
+- Error tak terduga pada perintah Telegram kini dibalas dan dicatat.
+- Pesan konfirmasi `/ingat hapus semua` dinetralkan.
+
 ## [4.0.0] - 2026-12-29
 
 ### Fixed

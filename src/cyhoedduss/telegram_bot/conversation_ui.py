@@ -129,6 +129,8 @@ def split_telegram_message(text, limit=TELEGRAM_MESSAGE_LIMIT):
 class TelegramConversationUI:
     """Thread-safe output buffer adapter for Telegram Bot turns."""
 
+    is_remote = True
+
     _INTERNAL_PREFIXES = (
         "Percakapan Telegram Bot dimulai.",
         "Vault terkunci;",
