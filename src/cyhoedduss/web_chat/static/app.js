@@ -138,14 +138,10 @@
         lockOuterScroll();
     }
 
-    function scheduleViewportSync(keepBottom = false) {
-        const wasNearBottom = keepBottom && isNearBottom();
+    function scheduleViewportSync() {
         updateVisualViewport();
         window.requestAnimationFrame(() => {
             updateVisualViewport();
-            if (wasNearBottom) {
-                scrollToBottom(true);
-            }
         });
         if (viewportTimer !== null) {
             window.clearTimeout(viewportTimer);
@@ -153,9 +149,6 @@
         viewportTimer = window.setTimeout(() => {
             viewportTimer = null;
             updateVisualViewport();
-            if (wasNearBottom) {
-                scrollToBottom(true);
-            }
         }, 280);
     }
 
@@ -166,8 +159,12 @@
         window.visualViewport.addEventListener("scroll", updateVisualViewport);
     }
     window.addEventListener("resize", updateVisualViewport);
-    input.addEventListener("focus", () => scheduleViewportSync(true));
-    input.addEventListener("blur", () => scheduleViewportSync(false));
+    input.addEventListener("focus", scheduleViewportSync);
+    let kbClosingUntil = 0;
+    input.addEventListener("blur", () => {
+        kbClosingUntil = performance.now() + 450;
+        scheduleViewportSync();
+    });
 
     let commands = [];
     let selectedSuggestion = -1;
@@ -718,13 +715,17 @@
         messages.insertBefore(el, turnSpacer);
     }
 
-    function updateTurnBottomSpace(assistantEl = null) {
+    let lastSpacerH = 0;
+    function updateTurnBottomSpace(assistantEl = null, force = false) {
         if (assistantEl) {
             lastAssistantEl = assistantEl;
         }
         messages.style.paddingBottom = "";
         if (!lastUserEl || !messages.contains(lastUserEl)) {
-            turnSpacer.style.height = "0px";
+            if (lastSpacerH !== 0) {
+                lastSpacerH = 0;
+                turnSpacer.style.height = "0px";
+            }
             return 0;
         }
         ensureTurnSpacerAtEnd();
@@ -733,13 +734,48 @@
         const spacerTop = turnSpacer.offsetTop;
         const usedH = Math.max(lastUserEl.offsetHeight, spacerTop - userTop) + 24;
         const needed = Math.max(0, Math.floor(viewH - usedH));
-        const prev = parseInt(turnSpacer.style.height || "0", 10) || 0;
-        if (needed > prev || prev - needed >= 32 || (needed === 0 && prev !== 0)) {
-            turnSpacer.style.height = `${needed}px`;
+        // Jangan pangkas turnSpacer saat keyboard terbuka atau sedang menutup (blur 450ms),
+        // supaya scrollHeight tidak menyusut & teks pendek tidak ikut turun.
+        const kbOpen = (document.activeElement && document.activeElement.id === "message-input") || performance.now() < kbClosingUntil;
+        if (!force && kbOpen && needed < lastSpacerH) {
+            return lastSpacerH;
+        }
+        if (force || needed > lastSpacerH || lastSpacerH - needed >= 32 || (needed === 0 && lastSpacerH !== 0)) {
+            if (needed !== lastSpacerH) {
+                lastSpacerH = needed;
+                turnSpacer.style.height = `${needed}px`;
+            }
         }
         return needed;
     }
     syncTurnSpace = () => updateTurnBottomSpace();
+
+    // Sinkronisasi scroll saat keyboard buka/tutup (selaras perilaku SOLUS v2.2.2):
+    // - Teks penuh/panjang saat keyboard naik: dorong ke bawah agar teks terakhir tepat di atas keyboard.
+    // - Teks pendek saat keyboard naik/tutup: biarkan di posisi atas (tidak tertarik turun).
+    let lastMsgViewH = messages.clientHeight;
+    let kbResizeRafId = null;
+    if (window.ResizeObserver) {
+        new ResizeObserver(() => {
+            if (kbResizeRafId !== null) return;
+            kbResizeRafId = window.requestAnimationFrame(() => {
+                kbResizeRafId = null;
+                const viewH = messages.clientHeight;
+                if (lastMsgViewH > 0 && viewH !== lastMsgViewH) {
+                    const delta = lastMsgViewH - viewH;
+                    const kbOpen = document.activeElement && document.activeElement.id === "message-input";
+                    if (delta > 0 && kbOpen && !activePinTimer) {
+                        const realBottom = Math.max(0, messages.scrollHeight - lastSpacerH);
+                        const target = Math.max(0, realBottom - viewH);
+                        if (target > messages.scrollTop + 1) {
+                            messages.scrollTop = target;
+                        }
+                    }
+                }
+                lastMsgViewH = viewH;
+            });
+        }).observe(messages);
+    }
 
     function pinUserBubbleToTop(el, assistantEl = null) {
         if (!el || !messages.contains(el)) return;
@@ -1179,6 +1215,7 @@
             chatPanelContainer.appendChild(thinkingIndicator);
         }
         lastUserEl = null;
+        lastSpacerH = 0;
         lastAssistantEl = null;
         messages.style.paddingBottom = "";
         messages.replaceChildren();
