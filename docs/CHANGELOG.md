@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.0.3] - 2026-12-29
+
+### Diperbaiki
+- Detail error Groq yang lebih dari 2 KB kini terbaca.
+- `/brankas` di Plain Terminal UI kembali memakai jalur keluaran biasa.
+
+### Diubah
+- Perapian `parse_tool_call` (perilaku tidak berubah) dan logging selektif di `app.py`.
+- User-Agent diseragamkan; CI memakai actions v6 dan menguji Python 3.14.
+
 ## [4.0.2] - 2026-12-29
 
 ### Diperbaiki
