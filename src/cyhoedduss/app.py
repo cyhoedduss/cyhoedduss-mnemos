@@ -56,7 +56,7 @@ CYAN = "\033[38;2;215;135;0m"
 RESET = "\033[0m"
 
 
-_DEFAULT_WEBVIEW_KIOSK_PKG = "uk.nktnet.webviewkiosk"
+_DEFAULT_WEBVIEW_KIOSK_PKG = "com.cyhoedduss.view"
 _AM_FAILURE_MARKERS = (
     "error:",
     "exception",
@@ -67,7 +67,7 @@ _AM_FAILURE_MARKERS = (
 
 
 def _open_web_ui_url(url: str) -> bool:
-    """Buka URL Web UI lokal via WebView Kiosk bila terpasang, lalu fallback default."""
+    """Buka URL Web UI lokal via MNEMOS View bila terpasang, lalu fallback default."""
     import os
     import shutil
 

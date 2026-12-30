@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v4.0.4}"
+REF_TAG="${CYHOEDDUSS_REF:-v4.1.0}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v4.0.4 Installer"
+echo "  CYHOEDDUSS-MNEMOS v4.1.0 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -140,8 +140,32 @@ else
     echo "[5/5] Melewati setup proot-distro (bukan Termux)."
 fi
 
+VIEW_URL="https://github.com/cyhoedduss/mnemos-view/releases/download/v0.3/mnemos-view.apk"
+VIEW_SHA256="f71def083616343a5c0df8c397962675bfc0aa15d5adce50a4fd37d410889956"
+VIEW_STATUS="tidak dipasang (memakai browser)"
+if command -v pkg >/dev/null 2>&1; then
+    INSTALL_VIEW="${CYHOEDDUSS_INSTALL_VIEW:-}"
+    if [ -z "$INSTALL_VIEW" ] && [ -t 0 ]; then
+        read -r -p "  Pasang aplikasi MNEMOS View untuk Web UI (Android 10+)? [y/N]: " ANS || ANS=""
+        case "${ANS,,}" in y|ya|yes) INSTALL_VIEW="1" ;; esac
+    fi
+    if [ "$INSTALL_VIEW" = "1" ]; then
+        VIEW_DIR="$HOME/storage/downloads"
+        [ -d "$VIEW_DIR" ] || VIEW_DIR="$HOME"
+        VIEW_APK="$VIEW_DIR/mnemos-view.apk"
+        if curl -fsSL --retry 3 -o "$VIEW_APK" "$VIEW_URL" \
+            && echo "$VIEW_SHA256  $VIEW_APK" | sha256sum -c - >/dev/null 2>&1; then
+            VIEW_STATUS="APK diunduh ke $VIEW_APK (ketuk Instal untuk memasang)"
+            termux-open "$VIEW_APK" || echo "  -> Buka APK secara manual: $VIEW_APK"
+        else
+            rm -f "$VIEW_APK"
+            VIEW_STATUS="gagal (unduhan atau SHA-256 tidak cocok)"
+        fi
+    fi
+fi
+
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v4.0.4 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v4.1.0 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Sandbox  : $PROOT_STATUS"
 echo "Jalankan : cyhoedduss"
@@ -149,12 +173,4 @@ echo "Setup    : cyhoedduss setup"
 echo "Opsional : termux-setup-storage (untuk akses /sdcard/Download/cyhoedduss-storage)"
 echo "Jadwal   : cyhoedduss --install-scheduler (opsional, butuh termux-api)"
 echo "Proot    : pkg install -y proot-distro && proot-distro install debian && proot-distro login --isolated debian -- bash -lc 'apt-get update && apt-get install -y --no-install-recommends python3 && apt-get clean'"
-echo "Web UI   : Pasang WebView Kiosk (opsional, uk.nktnet.webviewkiosk) untuk tampilan fullscreen otomatis."
-echo ""
-echo "Atur fullscreen WebView Kiosk:"
-echo "Masuk ke:"
-echo "Settings → Appearance"
-echo "  * Address Bar Mode = Hidden"
-echo "  * Immersive Mode = Always On"
-echo "  * Floating Toolbar Mode = Hidden"
-echo "  * Show Loading Progress Bar = Off"
+echo "Web UI   : MNEMOS View - $VIEW_STATUS"

@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.1.0] - 2026-12-30
+
+### Ditambahkan
+- **Integrasi MNEMOS View v0.3 (`installer.sh`, `src/cyhoedduss/app.py`, `tests/test_web_browser_open.py`):**
+  - Aplikasi default peluncur Web UI diganti dari `uk.nktnet.webviewkiosk` ke `com.cyhoedduss.view` (dengan *override* `CYHOEDDUSS_WEB_BROWSER_PKG` serta *fallback* otomatis ke browser default dan `termux-open-url`).
+  - `installer.sh` menyediakan opsi unduh APK **MNEMOS View v0.3** (`CYHOEDDUSS_INSTALL_VIEW=1` atau prompt `[y/N]`) dengan verifikasi SHA-256 *fail-closed* dan pemicu `termux-open`.
+
+## [4.0.4] - 2026-12-30
+
+### Diperbaiki
+- **Web UI keyboard & `turnSpacer` (`src/cyhoedduss/web_chat/static/app.js`, `style.css`):** kunci `turnSpacer` saat input fokus dan `450ms` setelah `blur`, tambah `ResizeObserver` 1-`rAF` di `#messages`, hapus `scrollToBottom(true)` buta di `scheduleViewportSync()`, dan tambah `contain: layout style;` pada `.messages`.
+
 ## [4.0.3] - 2026-12-29
 
 ### Diperbaiki

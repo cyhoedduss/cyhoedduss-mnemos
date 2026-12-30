@@ -91,3 +91,7 @@ def test_open_web_ui_falls_back_to_termux_open_url_without_am():
         "termux-open-url",
         "http://127.0.0.1:8080/?token=abc",
     ]
+
+
+def test_default_web_ui_app_is_mnemos_view():
+    assert _DEFAULT_WEBVIEW_KIOSK_PKG == "com.cyhoedduss.view"
