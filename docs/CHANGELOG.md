@@ -1,5 +1,10 @@
 # Changelog
 
+## [4.1.1] - 2026-12-30
+
+### Diubah
+- **`installer.sh`:** mengalihkan unduhan **MNEMOS View** ke `releases/latest/download/` (`mnemos-view.apk` + `mnemos-view.apk.sha256`) dengan validasi SHA-256 64-hex dinamis (*fail-closed*) sehingga pembaruan `mnemos-view` berikutnya tidak perlu mengubah installer MNEMOS.
+
 ## [4.1.0] - 2026-12-30
 
 ### Ditambahkan

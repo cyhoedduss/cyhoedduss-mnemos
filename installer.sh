@@ -2,13 +2,13 @@
 set -euo pipefail
 
 REPO_URL="${CYHOEDDUSS_REPO:-https://github.com/cyhoedduss/cyhoedduss-mnemos.git}"
-REF_TAG="${CYHOEDDUSS_REF:-v4.1.0}"
+REF_TAG="${CYHOEDDUSS_REF:-v4.1.1}"
 INSTALL_DIR="${CYHOEDDUSS_DIR:-$HOME/MNEMOS}"
 VENV_DIR="$INSTALL_DIR/.venv-next"
 PREFIX_BIN="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 
 echo "=========================================="
-echo "  CYHOEDDUSS-MNEMOS v4.1.0 Installer"
+echo "  CYHOEDDUSS-MNEMOS v4.1.1 Installer"
 echo "=========================================="
 
 if command -v pkg >/dev/null 2>&1; then
@@ -140,8 +140,8 @@ else
     echo "[5/5] Melewati setup proot-distro (bukan Termux)."
 fi
 
-VIEW_URL="https://github.com/cyhoedduss/mnemos-view/releases/download/v0.3/mnemos-view.apk"
-VIEW_SHA256="f71def083616343a5c0df8c397962675bfc0aa15d5adce50a4fd37d410889956"
+VIEW_URL="https://github.com/cyhoedduss/mnemos-view/releases/latest/download/mnemos-view.apk"
+VIEW_SHA_URL="https://github.com/cyhoedduss/mnemos-view/releases/latest/download/mnemos-view.apk.sha256"
 VIEW_STATUS="tidak dipasang (memakai browser)"
 if command -v pkg >/dev/null 2>&1; then
     INSTALL_VIEW="${CYHOEDDUSS_INSTALL_VIEW:-}"
@@ -153,8 +153,9 @@ if command -v pkg >/dev/null 2>&1; then
         VIEW_DIR="$HOME/storage/downloads"
         [ -d "$VIEW_DIR" ] || VIEW_DIR="$HOME"
         VIEW_APK="$VIEW_DIR/mnemos-view.apk"
-        if curl -fsSL --retry 3 -o "$VIEW_APK" "$VIEW_URL" \
-            && echo "$VIEW_SHA256  $VIEW_APK" | sha256sum -c - >/dev/null 2>&1; then
+        VIEW_SHA="$(curl -fsSL --retry 3 "$VIEW_SHA_URL" | awk '{print $1}' | tr -d '\r\n' || true)"
+        if [[ "$VIEW_SHA" =~ ^[0-9a-fA-F]{64}$ ]] && curl -fsSL --retry 3 -o "$VIEW_APK" "$VIEW_URL" \
+            && echo "$VIEW_SHA  $VIEW_APK" | sha256sum -c - >/dev/null 2>&1; then
             VIEW_STATUS="APK diunduh ke $VIEW_APK (ketuk Instal untuk memasang)"
             termux-open "$VIEW_APK" || echo "  -> Buka APK secara manual: $VIEW_APK"
         else
@@ -165,7 +166,7 @@ if command -v pkg >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "Instalasi CYHOEDDUSS-MNEMOS v4.1.0 selesai!"
+echo "Instalasi CYHOEDDUSS-MNEMOS v4.1.1 selesai!"
 echo "Commit   : $(git -C "$INSTALL_DIR" rev-parse --short HEAD)"
 echo "Sandbox  : $PROOT_STATUS"
 echo "Jalankan : cyhoedduss"
