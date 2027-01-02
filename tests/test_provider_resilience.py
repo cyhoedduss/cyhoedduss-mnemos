@@ -8,6 +8,11 @@ from cyhoedduss.errors import ProviderError
 from cyhoedduss.providers.base import ProviderRequest, ProviderResponse
 
 
+@pytest.fixture(autouse=True)
+def _isolate_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
 def _make_stub_app():
     logs = []
     app = object.__new__(NexusApplication)
