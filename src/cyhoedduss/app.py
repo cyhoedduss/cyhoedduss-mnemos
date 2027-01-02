@@ -9993,6 +9993,157 @@ def main(argv=None):
         raise SystemExit(install_termux_scheduler(minutes))
     if args == ["--uninstall-scheduler"]:
         raise SystemExit(uninstall_termux_scheduler())
+    if args and args[0] == "--imperium-bridge" and all(a in ("--imperium-bridge", "--no-prompt") for a in args):
+        from .imperium_bridge import ImperiumBridgeServer
+        from .models import ProviderRequest as _BridgeReq
+        import asyncio as _bridge_asyncio
+        import threading as _bridge_threading
+
+        headless = "--no-prompt" in args
+        app = NexusApplication()
+        if not headless:
+            if not app._ensure_vault_gate():
+                return
+        elif getattr(app.vault, "is_unlocked", False):
+            app._open_smart_memory()
+
+        stop_event = _bridge_threading.Event()
+        vault_lock = _bridge_threading.Lock()
+
+        def _bridge_vault_unlocked() -> bool:
+            return bool(getattr(app.vault, "is_unlocked", False))
+
+        def _bridge_unlock(passphrase: str) -> None:
+            with vault_lock:
+                if not getattr(app.vault, "is_unlocked", False):
+                    app.vault.unlock(passphrase)
+                app._open_smart_memory()
+
+        def _bridge_lock() -> None:
+            with vault_lock:
+                try:
+                    app._close_smart_memory()
+                finally:
+                    app.vault.lock()
+
+        def _bridge_models():
+            try:
+                provider_ids = list(app.engine.list_providers())
+            except Exception:
+                provider_ids = []
+            entries = []
+            for pid in provider_ids:
+                models_list = []
+                try:
+                    sel = app._selectable_models_for(pid)
+                    if sel:
+                        models_list = list(sel)
+                except Exception:
+                    pass
+                if not models_list and pid == "gemini":
+                    try:
+                        verified = app._verified_models_for("gemini")
+                        if verified:
+                            models_list = list(verified)
+                    except Exception:
+                        pass
+                if not models_list and pid == app.selected_provider and app.selected_model:
+                    models_list = [str(app.selected_model)]
+                entries.append({
+                    "id": pid,
+                    "models": models_list,
+                    "is_gemini": "gemini" in pid.lower(),
+                })
+            return {
+                "active_provider": str(app.selected_provider or ""),
+                "active_model": str(app.selected_model or ""),
+                "providers": entries,
+            }
+
+        def _bridge_ask(prompt: str, system_instruction: str, history, provider_id: str = "", model: str = ""):
+            del history
+            use_prov = provider_id or app.selected_provider or None
+            use_model = model or app.selected_model or "default"
+            req = _BridgeReq(
+                message=prompt[: _BridgeReq.MAX_MESSAGE_LENGTH],
+                model=use_model,
+                system_instruction=system_instruction,
+            )
+            resp = _bridge_asyncio.run(app.engine.send(use_prov, req))
+            return {
+                "reply": str(resp.content or "").strip(),
+                "provider": str(resp.provider or use_prov or ""),
+                "model": str(resp.model or use_model),
+            }
+
+        def _bridge_stream(prompt: str, system_instruction: str, history, provider_id: str, model: str, on_chunk):
+            del history
+            use_prov = provider_id or app.selected_provider or None
+            use_model = model or app.selected_model or "default"
+            req = _BridgeReq(
+                message=prompt[: _BridgeReq.MAX_MESSAGE_LENGTH],
+                model=use_model,
+                system_instruction=system_instruction,
+            )
+            resp = _bridge_asyncio.run(app.engine.send_stream(use_prov, req, on_chunk))
+            return {
+                "reply": str(resp.content or "").strip(),
+                "provider": str(resp.provider or use_prov or ""),
+                "model": str(resp.model or use_model),
+            }
+
+        def _bridge_audit(query: str, system_instruction: str, provider_id: str, model: str, web_search: bool, timeout_s: float):
+            use_prov = provider_id or app.selected_provider or None
+            use_model = model or app.selected_model or "default"
+            req = _BridgeReq(
+                message=query[: _BridgeReq.MAX_MESSAGE_LENGTH],
+                model=use_model,
+                system_instruction=system_instruction,
+                web_search=bool(web_search),
+                skip_persona=True,
+            )
+            async def _run():
+                return await _bridge_asyncio.wait_for(app.engine.send(use_prov, req), timeout=timeout_s)
+            resp = _bridge_asyncio.run(_run())
+            sources = [{"title": s[0], "url": s[1]} for s in (getattr(resp, "sources", ()) or ()) if len(s) >= 2]
+            return {
+                "reply": str(resp.content or "").strip(),
+                "provider": str(resp.provider or use_prov or ""),
+                "model": str(resp.model or use_model),
+                "sources": sources,
+            }
+
+        def _bridge_status():
+            cat = _bridge_models()
+            return {
+                "provider": cat["active_provider"],
+                "model": cat["active_model"],
+                "providers": [p["id"] for p in cat["providers"]],
+            }
+
+        bridge = ImperiumBridgeServer(
+            core=app.engine,
+            ask_fn=_bridge_ask,
+            status_fn=_bridge_status,
+            models_fn=_bridge_models,
+            stream_fn=_bridge_stream,
+            audit_fn=_bridge_audit,
+            vault_status_fn=_bridge_vault_unlocked,
+            unlock_fn=_bridge_unlock,
+            lock_fn=_bridge_lock,
+            shutdown_fn=stop_event.set,
+        )
+        url = bridge.start()
+        print(f"CYHOEDDUSS-MNEMOS Imperium Bridge aktif di {url}")
+        print("Tekan Ctrl+C untuk menghentikan.")
+        try:
+            while not stop_event.is_set():
+                time.sleep(0.3)
+        except KeyboardInterrupt:
+            print("\nImperium Bridge dihentikan.")
+        finally:
+            bridge.stop()
+        return
 
     if not args:
         NexusApplication().run_cli(setup=False, new_session=False)
