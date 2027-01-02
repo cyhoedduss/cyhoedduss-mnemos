@@ -1304,6 +1304,12 @@
                 closeConfirmDialog(event.confirm_id);
                 break;
 
+            case "undo_available":
+                appendStatusBanner(
+                    "Tersimpan: " + (event.path || "") + " · bisa dibatalkan lewat tombol Undo atau /undo"
+                );
+                break;
+
             case "event_gap":
                 finishStream();
                 appendAssistant("Pemberitahuan: sebagian pembaruan percakapan terlewat.", true);

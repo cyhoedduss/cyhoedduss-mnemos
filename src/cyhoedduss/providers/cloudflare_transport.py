@@ -4,6 +4,7 @@ from .transport import _finalize_sse_tool_calls, _merge_sse_tool_calls
 import json
 import re
 from collections.abc import Mapping
+from typing import Any
 from urllib.parse import quote
 
 import httpx

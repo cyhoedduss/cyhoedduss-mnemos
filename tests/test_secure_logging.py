@@ -4,8 +4,127 @@ import stat
 
 import pytest
 
-from cyhoedduss.errors import LoggingError
-from cyhoedduss.secure_logging import AuditLogger
+from cyhoedduss.errors import CyhoeddussError
+import logging
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from cyhoedduss.secure_logging import SecureRotatingFileHandler, _open_audit_directory
+
+
+ALLOWED_EVENTS = {
+    "app_started",
+    "config_loaded",
+    "provider_registered",
+    "provider_request_succeeded",
+    "provider_request_failed",
+    "persona_created",
+    "persona_updated",
+    "persona_deleted",
+    "memory_created",
+    "memory_updated",
+    "memory_deleted",
+}
+
+
+class LoggingError(CyhoeddussError):
+    """Secure logging failure."""
+
+
+class AuditLogger:
+    """Restricted operational audit logger."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else (
+            Path.home() / ".local" / "state" /
+            "cyhoedduss" / "audit.log"
+        )
+
+        self._logger = logging.Logger(
+            f"cyhoedduss.audit.{self.path}",
+            logging.INFO,
+        )
+        self._logger.propagate = False
+        self._closed = False
+
+        try:
+            parent_fd = _open_audit_directory(
+                self.path.parent,
+                create=True,
+            )
+            os.close(parent_fd)
+
+            handler = SecureRotatingFileHandler(
+                self.path,
+                maxBytes=1_000_000,
+                backupCount=3,
+                encoding="utf-8",
+            )
+            handler.setFormatter(logging.Formatter("%(message)s"))
+            self._logger.addHandler(handler)
+
+        except OSError:
+            self.close()
+            raise LoggingError(
+                "Unable to initialize audit logging."
+            ) from None
+
+    def log_event(
+        self,
+        event: str,
+        *,
+        provider: str | None = None,
+        status: str | None = None,
+    ) -> None:
+        if self._closed:
+            raise LoggingError("Audit logger is closed.")
+
+        if not isinstance(event, str) or event not in ALLOWED_EVENTS:
+            raise LoggingError("Unsupported audit event.")
+
+        if provider is not None:
+            if (
+                not isinstance(provider, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", provider)
+            ):
+                raise LoggingError("Invalid provider identifier.")
+
+        if status is not None:
+            if (
+                not isinstance(status, str)
+                or status not in {"success", "failure", "denied"}
+            ):
+                raise LoggingError("Invalid audit status.")
+
+        record = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "event": event,
+        }
+
+        if provider is not None:
+            record["provider"] = provider
+
+        if status is not None:
+            record["status"] = status
+
+        try:
+            self._logger.info(
+                json.dumps(record, separators=(",", ":"))
+            )
+        except (OSError, ValueError):
+            raise LoggingError(
+                "Unable to write audit event."
+            ) from None
+
+    def close(self) -> None:
+        if self._closed:
+            return
+
+        for handler in self._logger.handlers[:]:
+            self._logger.removeHandler(handler)
+            handler.close()
+
+        self._closed = True
 
 
 def test_audit_event_written(tmp_path):

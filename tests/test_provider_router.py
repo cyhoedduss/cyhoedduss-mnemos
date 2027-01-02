@@ -40,38 +40,6 @@ def test_resolve_normalizes_provider_id(setup_router):
     assert adapter is registry.get("provider-a")
 
 
-def test_default_provider_starts_empty(setup_router):
-    _, router = setup_router
-
-    assert router.default_provider is None
-
-
-def test_set_default_provider(setup_router):
-    _, router = setup_router
-
-    assert router.set_default("provider-a") == "provider-a"
-    assert router.default_provider == "provider-a"
-
-
-def test_resolve_uses_default_provider(setup_router):
-    registry, router = setup_router
-    router.set_default("provider-b")
-
-    provider_id, adapter = router.resolve()
-
-    assert provider_id == "provider-b"
-    assert adapter is registry.get("provider-b")
-
-
-def test_explicit_provider_overrides_default(setup_router):
-    _, router = setup_router
-    router.set_default("provider-a")
-
-    provider_id, _ = router.resolve("provider-b")
-
-    assert provider_id == "provider-b"
-
-
 def test_missing_provider_rejected(setup_router):
     _, router = setup_router
 
@@ -84,19 +52,3 @@ def test_unknown_provider_rejected(setup_router):
 
     with pytest.raises(ProviderNotFoundError):
         router.resolve("unknown")
-
-
-def test_clear_default_provider(setup_router):
-    _, router = setup_router
-    router.set_default("provider-a")
-
-    router.clear_default()
-
-    assert router.default_provider is None
-
-
-def test_invalid_default_provider_rejected(setup_router):
-    _, router = setup_router
-
-    with pytest.raises(ProviderNotFoundError):
-        router.set_default("unknown")

@@ -54,8 +54,7 @@ def test_memory_history_and_web_tools(tmp_path=None):
     vault.initialize(phrase, phrase)
     engine = CoreEngine(vault_session_manager=vault)
     sm = SmartMemory(tmp_path / "sm.db", phrase)
-    c = sm.propose_memory("Saya suka coding Python di Termux", category="preference")
-    sm.approve_memory(c.candidate_id)
+    sm.save_memory("Saya suka coding Python di Termux", category="preference")
 
     class FakeSearchClient:
         async def search(self, query):

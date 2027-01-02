@@ -38,13 +38,6 @@ def test_permission_can_be_revoked():
     assert manager.is_allowed("provider-a", "persona") is False
 
 
-def test_provider_removal_clears_all_permissions():
-    manager = ProviderPermissionManager()
-    manager.set_permission("provider-a", "persona", True)
-    manager.remove_provider("provider-a")
-    assert manager.is_allowed("provider-a", "persona") is False
-
-
 @pytest.mark.parametrize("provider_id", ["", "bad id", "../provider", None])
 def test_invalid_provider_id_is_rejected(provider_id):
     manager = ProviderPermissionManager()

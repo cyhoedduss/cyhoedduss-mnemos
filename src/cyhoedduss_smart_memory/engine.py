@@ -2,11 +2,10 @@
 import re, uuid, threading, json, hashlib
 from functools import wraps
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from .errors import ApprovalRequiredError, NotFoundError, ValidationError
-from .models import MemoryCandidate, MemoryRecord, ContextPackage, utc_now
+from .models import MemoryRecord, ContextPackage, utc_now
 from .store import EncryptedStore, _contains_secret_like
 import math
 
@@ -70,51 +69,6 @@ def _expand_tokens(words):
     return expanded
 
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
-_CONTINUITY_USER_RULES = (
-    (re.compile(r"\b(i decided|we decided|our decision is|we have decided|saya memutuskan|kita memutuskan|kami sepakat|kita sepakat|keputusan kita adalah)\b", re.I), "DECISION", "DECIDED"),
-    (re.compile(r"\b(i assume|assuming|my assumption|saya berasumsi|asumsi saya|anggap bahwa|saya menganggap)\b", re.I), "ASSUMPTION", "OPEN"),
-    (re.compile(r"\b(i am|i use|i work|i prefer|i usually|saya menggunakan|saya bekerja|saya lebih suka|saya biasanya|saya memakai)\b", re.I), "FACT", "CONFIRMED"),
-)
-_CONTINUITY_ASSISTANT_RULES = (
-    (re.compile(r"\b(i suggest|my suggestion|we could|i recommend|saran saya|sebaiknya|kita bisa|saya menyarankan)\b", re.I), "SUGGESTION", "PROPOSED"),
-)
-
-
-def _extract_questions(text):
-    found = []
-    for sentence in _SENTENCE_SPLIT_RE.split(text):
-        sentence = sentence.strip()
-        if sentence.endswith("?") and 8 <= len(sentence) <= 1000:
-            if sentence.casefold() not in {x.casefold() for x in found}:
-                found.append(sentence)
-        if len(found) >= 4:
-            break
-    return found
-
-
-def _extract_continuity_ledger(role, text):
-    if role not in {"user", "assistant"}:
-        return []
-
-    rules = _CONTINUITY_USER_RULES if role == "user" else _CONTINUITY_ASSISTANT_RULES
-
-    results = []
-    for sentence in _SENTENCE_SPLIT_RE.split(text):
-        sentence = sentence.strip()
-        if not sentence or sentence.endswith("?"):
-            continue
-        for pattern, kind, status in rules:
-            if pattern.search(sentence):
-                results.append({
-                    "kind": kind,
-                    "text": sentence[:1000],
-                    "status": status,
-                })
-                break
-        if len(results) >= 4:
-            break
-    return results
 
 
 def _validate_import_text(value, field, limit, *, optional=False):
@@ -365,7 +319,6 @@ class SmartMemory:
             passphrase,
             key_factory=key_factory,
         )
-        self._pending: dict[str,MemoryCandidate]={}
         self.MAX_PENDING_CANDIDATES = 1000
         self.MAX_TRACKING_ITEMS = 100
         self.MAX_HISTORY_ITEMS = 100
@@ -593,16 +546,6 @@ class SmartMemory:
             if isinstance(payload.get("thread_id"), str):
                 thread_id = payload["thread_id"]
 
-        refs_to_clear = {session_id, f"history:{session_id}"}
-        if thread_id:
-            refs_to_clear.add(thread_id)
-        for cid in [
-            c.candidate_id
-            for c in self._pending.values()
-            if c.source_ref in refs_to_clear
-        ]:
-            self._pending.pop(cid, None)
-
         if record is None:
             return False
 
@@ -678,130 +621,6 @@ class SmartMemory:
         return summary
 
     @_synchronized
-    def start_conversation(self, title: str, project_id: str | None=None) -> str:
-        title=_text(title,"conversation title",300)
-        if project_id is not None: self.get_project(project_id)
-        tid=_id("thr"); now=utc_now()
-        self.store.put(tid,"thread",{"title":title,"summary":None,"current_topics":[],"unresolved_questions":[],"decisions":[],"decision_records":[],"status":"active"},project_id=project_id,thread_id=tid,created_at=now,updated_at=now)
-        return tid
-
-    @_synchronized
-    def add_message(self, thread_id: str, role: str, content: str, *, source_ref: str | None=None) -> str:
-        thread = self.store.get(thread_id)
-        if not thread or thread["kind"] != "thread":
-            raise NotFoundError("Conversation not found")
-        if role not in {"user", "assistant", "system", "tool"}:
-            raise ValidationError("Invalid message role")
-
-        content = _text(content, "message", 50000)
-        if source_ref is not None:
-            source_ref = _text(source_ref, "source reference", 500)
-
-        mid = _id("msg")
-        now = utc_now()
-        thread_payload = dict(thread["payload"])
-        topics = thread_payload.get("current_topics", [])
-        if (
-            not isinstance(topics, list)
-            or len(topics) > 12
-            or any(not isinstance(topic, str) for topic in topics)
-        ):
-            raise ValidationError("Stored conversation topics are invalid")
-
-        thread_payload["current_topics"] = list(dict.fromkeys(
-            topics + self._extract_topics(content)
-        ))[:12]
-
-        batch = [
-            {
-                "record_id": mid,
-                "kind": "message",
-                "payload": {
-                    "role": role,
-                    "content": content,
-                    "source_ref": source_ref,
-                },
-                "project_id": thread["project_id"],
-                "thread_id": thread_id,
-                "created_at": now,
-                "updated_at": now,
-                "version": 1,
-            },
-            {
-                "record_id": thread_id,
-                "kind": "thread",
-                "payload": thread_payload,
-                "project_id": thread["project_id"],
-                "thread_id": thread_id,
-                "created_at": thread["created_at"],
-                "updated_at": now,
-                "version": thread["version"] + 1,
-            },
-        ]
-
-        if role in {"user", "assistant"}:
-            old_ledger = self.store.list("ledger", thread_id=thread_id)
-            old_questions = self.store.list("question", thread_id=thread_id)
-
-            ledger_seen = {
-                (x["payload"]["kind"], x["payload"]["text"].casefold())
-                for x in old_ledger
-            }
-            question_seen = {
-                x["payload"]["text"].casefold() for x in old_questions
-            }
-
-            ledger_count = len(old_ledger)
-            for item in _extract_continuity_ledger(role, content):
-                key = (item["kind"], item["text"].casefold())
-                if key in ledger_seen or ledger_count >= self.MAX_TRACKING_ITEMS:
-                    continue
-                ledger_seen.add(key)
-                ledger_count += 1
-                batch.append({
-                    "record_id": _id("led"),
-                    "kind": "ledger",
-                    "payload": {**item, "source_message_id": mid},
-                    "project_id": thread["project_id"],
-                    "thread_id": thread_id,
-                    "created_at": now,
-                    "updated_at": now,
-                    "version": 1,
-                })
-
-            question_count = len(old_questions)
-            if role == "user":
-                for question in _extract_questions(content):
-                    key = question.casefold()
-                    if key in question_seen or question_count >= self.MAX_TRACKING_ITEMS:
-                        continue
-                    question_seen.add(key)
-                    question_count += 1
-                    batch.append({
-                        "record_id": _id("qst"),
-                        "kind": "question",
-                        "payload": {
-                            "text": question,
-                            "status": "open",
-                            "resolution": None,
-                            "source_message_id": mid,
-                        },
-                        "project_id": thread["project_id"],
-                        "thread_id": thread_id,
-                        "created_at": now,
-                        "updated_at": now,
-                        "version": 1,
-                    })
-
-        self.store.put_batch(batch)
-        return mid
-
-    @staticmethod
-    def _extract_topics(text: str):
-        words=[w.casefold() for w in _WORD.findall(text) if len(w)>4]
-        return [w for w,_ in Counter(words).most_common(4)]
-
-    @_synchronized
     def conversation(self, thread_id: str):
         t=self.store.get(thread_id)
         if not t or t["kind"]!="thread": raise NotFoundError("Conversation not found")
@@ -825,67 +644,6 @@ class SmartMemory:
                 for x in questions
             ],
         }
-
-    @_synchronized
-    def summarize_conversation(self, thread_id: str, *, keep_recent: int=8) -> str:
-        if isinstance(keep_recent, bool) or not isinstance(keep_recent,int) or not 0<=keep_recent<=100: raise ValidationError("Invalid keep_recent")
-        t=self.store.get(thread_id)
-        if not t or t["kind"]!="thread": raise NotFoundError("Conversation not found")
-        msgs=self.store.list("message",thread_id=thread_id)
-        older=msgs[:-keep_recent] if keep_recent else msgs
-        if not older: return t["payload"].get("summary") or ""
-        # Deterministic extractive summary; it does not invent facts or call an AI.
-        lines=[]
-        for m in older:
-            p=m["payload"]; excerpt=p["content"].strip().replace("\n"," ")
-            if len(excerpt)>420: excerpt=excerpt[:417]+"..."
-            lines.append(f"{p['role']}: {excerpt}")
-        summary="\n".join(lines[-40:])
-        t["payload"]["summary"]=summary
-        self.store.put(thread_id,"thread",t["payload"],project_id=t["project_id"],thread_id=thread_id,created_at=t["created_at"],version=t["version"]+1)
-        return summary
-
-    @_synchronized
-    def set_thread_tracking(self, thread_id: str, *, unresolved_questions=None, decisions=None, decision_records=None):
-        t=self.store.get(thread_id)
-        if not t or t["kind"]!="thread": raise NotFoundError("Conversation not found")
-        p=t["payload"]
-        if unresolved_questions is not None:
-            if not isinstance(unresolved_questions, list) or len(unresolved_questions) > self.MAX_TRACKING_ITEMS:
-                raise ValidationError("unresolved_questions must be a list of at most 100 items")
-            p["unresolved_questions"] = [
-                _text(x, "question", 1000) for x in unresolved_questions
-            ]
-
-        if decisions is not None:
-            if not isinstance(decisions, list) or len(decisions) > self.MAX_TRACKING_ITEMS:
-                raise ValidationError("decisions must be a list of at most 100 items")
-            p["decisions"] = [
-                _text(x, "decision", 1000) for x in decisions
-            ]
-
-        if decision_records is not None:
-            if not isinstance(decision_records, list) or len(decision_records) > self.MAX_TRACKING_ITEMS:
-                raise ValidationError("decision_records must be a list of at most 100 items")
-
-            records = []
-            for item in decision_records:
-                if not isinstance(item, dict):
-                    raise ValidationError("Invalid decision record")
-
-                status = item.get("status")
-                if not isinstance(status, str) or status not in {
-                    "proposed", "confirmed", "rejected", "superseded"
-                }:
-                    raise ValidationError("Invalid decision record")
-
-                records.append({
-                    "text": _text(item.get("text"), "decision", 1000),
-                    "status": status,
-                })
-
-            p["decision_records"] = records
-        self.store.put(thread_id,"thread",p,project_id=t["project_id"],thread_id=thread_id,created_at=t["created_at"],version=t["version"]+1)
 
     @_synchronized
     def add_ledger_item(self, thread_id: str, kind: str, text: str, *, status=None):
@@ -926,23 +684,6 @@ class SmartMemory:
             created_at=now, updated_at=now, version=1,
         )
         return item_id
-
-    @_synchronized
-    def set_ledger_status(self, ledger_id: str, status: str):
-        if status not in {
-            "OPEN", "PROPOSED", "DECIDED", "CONFIRMED",
-            "DONE", "SUPERSEDED", "DROPPED",
-        }:
-            raise ValidationError("Invalid ledger status")
-        item = self.store.get(ledger_id)
-        if not item or item["kind"] != "ledger":
-            raise NotFoundError("Ledger item not found")
-        item["payload"]["status"] = status
-        self.store.put(
-            ledger_id, "ledger", item["payload"],
-            project_id=item["project_id"], thread_id=item["thread_id"],
-            created_at=item["created_at"], version=item["version"] + 1,
-        )
 
     @_synchronized
     def add_question(self, thread_id: str, text: str):
@@ -1114,25 +855,6 @@ class SmartMemory:
         return matched
 
     @_synchronized
-    def detect_memory_candidates(self, content: str, *, role="user", project_id=None, source_ref=None):
-        """Create review-only candidates from strict phrase heuristics."""
-        candidates = []
-        for sentence, category, target_id in self._match_durable_memories(
-            content, role=role, project_id=project_id
-        ):
-            norm = sentence.casefold()
-            if any(c.content.casefold() == norm for c in self._pending.values()):
-                continue
-            candidates.append(self.propose_memory(
-                sentence,
-                category=category,
-                project_id=project_id,
-                source_ref=source_ref,
-                target_memory_id=target_id,
-            ))
-        return tuple(candidates)
-
-    @_synchronized
     def auto_save_memories(self, content: str, *, role="user", project_id=None, source_ref=None):
         """Detect durable user statements with strict filters and persist them directly.
 
@@ -1170,7 +892,7 @@ class SmartMemory:
 
     @_synchronized
     def save_memory(self, content: str, *, category="general", project_id=None, source_ref=None, target_memory_id=None):
-        """Persist or update a long-term memory directly without pending approval."""
+        """Persist or update a long-term memory."""
         content = _text(content, "memory", 10000)
         if self._SECRET_VALUE_RE.search(content):
             raise ValidationError("Content appears to contain a credential; it was not stored")
@@ -1238,20 +960,6 @@ class SmartMemory:
             version=r["version"] + 1,
         )
         return prev_content
-
-    @_synchronized
-    def edit_candidate(self, candidate_id: str, new_content: str, *, category=None) -> MemoryCandidate:
-        old=self._pending.get(candidate_id)
-        if old is None: raise NotFoundError("Pending candidate not found")
-        content=_text(new_content,"memory candidate",10000)
-        cat=_text(category,"category",100) if category is not None else old.category
-        edited=MemoryCandidate(old.candidate_id,content,cat,old.project_id,old.source_ref,old.confidence,old.created_at)
-        self._pending[candidate_id]=edited
-        return edited
-
-    @_synchronized
-    def delete_candidate(self, candidate_id: str) -> bool:
-        return self.reject_memory(candidate_id)
 
     def _find_contradiction_target(self, content: str, *, category: str | None = None, project_id: str | None = None) -> str | None:
         """Find an existing memory with the same core topic but opposite polarity."""
@@ -1338,69 +1046,6 @@ class SmartMemory:
                 best_score = score
                 best_id = rec.memory_id
         return best_id
-
-    @_synchronized
-    def propose_memory(self, content: str, *, category="general", project_id=None, source_ref=None, confidence=1.0, target_memory_id=None) -> MemoryCandidate:
-        content=_text(content,"memory",10000); category=_text(category,"category",100)
-        if source_ref is not None: source_ref=_text(source_ref,"source reference",500)
-        if project_id is not None: self.get_project(project_id)
-        if target_memory_id is not None:
-            target = self.store.get(target_memory_id)
-            if not target or target["kind"] != "memory":
-                raise NotFoundError("Target memory for patch not found")
-        if isinstance(confidence, bool) or not isinstance(confidence,(int,float)) or not 0<=confidence<=1: raise ValidationError("Confidence must be between 0 and 1")
-        if len(self._pending) >= self.MAX_PENDING_CANDIDATES:
-            raise ValidationError("Pending candidate queue is full")
-        c=MemoryCandidate(_id("cand"),content,category,project_id,source_ref,float(confidence),target_memory_id=target_memory_id)
-        self._pending[c.candidate_id]=c
-        return c
-
-    @_synchronized
-    def pending_candidates(self): return tuple(self._pending.values())
-
-    @_synchronized
-    def reject_memory(self, candidate_id: str) -> bool:
-        return self._pending.pop(candidate_id,None) is not None
-
-    @_synchronized
-    def approve_memory(self, candidate_id: str) -> str:
-        c = self._pending.get(candidate_id)
-        if c is None:
-            raise NotFoundError("Pending candidate not found")
-
-        target_id = getattr(c, "target_memory_id", None)
-        if target_id:
-            self.update_memory(
-                target_id,
-                c.content,
-                category=c.category,
-                project_id=c.project_id if c.project_id is not None else _UNSET,
-                approved=True,
-            )
-            self._pending.pop(candidate_id, None)
-            return target_id
-
-        mid = _id("mem")
-        now = utc_now()
-        payload = {
-            "content": c.content,
-            "category": c.category,
-            "source_ref": c.source_ref,
-            "history": [],
-            "approved": True,
-        }
-
-        # Keep the candidate pending unless encrypted persistence succeeds.
-        self.store.put(
-            mid,
-            "memory",
-            payload,
-            project_id=c.project_id,
-            created_at=now,
-            updated_at=now,
-        )
-        self._pending.pop(candidate_id, None)
-        return mid
 
     @_synchronized
     def memories(self, project_id=None):
@@ -1775,4 +1420,4 @@ class SmartMemory:
             source, source_passphrase, record_validator=_validate_import_records
         )
     @_synchronized
-    def close(self): self._pending.clear(); self.store.close()
+    def close(self): self.store.close()

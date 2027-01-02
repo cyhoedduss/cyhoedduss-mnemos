@@ -2,7 +2,7 @@
 
 import os
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 
 from ..errors import CredentialError, StorageError, ValidationError
 from ..models import utc_now

@@ -7,10 +7,7 @@ from ..errors import ProviderError
 from ..models import ProviderRequest, ProviderResponse, TokenUsage
 from .base import ProviderAdapter
 from .compatibility import ProviderCompatibility, decode_openai_tool_calls, detect_reasoning_effort, encode_openai_tools
-from .cloudflare_transport import (
-    CLOUDFLARE_MODELS,
-    CloudflareHTTPTransport,
-)
+from .cloudflare_transport import CloudflareHTTPTransport
 
 
 class CloudflareCompatibility(ProviderCompatibility):

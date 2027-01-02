@@ -1,7 +1,6 @@
 """Google Gemini native generateContent provider integration."""
 
 import contextvars
-import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -362,15 +361,6 @@ class GeminiProviderAdapter(CompatibleProviderAdapter):
             )
         finally:
             _ACTIVE_MODEL.reset(token)
-
-    async def list_models_authenticated(
-        self,
-        credential: str,
-    ) -> Mapping[str, Any]:
-        """Retrieve the account-visible Gemini model catalogue."""
-        if not isinstance(credential, str) or not credential:
-            raise ProviderError("Gemini credentials are unavailable.")
-        return await self.transport.list_models(credential)
 
     async def _send_payload(
         self,

@@ -103,82 +103,11 @@ def test_core_uses_provider_registry():
     assert engine.list_providers() == ["test"]
 
 
-def test_core_unregister_provider():
-    engine = CoreEngine()
-    engine.register_provider(FakeProvider())
-
-    engine.unregister_provider("test")
-
-    assert engine.list_providers() == []
-
-    with pytest.raises(ProviderNotFoundError):
-        engine.provider_registry.get("test")
-
-
 def test_registry_normalizes_provider_id():
     engine = CoreEngine()
     engine.register_provider(FakeProvider())
 
     assert engine.provider_registry.get(" TEST ") is not None
-
-
-def test_core_default_provider():
-    engine = CoreEngine()
-    engine.register_provider(FakeProvider())
-    engine.set_default_provider("test")
-
-    response = asyncio.run(
-        engine.send_default(ProviderRequest("Hello", "model"))
-    )
-
-    assert response.provider == "test"
-
-
-def test_explicit_provider_overrides_default():
-    engine = CoreEngine()
-    engine.register_provider(FakeProvider())
-    engine.register_provider(
-        type(
-            "SecondProvider",
-            (),
-            {
-                "provider_id": "second",
-                "send": lambda self, request: asyncio.sleep(
-                    0,
-                    result=ProviderResponse(
-                        "second", request.model, "Second response"
-                    ),
-                ),
-            },
-        )()
-    )
-
-    engine.set_default_provider("test")
-
-    response = asyncio.run(
-        engine.send("second", ProviderRequest("Hello", "model"))
-    )
-
-    assert response.provider == "second"
-
-
-def test_unregister_default_provider_clears_default():
-    engine = CoreEngine()
-    engine.register_provider(FakeProvider())
-    engine.set_default_provider("test")
-
-    engine.unregister_provider("test")
-
-    assert engine.provider_router.default_provider is None
-
-
-def test_core_without_default_provider_rejects_default_send():
-    engine = CoreEngine()
-
-    with pytest.raises(ProviderNotFoundError):
-        asyncio.run(
-            engine.send_default(ProviderRequest("Hello", "model"))
-        )
 
 
 def test_persona_is_not_sent_without_provider_permission():
@@ -204,17 +133,6 @@ def test_persona_is_not_sent_without_provider_permission():
     assert captured["system_instruction"] is None
     assert captured["persona_instruction"] is None
 
-
-
-
-def test_unregister_provider_removes_provider_permissions():
-    engine = CoreEngine()
-    engine.register_provider(FakeProvider())
-    engine.permission_manager.set_permission("test", "persona", True)
-
-    engine.unregister_provider("test")
-
-    assert engine.permission_manager.is_allowed("test", "persona") is False
 
 
 

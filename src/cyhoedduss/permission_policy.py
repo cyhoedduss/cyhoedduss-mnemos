@@ -96,17 +96,13 @@ def outbound_reason(tool_name: str) -> str:
 class ContextTaintState:
     web_tainted: bool = False
     private_data_tainted: bool = False
-    turn_web_tainted: bool = False
-    turn_private_data_tainted: bool = False
     memory_in_context: bool = False
 
     def mark_web(self) -> None:
         self.web_tainted = True
-        self.turn_web_tainted = True
 
     def mark_private_data(self) -> None:
         self.private_data_tainted = True
-        self.turn_private_data_tainted = True
 
     def mark_tool_used(self, tool_name: str) -> None:
         name = (tool_name or "").strip().lower()
@@ -115,28 +111,16 @@ class ContextTaintState:
         elif name in PRIVATE_DATA_TAINT_TOOLS:
             self.mark_private_data()
 
-    def reset_turn(self) -> None:
-        self.turn_web_tainted = False
-        self.turn_private_data_tainted = False
-
     def reset_session(self) -> None:
         self.memory_in_context = False
         self.web_tainted = False
         self.private_data_tainted = False
-        self.turn_web_tainted = False
-        self.turn_private_data_tainted = False
 
-    def active_flags(self, *, turn_only: bool = False) -> tuple[str, ...]:
+    def active_flags(self) -> tuple[str, ...]:
         flags: list[str] = []
-        web = self.turn_web_tainted if turn_only else (self.web_tainted or self.turn_web_tainted)
-        priv = (
-            self.turn_private_data_tainted
-            if turn_only
-            else (self.private_data_tainted or self.turn_private_data_tainted)
-        )
-        if web:
+        if self.web_tainted:
             flags.append("web")
-        if priv:
+        if self.private_data_tainted:
             flags.append("private_data")
         return tuple(flags)
 
@@ -285,36 +269,6 @@ class PermissionPolicy:
             return bool(self.provider_permissions.is_allowed(pid, perm))
         except Exception:
             return False
-
-    def set_provider_permission(
-        self,
-        provider_id: str,
-        permission: str,
-        allowed: bool,
-        *,
-        persist_fn: Callable[[str, bool], None] | None = None,
-    ) -> None:
-        pid = self._norm(provider_id)
-        perm = self._norm(permission)
-        if not pid or not perm:
-            return
-        if self.provider_permissions is not None:
-            self.provider_permissions.set_permission(pid, perm, bool(allowed))
-        if not allowed:
-            self._session_grants.get(pid, set()).discard(perm)
-            if not self._session_grants.get(pid):
-                self._session_grants.pop(pid, None)
-        if persist_fn is not None:
-            persist_fn(pid, bool(allowed))
-        self.audit_log.record(
-            tool=f"permission:{perm}",
-            tier=ApprovalTier.PRIVATE_DATA,
-            decision="allow_provider" if allowed else "revoke",
-            provider=pid,
-            scope="provider",
-            taint_flags=self.taint.active_flags(),
-            reason="manual_update",
-        )
 
     def restore_memory_permissions(self, provider_ids: list[str] | tuple[str, ...], enabled: bool) -> None:
         if not enabled or self.provider_permissions is None:

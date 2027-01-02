@@ -34,8 +34,7 @@ def test_app_vault_lock_unlock_reopens_smart_memory_and_preserves_data(tmp_path)
     try:
         assert app._open_smart_memory() is True
         original_memory = app.smart_memory
-        thread_id = original_memory.start_conversation("Lifecycle test")
-        original_memory.add_message(thread_id, "user", "data uji lifecycle")
+        original_memory.save_memory("data uji lifecycle")
 
         app._vault_command("lock")
 
@@ -50,8 +49,7 @@ def test_app_vault_lock_unlock_reopens_smart_memory_and_preserves_data(tmp_path)
         assert app.smart_memory is not None
         assert app.smart_memory is not original_memory
 
-        restored = app.smart_memory.conversation(thread_id)
-        assert "data uji lifecycle" in repr(restored)
+        assert "data uji lifecycle" in repr(app.smart_memory.memories())
     finally:
         app._close_smart_memory()
         vault.close()

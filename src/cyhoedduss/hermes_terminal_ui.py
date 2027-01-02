@@ -23,7 +23,7 @@ import time
 from typing import Callable, Iterable
 
 from prompt_toolkit import print_formatted_text
-from prompt_toolkit.application import Application, get_app_or_none, run_in_terminal
+from prompt_toolkit.application import Application, run_in_terminal
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import ANSI
@@ -48,7 +48,7 @@ try:
 except (ImportError, AttributeError):
     _STEADY_CURSOR = None
 
-from .terminal_ui import CursesConversationUI
+from .ui_commands import COMMAND_DESCRIPTIONS
 
 # CYHOEDDUSS bright gold / bronze / orange / emerald ANSI palette
 _RST = "\033[0m"
@@ -75,10 +75,6 @@ _KV_RE = re.compile(r"^(\s*[^:\n]{1,36}?\s*)(:)(\s*.*)$")
 _INLINE_MD_RE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])")
 _OK_WORDS = {"ON", "AKTIF", "TERBUKA", "TERSEDIA", "ONLINE", "OK", "BERHASIL"}
 _ERR_WORDS = {"OFF", "NONAKTIF", "TERKUNCI", "OFFLINE", "GAGAL", "ERROR"}
-
-
-def _rgb(color: tuple[int, int, int]) -> str:
-    return f"\033[38;2;{color[0]};{color[1]};{color[2]}m"
 
 
 def _lerp_rgb(
@@ -144,7 +140,7 @@ class HermesTerminalUI:
     output via ``run_in_terminal``, and boxed line-buffered streaming.
     """
 
-    COMMAND_DESCRIPTIONS = CursesConversationUI.COMMAND_DESCRIPTIONS
+    COMMAND_DESCRIPTIONS = COMMAND_DESCRIPTIONS
 
     def __init__(
         self,

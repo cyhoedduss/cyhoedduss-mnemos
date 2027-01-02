@@ -358,6 +358,12 @@ class FileStorageManager:
                     self._remove_trash_bucket_quiet(root, old_tid)
         return entry
 
+    def undo_ids(self) -> set[str]:
+        """ID semua entri undo saat ini, untuk mendeteksi perubahan baru."""
+        with self._io_lock:
+            root = self.ensure_ready().resolve()
+            return {str(e.get("undo_id") or "") for e in self._read_undo_entries(root)}
+
     def peek_last_undo(self) -> dict | None:
         with self._io_lock:
             root = self.ensure_ready().resolve()
@@ -542,28 +548,6 @@ class FileStorageManager:
             raise ValidationError(f"Folder tidak ditemukan: {target.name}")
         return resolved
 
-    def sanitize_filename(self, filename: str) -> str:
-        """Validate and normalize a file name (no paths, valid extension)."""
-        raw = (filename or "").strip()
-        if not raw or "\x00" in raw:
-            raise ValidationError("Nama file tidak valid.")
-
-        clean = raw.replace("\\", "/").split("/")[-1].strip()
-        if not clean or clean in (".", ".."):
-            raise ValidationError("Nama file tidak valid.")
-        if any(ord(ch) < 32 for ch in clean):
-            raise ValidationError("Nama file mengandung karakter tidak valid.")
-
-        stem, ext = _split_name_and_ext(clean)
-        if not stem or not ext:
-            raise ValidationError("File harus memiliki ekstensi yang valid.")
-        if ext not in ALLOWED_EXTENSIONS:
-            raise ValidationError(
-                f"Format '{ext}' tidak didukung. Gunakan teks/kode/PDF, "
-                "gambar (.png/.jpg/.webp/.gif), atau arsip (.zip/.tar.gz/.tgz)."
-            )
-        return clean
-
     def _next_available_path(self, clean_name: str) -> Path:
         root = self.ensure_ready().resolve()
         candidate = root / clean_name
@@ -653,65 +637,6 @@ class FileStorageManager:
             )
         return entries
 
-    def list_upload_candidates(
-        self,
-        search_dirs: list[Path | str] | None = None,
-        *,
-        limit: int = 25,
-    ) -> list[dict]:
-        """List recent uploadable files from cwd and Download folders."""
-        if search_dirs is None:
-            dirs = [Path.cwd(), Path("/sdcard/Download"), Path("/sdcard/download")]
-        else:
-            dirs = [Path(d) for d in search_dirs]
-
-        storage_resolved = self.root_dir.resolve()
-        seen_dirs: set[Path] = set()
-        found: list[tuple[float, dict]] = []
-
-        for raw_dir in dirs:
-            try:
-                d = raw_dir.expanduser().resolve()
-            except OSError:
-                continue
-            if d in seen_dirs or d == storage_resolved or not d.is_dir():
-                continue
-            seen_dirs.add(d)
-            try:
-                items = list(d.iterdir())
-            except OSError:
-                continue
-            for child in items:
-                if child.name.startswith(".") or child.is_symlink() or not child.is_file():
-                    continue
-                stem, ext = _split_name_and_ext(child.name)
-                if not stem or ext not in ALLOWED_EXTENSIONS:
-                    continue
-                try:
-                    st = child.stat()
-                except OSError:
-                    continue
-                if st.st_size <= 0 or st.st_size > self.max_file_bytes:
-                    continue
-                found.append((
-                    st.st_mtime,
-                    {
-                        "name": child.name,
-                        "path": str(child),
-                        "dir_name": d.name or str(d),
-                        "size_bytes": st.st_size,
-                        "size_human": format_size(st.st_size),
-                        "kind": _classify_kind(ext),
-                    },
-                ))
-
-        found.sort(key=lambda pair: pair[0], reverse=True)
-        result = []
-        for idx, (_mtime, item) in enumerate(found[:limit], 1):
-            item["index"] = idx
-            result.append(item)
-        return result
-
     def resolve_file(self, name_or_index: str) -> Path:
         """Resolve a file in storage by 1-based index or exact filename."""
         query = (name_or_index or "").strip()
@@ -733,36 +658,6 @@ class FileStorageManager:
         if not target.exists():
             raise ValidationError(f"File '{query}' tidak ditemukan di storage.")
         return self._verify_inside_root(target)
-
-    def upload_from_path(self, source_path: str) -> dict:
-        """Copy a local file into the managed storage directory."""
-        raw = (source_path or "").strip()
-        if not raw:
-            raise ValidationError("Path file sumber harus diisi.")
-
-        src = Path(raw).expanduser()
-        if src.is_symlink() or not src.exists() or not src.is_file():
-            raise ValidationError(f"File sumber tidak ditemukan: {source_path}")
-
-        clean_name = self.sanitize_filename(src.name)
-        _nofollow = getattr(os, "O_NOFOLLOW", 0)
-        try:
-            _sfd = os.open(src, os.O_RDONLY | _nofollow)
-        except OSError as exc:
-            raise ValidationError(f"File sumber tidak dapat dibuka dengan aman: {source_path}") from exc
-        try:
-            size = os.fstat(_sfd).st_size
-            if size > self.max_file_bytes:
-                raise ValidationError(
-                    f"Ukuran file ({format_size(size)}) melebihi batas maksimal "
-                    f"{format_size(self.max_file_bytes)}."
-                )
-            with os.fdopen(_sfd, "rb") as handle:
-                _sfd = -1
-                return self.save_stream(clean_name, handle, content_length=size)
-        finally:
-            if _sfd >= 0:
-                os.close(_sfd)
 
     def save_stream(
         self,
@@ -824,43 +719,6 @@ class FileStorageManager:
             "size_bytes": total,
             "size_human": format_size(total),
             "path": str(dest),
-        }
-
-    def download_to_path(
-        self,
-        name_or_index: str,
-        destination: str | None = None,
-    ) -> dict:
-        """Copy a file from storage to a local destination path."""
-        src = self.resolve_file(name_or_index)
-
-        if destination is None or not str(destination).strip():
-            dest = Path.cwd() / src.name
-        else:
-            candidate = Path(str(destination).strip()).expanduser()
-            if candidate.exists() and candidate.is_dir():
-                dest = candidate / src.name
-            elif str(destination).strip().endswith(("/", os.sep)):
-                candidate.mkdir(parents=True, exist_ok=True)
-                dest = candidate / src.name
-            else:
-                candidate.parent.mkdir(parents=True, exist_ok=True)
-                dest = candidate
-
-        total = 0
-        with src.open("rb") as inp, dest.open("wb") as out:
-            while True:
-                chunk = inp.read(CHUNK_SIZE)
-                if not chunk:
-                    break
-                out.write(chunk)
-                total += len(chunk)
-
-        return {
-            "name": src.name,
-            "size_bytes": total,
-            "size_human": format_size(total),
-            "destination": str(dest),
         }
 
     def read_for_agent(self, name_or_index: str, *, max_chars: int = 6000) -> str:
@@ -1683,14 +1541,6 @@ class FileStorageManager:
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         return f"/workspace/job/{safe_rel}"
-
-    def _stage_file_into_proot(self, src_file: Path, rel_dest: str, job_id: str, distro: str, *, timeout: int = 15) -> str:
-        del distro, timeout
-        return self._stage_bytes_into_proot(Path(src_file).read_bytes(), rel_dest, job_id)
-
-    def _list_proot_job_files(self, distro: str, job_id: str, *, timeout: int = 10) -> list[str]:
-        del distro, timeout
-        return self._proot_workspace().list_job_files(self._validate_proot_job_id(job_id))
 
     def list_proot_jobs(self) -> list[dict]:
         return self._proot_workspace().list_jobs()

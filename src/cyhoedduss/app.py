@@ -1,7 +1,6 @@
 """Native Termux testing shell for CYHOEDDUSS NEXUS."""
 
 import asyncio
-import json
 import getpass
 import os as _os
 from pathlib import Path as _Path
@@ -12,6 +11,7 @@ import textwrap
 import subprocess
 import time
 from collections.abc import Mapping
+from typing import Any
 
 from .commands import CommandProcessor
 from .config import ConfigManager
@@ -409,11 +409,6 @@ class NexusApplication:
             ))
 
         return "\n".join(wrapped_lines)
-
-    def _divider(self):
-        width = shutil.get_terminal_size(fallback=(64, 24)).columns
-        width = max(1, min(width, 64))
-        self.output(self._paint("─" * width, CYAN))
 
     def _connection_label(self):
         labels = {
@@ -2499,7 +2494,7 @@ class NexusApplication:
     def _default_memory_backup_path(self):
         vault_path = getattr(getattr(self, "vault", None), "vault_path", None)
         if vault_path is not None:
-            return str(Path(vault_path).with_name("smart_memory.backup"))
+            return str(_Path(vault_path).with_name("smart_memory.backup"))
         return "smart_memory.backup"
 
     def _memory_backup(self):
@@ -4187,6 +4182,14 @@ class NexusApplication:
         reply_markup = self._build_telegram_reply_markup(
             command_line, "\n".join(chunks)
         )
+        take_undo = getattr(ui, "take_undo_id", None)
+        undo_id = take_undo() if callable(take_undo) else ""
+        if undo_id:
+            from .telegram_bot.client import build_undo_keyboard
+
+            rows = list((reply_markup or {}).get("inline_keyboard") or [])
+            rows += build_undo_keyboard(undo_id)["inline_keyboard"]
+            reply_markup = {**(reply_markup or {}), "inline_keyboard": rows}
 
         if live_message_id is not None and can_stream:
             first_markup = reply_markup if len(chunks) == 1 else None
@@ -4450,62 +4453,6 @@ class NexusApplication:
             ))
         return tuple(suggestions)
 
-    def _prompt_session_selection(self):
-        history_enabled = (
-            getattr(self, "session_manager", None) is not None
-            and getattr(self, "history_manager", None) is not None
-            and getattr(getattr(self, "vault", None), "is_unlocked", False)
-            and getattr(self, "history_status", None) == "active"
-        )
-        if not history_enabled:
-            return True
-
-        sessions = self.session_manager.list_sessions(limit=20)
-        self._last_history_list = list(sessions)
-        if not sessions:
-            self._active_conversation_id = None
-            self._active_conversation_provider = None
-            return True
-
-        latest = sessions[0]
-        latest_title = latest.get("title") or "Percakapan"
-        latest_time = self._format_short_time(latest.get("updated_at"))
-        self.output("")
-        self.output("Pilih Sesi Percakapan")
-        self.output("1. Mulai percakapan baru")
-        self.output(f"2. Lanjutkan terakhir: {latest_title} ({latest_time})")
-        self.output("3. Pilih dari daftar percakapan")
-        self.output("0. Kembali ke menu")
-
-        try:
-            choice = self.input_fn("Sesi > ").strip()
-        except (EOFError, KeyboardInterrupt, StopIteration):
-            return False
-
-        if choice == "0":
-            return False
-        if choice in ("", "1"):
-            self._active_conversation_id = None
-            self._active_conversation_provider = None
-            return True
-        if choice == "2":
-            self._active_conversation_id = latest["id"]
-            self._active_conversation_provider = self.selected_provider
-            return True
-        if choice == "3":
-            self._history_command("list")
-            try:
-                pick = self.input_fn("Pilih nomor sesi (kosong untuk batal) > ").strip()
-            except (EOFError, KeyboardInterrupt, StopIteration):
-                return False
-            if not pick:
-                return False
-            self._history_command("continue", pick)
-            return True
-
-        self.output("Pilihan tidak valid.")
-        return False
-
     def _conversation(self, *, auto_resume=True, new_session=False):
         if not self.selected_provider:
             raise ValidationError("Pilih provider terlebih dahulu.")
@@ -4538,7 +4485,6 @@ class NexusApplication:
 
         if self.interactive_terminal and self.input_fn is input:
             from .plain_terminal_ui import PlainTerminalConversationUI
-            from .terminal_ui import CursesConversationUI
 
             if self.config.get("conversation_ui") == "plain":
                 ui_class = PlainTerminalConversationUI
@@ -4548,7 +4494,7 @@ class NexusApplication:
 
                     ui_class = HermesTerminalUI
                 except ImportError:
-                    ui_class = CursesConversationUI
+                    ui_class = PlainTerminalConversationUI
             ui_kwargs = {
                 "status": self.connection_status,
                 "title": "CYHOEDDUSS-MNEMOS",
@@ -4569,10 +4515,9 @@ class NexusApplication:
                 ui.set_agent_status(
                     "ON" if getattr(self, "_agent_enabled", False) else "OFF"
                 )
-            if self.config.get("conversation_ui") == "plain" or ui_class.__name__ == "HermesTerminalUI":
-                self._clear_screen()
-                if hasattr(ui, "render_header"):
-                    ui.render_header()
+            self._clear_screen()
+            if hasattr(ui, "render_header"):
+                ui.render_header()
 
             previous_output = self.output
             self._conversation_ui = ui
@@ -5741,36 +5686,30 @@ class NexusApplication:
                 self.output("Pilihan tidak valid.")
             self._pause_menu_result()
 
-    def _notify_last_undo_if_new(self):
+    def _current_undo_ids(self):
+        try:
+            return set(self.file_storage.undo_ids())
+        except Exception:
+            return None
+
+    def _notify_new_undo(self, known_ids):
+        """Tawarkan undo bila ada entri yang belum ada sebelum giliran ini."""
+        if known_ids is None:
+            return
         try:
             entry = self.file_storage.peek_last_undo()
         except Exception:
             return
-        if not entry:
+        if not isinstance(entry, dict):
             return
         uid = str(entry.get("undo_id") or "")
-        if not uid or uid == getattr(self, "_last_notified_undo_id", None):
+        if not uid or uid in known_ids:
             return
-        self._last_notified_undo_id = uid
         ui = getattr(self, "_conversation_ui", None)
-        if ui is not None and callable(getattr(ui, "notify_undo_available", None)):
-            try:
-                ui.notify_undo_available(entry)
-                return
-            except Exception:
-                pass
-        if getattr(self, "_telegram_active_chat_id", None) is not None and getattr(self, "_telegram_client", None) is not None:
-            try:
-                import asyncio
-                from .telegram_bot.client import build_undo_keyboard
-                asyncio.run(self._telegram_client.send_message(
-                    self._telegram_active_chat_id,
-                    f"Perubahan tersimpan ({entry.get('action')}: {entry.get('path')}).",
-                    reply_markup=build_undo_keyboard(uid),
-                ))
-                return
-            except Exception:
-                pass
+        notify = getattr(ui, "notify_undo_available", None)
+        if callable(notify):
+            notify(entry)
+            return
         self.output(f"Tersimpan · ketik /undo untuk batal ({entry.get('path')})")
 
     def _restore_smart_memory_permissions(self):
@@ -8424,94 +8363,6 @@ class NexusApplication:
         else:
             self.output(metrics_text)
 
-    def _extract_ai_memory_candidates(self, *, session_id=None, recent_messages=None):
-        memory = self._memory_manager_require_ready()
-        if not self.selected_provider or not self.selected_model:
-            raise ValidationError("Pilih provider dan model terlebih dahulu.")
-
-        if recent_messages is None:
-            if not session_id or self.history_manager is None:
-                return []
-            recent_messages = self.history_manager.get_context(session_id, limit=8)
-        if not recent_messages:
-            return []
-
-        transcript_lines = []
-        for item in recent_messages:
-            role_label = "Pengguna" if item.get("role") == "user" else "Assistant"
-            transcript_lines.append(f"{role_label}: {item.get('content', '')}")
-
-        active_project = getattr(self, "_active_project_id", None)
-        existing_list = memory.memories(project_id=active_project)[:15]
-        self._last_memory_list = list(existing_list)
-        existing_block = "\n".join(
-            f"{idx}. [{m.category}] {m.content}"
-            for idx, m in enumerate(existing_list, 1)
-        ) or "(belum ada)"
-
-        prompt = (
-            "Memori tersimpan saat ini:\n"
-            f"{existing_block}\n\n"
-            "Cuplikan percakapan:\n"
-            + "\n".join(transcript_lines)
-        )
-        system_inst = (
-            "Ekstrak hanya fakta, preferensi, keputusan, atau aturan penting dari pengguna "
-            "yang layak diingat jangka panjang. Balas HANYA JSON array tanpa teks lain: "
-            "[{\"content\": \"...\", \"category\": \"preference|decision|constraint|project|general\", "
-            "\"patch_number\": null}]. Isi patch_number dengan nomor memori lama jika item ini "
-            "memperbarui/mengganti memori lama tersebut. Jika tidak ada, balas []."
-        )
-        req = ProviderRequest(
-            message=prompt[:ProviderRequest.MAX_MESSAGE_LENGTH],
-            model=self.selected_model,
-            system_instruction=system_inst,
-        )
-        resp = asyncio.run(self.engine.send(self.selected_provider, req))
-        raw = (resp.content or "").strip()
-        if raw.startswith("```"):
-            raw = raw.strip("`").lstrip("json").strip()
-        start = raw.find("[")
-        end = raw.rfind("]")
-        if start == -1 or end == -1 or end <= start:
-            return []
-        try:
-            items = json.loads(raw[start:end + 1])
-        except ValueError:
-            return []
-        if not isinstance(items, list):
-            return []
-
-        existing_norms = {m.content.casefold() for m in memory.all_memories()}
-        pending_norms = {c.content.casefold() for c in memory.pending_candidates()}
-        created = []
-        for entry in items[:5]:
-            if not isinstance(entry, dict):
-                continue
-            content = str(entry.get("content") or "").strip()
-            if not content or len(content) < 5:
-                continue
-            norm = content.casefold()
-            if norm in existing_norms or norm in pending_norms:
-                continue
-            category = str(entry.get("category") or "general").strip().lower()
-            if category not in {"preference", "decision", "constraint", "project", "general"}:
-                category = "general"
-            target_id = None
-            patch_num = entry.get("patch_number")
-            if isinstance(patch_num, int) and 1 <= patch_num <= len(existing_list):
-                target_id = existing_list[patch_num - 1].memory_id
-            cand = memory.propose_memory(
-                content,
-                category=category,
-                project_id=active_project,
-                source_ref=session_id,
-                target_memory_id=target_id,
-            )
-            pending_norms.add(norm)
-            created.append(cand)
-        return created
-
     def _memory_command(self, action=None, value=None):
         if action is None:
             auto_state = "ON" if self.config.get("smart_memory_auto_save") else "OFF"
@@ -9080,6 +8931,18 @@ class NexusApplication:
             self.output(f"⏳ Skrip '{item['script']}' BELUM dijalankan. Ketik 'ya' untuk menjalankan.")
 
     def handle_line(self, line):
+        # Panggilan bersarang (menu di dalam perintah) cukup diberi tahu sekali.
+        if getattr(self, "_line_depth", 0):
+            return self._dispatch_line(line)
+        known_ids = self._current_undo_ids()
+        self._line_depth = 1
+        try:
+            return self._dispatch_line(line)
+        finally:
+            self._line_depth = 0
+            self._notify_new_undo(known_ids)
+
+    def _dispatch_line(self, line):
         text = line.strip()
         if not text:
             return

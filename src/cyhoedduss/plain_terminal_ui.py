@@ -7,6 +7,8 @@ import threading
 import textwrap
 import time
 
+from .ui_commands import COMMAND_DESCRIPTIONS
+
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
@@ -135,11 +137,6 @@ class PlainTerminalConversationUI:
             return line
         prefix = f"{DIM}{BRONZE}" if dim else BRONZE
         return f"{prefix}{line}{RESET}"
-
-    def _clear_spinner_line(self):
-        if self._activity_label and self.color:
-            sys.stdout.write("\r\033[K")
-            sys.stdout.flush()
 
     def _truncate_text(self, text, max_len):
         if max_len <= 0:
@@ -473,16 +470,6 @@ class PlainTerminalConversationUI:
                 sys.stdout.flush()
             self._reset_stream_style_state_locked()
             self._stream_active = True
-
-    @staticmethod
-    def _stream_ease_out_step(remaining: int) -> int:
-        if remaining > 80:
-            return max(1, (remaining + 7) // 8)
-        if remaining >= 31:
-            return 4
-        if remaining >= 13:
-            return 2
-        return 1
 
     def _clear_stream_cursor_locked(self):
         if getattr(self, "_cursor_shown", False):
@@ -822,11 +809,7 @@ class PlainTerminalConversationUI:
         def display_matches(_substitution, matches, _longest):
             if not matches:
                 return
-            try:
-                from .terminal_ui import CursesConversationUI
-                descriptions = dict(CursesConversationUI.COMMAND_DESCRIPTIONS)
-            except Exception:
-                descriptions = {}
+            descriptions = dict(COMMAND_DESCRIPTIONS)
             descriptions.setdefault("/clear", "Bersihkan layar & tampilkan header")
 
             width = self._term_width()

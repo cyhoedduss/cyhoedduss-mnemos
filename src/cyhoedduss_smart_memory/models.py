@@ -1,21 +1,10 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-@dataclass(frozen=True)
-class MemoryCandidate:
-    candidate_id: str
-    content: str
-    category: str = "general"
-    project_id: str | None = None
-    source_ref: str | None = None
-    confidence: float = 1.0
-    created_at: str = field(default_factory=utc_now)
-    target_memory_id: str | None = None
 
 @dataclass(frozen=True)
 class MemoryRecord:

@@ -24,8 +24,6 @@ def test_defer_job_is_persistent_and_idempotent(tmp_path):
     assert deferred[0].job_id == job.job_id
     assert deferred[0].last_status == ScheduleManager.DEFERRED_STATUS
 
-    assert reloaded.clear_deferred(job.job_id) is True
-    assert reloaded.deferred_jobs() == ()
     assert reloaded.get_job(job.job_id).enabled is True
 
 

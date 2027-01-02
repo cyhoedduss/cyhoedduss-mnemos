@@ -274,8 +274,3 @@ class SQLiteDatabase:
                     (version, applied_at) VALUES (2, datetime('now'))
                 """)
                 connection.execute("PRAGMA user_version = 2")
-    def schema_version(self):
-        with self.connection() as connection:
-            return connection.execute(
-                "PRAGMA user_version"
-            ).fetchone()[0]

@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 from importlib.resources import files
-from typing import Any
 
 import httpx
 

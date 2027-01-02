@@ -280,17 +280,6 @@ class ScheduleManager:
             if j.enabled and j.last_status == self.DEFERRED_STATUS
         )
 
-    def clear_deferred(self, job_id: str) -> bool:
-        """Clear deferred status without running or deleting the job."""
-        with self._file_lock():
-            jobs = self._load_raw()
-            current = next((j for j in jobs if j.job_id == job_id), None)
-            if current is None or current.last_status != self.DEFERRED_STATUS:
-                return False
-            current.last_status = "pending"
-            self._save_raw(jobs)
-            return True
-
     def due_jobs(self, *, now: datetime | None = None) -> tuple[ScheduledJob, ...]:
         ref = now or datetime.now().astimezone()
         due: list[ScheduledJob] = []

@@ -19,18 +19,16 @@ def test_all_memories_includes_global_and_project_memory(tmp_path):
     try:
         project_id = sm.create_project("Project A", "Manager test")
 
-        global_candidate = sm.propose_memory(
+        sm.save_memory(
             "Global memory for manager",
             category="preference",
         )
-        project_candidate = sm.propose_memory(
+        sm.save_memory(
             "Project-specific memory for manager",
             project_id=project_id,
             category="project",
         )
 
-        sm.approve_memory(global_candidate.candidate_id)
-        sm.approve_memory(project_candidate.candidate_id)
 
         all_records = sm.all_memories()
 
@@ -50,11 +48,10 @@ def test_all_memories_includes_global_and_project_memory(tmp_path):
 def test_all_memories_searches_content_category_and_id(tmp_path):
     sm = make_memory(tmp_path)
     try:
-        candidate = sm.propose_memory(
+        memory_id, _ = sm.save_memory(
             "User prefers concise explanations",
             category="preference",
         )
-        memory_id = sm.approve_memory(candidate.candidate_id)
 
         assert len(sm.all_memories(search="CONCISE")) == 1
         assert len(sm.all_memories(search="PREFERENCE")) == 1

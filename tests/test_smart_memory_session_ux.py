@@ -111,8 +111,7 @@ def test_memory_patch_synonym_retrieval_history_search_and_backup(tmp_path):
     app, vault, sm, output = make_full_app(tmp_path)
     try:
         # 1. Simpan memori dan uji pencarian sinonim ("preferensi coding" -> "kode Python")
-        c = sm.propose_memory("Saya suka menulis kode Python", category="preference")
-        mid = sm.approve_memory(c.candidate_id)
+        mid, _ = sm.save_memory("Saya suka menulis kode Python", category="preference")
         assert sm.retrieve("preferensi coding")[0]["memory_id"] == mid
 
         # 2. Uji /ingat edit 1 memperbarui memori lama & /ingat pulihkan 1

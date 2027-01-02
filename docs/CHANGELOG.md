@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.3.0] - 2027-01-02
+
+### Diperbaiki
+- Notifikasi undo kini tersambung: terminal menampilkan petunjuk `/undo`, Telegram menempelkan tombol undo pada balasan, dan Web UI menampilkan banner.
+- Backup Smart Memory tidak lagi gagal dengan `NameError` saat lokasi vault tersedia.
+
+### Dihapus
+- UI percakapan curses lama (`terminal_ui.py`) dan skrip demonya; daftar perintah dipindah ke `ui_commands.py`, cadangan antarmuka kini Plain UI.
+- Alur kandidat/persetujuan Smart Memory (`propose_memory`, `approve_memory`, dan terkait) serta API thread yang tidak dipakai aplikasi.
+- API default provider, `AuditLogger`, dan fungsi lain yang tidak terpakai atau hanya dipakai tes.
+
+## [4.2.1] - 2027-01-02
+
+### Dihapus
+- HTTP bridge IMPERIUM (`imperium_bridge.py`, opsi `--imperium-bridge`, dan tesnya).
+
 ## [4.1.1] - 2026-12-30
 
 ### Diubah

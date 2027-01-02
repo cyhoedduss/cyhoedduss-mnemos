@@ -57,7 +57,3 @@ class ProviderPermissionManager:
         return self._permissions.get(provider_id, {}).get(
             permission, False
         )
-
-    def remove_provider(self, provider_id):
-        provider_id = self._normalize_provider_id(provider_id)
-        self._permissions.pop(provider_id, None)

@@ -44,27 +44,8 @@ class CoreEngine:
     def register_provider(self, adapter) -> None:
         self.provider_registry.register(adapter)
 
-    def unregister_provider(self, provider_id: str) -> None:
-        self.provider_registry.unregister(provider_id)
-        self.permission_manager.remove_provider(provider_id)
-
-        if self.provider_router.default_provider == provider_id.strip().lower():
-            self.provider_router.clear_default()
-
     def list_providers(self) -> list[str]:
         return list(self.provider_registry.list_all())
-
-    def set_default_provider(self, provider_id: str) -> str:
-        return self.provider_router.set_default(provider_id)
-
-    def clear_default_provider(self) -> None:
-        self.provider_router.clear_default()
-
-    async def send_default(
-        self,
-        request: ProviderRequest,
-    ) -> ProviderResponse:
-        return await self.send(None, request)
 
     async def send(
         self,

@@ -57,9 +57,7 @@ def test_taint_escalates_even_when_undo_ready():
     assert d.taint_escalated is True
     assert "web" in d.taint_flags
 
-    taint.reset_turn()
-    assert taint.active_flags(turn_only=True) == ()
-    assert "web" in taint.active_flags(turn_only=False)
+    assert "web" in taint.active_flags()
     taint.reset_session()
     assert taint.active_flags() == ()
 

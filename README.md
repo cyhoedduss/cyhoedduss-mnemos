@@ -17,14 +17,14 @@
 
 Ketik `/python on` sekali. File storage yang namanya ditulis di skrip disalin otomatis (ditampilkan sebelum `ya`), dan hasil masuk ke `proot_out/`. Daftar folder atau nama file yang dirakit saat berjalan tidak terdeteksi; untuk itu pakai `/proot import <file>`, lalu baca sebagai `inbox/<nama>` (salinan; perubahan di `inbox/` tidak disimpan). Modul pendukung juga harus di-import dulu. Job tanpa file hasil dihapus otomatis; inbox dikosongkan dengan `/proot clean --inbox`.
 
-## Instalasi Cepat di Termux (`v4.2.0`)
+## Instalasi Cepat di Termux (`v4.3.0`)
 ### 1. Instalasi Satu Baris (Direkomendasikan)
-Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v4.2.0**:
+Jalankan perintah berikut di Termux untuk mengaktifkan izin storage dan memasang **CYHOEDDUSS-MNEMOS v4.3.0**:
 
-    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v4.2.0/installer.sh -o installer.sh && bash installer.sh
+    termux-setup-storage && pkg install -y curl && curl -fsSL https://github.com/cyhoedduss/cyhoedduss-mnemos/releases/download/v4.3.0/installer.sh -o installer.sh && bash installer.sh
 
 ### 2. Instalasi Manual dari Releases
-1. Unduh `installer.sh` dari halaman **Releases (`v4.2.0`)**, lalu jalankan:
+1. Unduh `installer.sh` dari halaman **Releases (`v4.3.0`)**, lalu jalankan:
 
        bash installer.sh
 
@@ -164,10 +164,11 @@ Ketik `/help` di dalam chat untuk melihat daftar perintah lengkap:
   - Panel **Akses Storage** (daftar file dan pratinjau isi file teks secara read-only).
   - Sinkronisasi penuh antara pilihan **Provider** dan daftar **Model** di sidebar Web UI.
 
-## Status Verifikasi Terbaru (2026-12-29)
+## Status Verifikasi Terbaru (2027-01-02)
 
-- **Rilis:** CYHOEDDUSS-MNEMOS `v4.2.0` (`pyproject.toml` `4.2.0`, tag `v4.2.0`, di GitHub Releases).
-- **Suite pengujian lengkap:** **1146 passed, 3 skipped** (3 tes *hard-link* dilewati karena keterbatasan sistem berkas Termux).
+- **Rilis:** CYHOEDDUSS-MNEMOS `v4.3.0` (`pyproject.toml` `4.3.0`, tag `v4.3.0`, di GitHub Releases).
+- **Suite pengujian lengkap:** **1110 passed, 3 skipped** (Termux).
+- **Notifikasi undo:** diuji langsung di Web UI (WebView) dan Telegram.
 - **Audit keamanan:** lolos pemeriksaan injeksi/eksekusi perintah, proteksi XSS/CSRF/CSP pada Web Chat, izin berkas sensitif (`0o700` / `0o600`), proteksi SSRF *web reader*, *whitelist* Telegram User ID, isolasi storage dengan *soft-delete* `.trash/` (tanpa hapus permanen oleh agen), serta *AST guard* + `sys.addaudithook` pada sandbox Python.
 - **Uji instalasi bersih & sinkronisasi:** terverifikasi berjalan normal pada dua perangkat Android Termux melalui `installer.sh` rilis `v2.8.2` dan uji langsung UI/fitur per provider untuk `v2.8.3` (Plain UI, Curses UI, Web UI, Stop paksa, badge berwarna, dan kuota OpenRouter).
 - Rincian pembaruan tiap rilis tercatat di `docs/CHANGELOG.md`.

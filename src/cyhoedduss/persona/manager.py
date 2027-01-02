@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from datetime import datetime
 
-from ..errors import PersonaError, StorageError, ValidationError
+from ..errors import PersonaError, ValidationError
 from ..models import Persona, utc_now
 
 SYSTEM_PERSONA_ID = "cyhoedduss-system"

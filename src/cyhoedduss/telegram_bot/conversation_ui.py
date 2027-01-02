@@ -3,7 +3,6 @@
 import html
 import re
 import threading
-import time
 
 
 _ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -224,6 +223,13 @@ class TelegramConversationUI:
     def peek_activity(self):
         with self._lock:
             return self._activity_label
+
+    def notify_undo_available(self, entry):
+        self._undo_id = str(entry.get("undo_id") or "")
+
+    def take_undo_id(self):
+        undo_id, self._undo_id = getattr(self, "_undo_id", ""), ""
+        return undo_id
 
     def drain_messages(self):
         """Return and clear buffered messages, split for Telegram limits."""

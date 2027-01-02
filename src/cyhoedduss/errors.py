@@ -56,8 +56,6 @@ class ConfigError(CyhoeddussError):
     """Configuration loading, validation, or storage failure."""
 
 
-class LoggingError(CyhoeddussError):
-    """Secure logging failure."""
 
 
 class CredentialError(CyhoeddussError):

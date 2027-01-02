@@ -147,7 +147,8 @@ def test_persona_schema_version_is_recorded(tmp_path):
     database = SQLiteDatabase(tmp_path / "private" / "nexus.db")
     PersonaManager(database=database)
 
-    assert database.schema_version() == 2
+    with database.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
 
     with database.connection() as connection:
         versions = connection.execute(

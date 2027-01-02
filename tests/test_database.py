@@ -13,7 +13,8 @@ def test_database_initializes_schema_metadata(tmp_path):
     database.initialize()
 
     assert database.path.exists()
-    assert database.schema_version() == 2
+    with database.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
 
     with database.connection() as connection:
         tables = {
